@@ -1,0 +1,140 @@
+{
+  "rows": 541909,
+  "unique_products": 4070,
+  "unique_customers": 4372,
+  "unique_invoices": 25900,
+  "nulls": {
+    "InvoiceNo": 0,
+    "StockCode": 0,
+    "Description": 1454,
+    "Quantity": 0,
+    "InvoiceDate": 0,
+    "UnitPrice": 0,
+    "CustomerID": 135080,
+    "Country": 0
+  },
+  "types": {
+    "InvoiceNo": {
+      "int": 532618,
+      "str": 9291
+    },
+    "StockCode": {
+      "str": 54873,
+      "int": 487036
+    },
+    "Description": {
+      "str": 540454,
+      "NoneType": 1454,
+      "int": 1
+    },
+    "Quantity": {
+      "int": 541909
+    },
+    "InvoiceDate": {
+      "datetime": 541909
+    },
+    "UnitPrice": {
+      "float": 537406,
+      "int": 4503
+    },
+    "CustomerID": {
+      "int": 406829,
+      "NoneType": 135080
+    },
+    "Country": {
+      "str": 541909
+    }
+  },
+  "problems": {
+    "cancelled_rows": 9288,
+    "negative_quantity": 10624,
+    "identical_repeated_rows_review_required": 5268,
+    "missing_customer": 135080,
+    "zero_price": 2515,
+    "negative_without_cancellation_prefix": 1336,
+    "negative_price": 2
+  },
+  "example_excel_rows": {
+    "cancelled_rows": [
+      143,
+      156,
+      237,
+      238,
+      239,
+      240,
+      241,
+      242,
+      243,
+      941
+    ],
+    "negative_quantity": [
+      143,
+      156,
+      237,
+      238,
+      239,
+      240,
+      241,
+      242,
+      243,
+      941
+    ],
+    "identical_repeated_rows_review_required": [
+      519,
+      529,
+      539,
+      541,
+      557,
+      589,
+      591,
+      596,
+      600,
+      602
+    ],
+    "missing_customer": [
+      624,
+      1445,
+      1446,
+      1447,
+      1448,
+      1449,
+      1450,
+      1451,
+      1452,
+      1453
+    ],
+    "zero_price": [
+      624,
+      1972,
+      1973,
+      1974,
+      1989,
+      1990,
+      2026,
+      2027,
+      2028,
+      2408
+    ],
+    "negative_without_cancellation_prefix": [
+      2408,
+      4349,
+      7190,
+      7191,
+      7192,
+      7194,
+      7195,
+      7197,
+      7198,
+      7199
+    ],
+    "negative_price": [
+      299985,
+      299986
+    ]
+  },
+  "products_with_multiple_descriptions": 650,
+  "products_with_multiple_prices": 3603,
+  "invoices_with_conflicting_headers": 43,
+  "customers_with_multiple_countries": 8,
+  "note": "Counts describe source identifiers, not approved importable records."
+}

@@ -1,0 +1,170 @@
+"""Local single-process authentication. No database writes or default accounts."""
+from collections import defaultdict, deque
+from contextlib import contextmanager
+from hashlib import sha256
+import secrets
+from threading import Lock, BoundedSemaphore
+import time
+
+from argon2 import PasswordHasher, Type
+from argon2.exceptions import InvalidHashError, VerificationError
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+
+from .database import get_connection
+from .schemas import AuthUser, LoginRequest
+
+ROLES = frozenset(('super_admin', 'supervisor', 'payment_admin', 'customer'))
+COOKIE = 'retail_session'
+SESSION_SECONDS = 1800
+hasher = PasswordHasher(type=Type.ID, time_cost=3, memory_cost=65536, parallelism=4)
+# Random dummy hash equalizes unknown-email and inactive-user password work.
+dummy_hash = hasher.hash(secrets.token_urlsafe(32))
+lock = Lock()
+sessions = {}
+attempts = defaultdict(deque)
+login_slots = BoundedSemaphore(2)
+
+
+def hash_password(password):
+    if not 12 <= len(password) <= 128 or len(password.encode('utf-8')) > 512:
+        raise ValueError('New passwords must contain 12-128 characters, at most 512 UTF-8 bytes.')
+    return hasher.hash(password)
+
+
+def verify_password(encoded, password):
+    if not isinstance(encoded, str) or not encoded.startswith('$argon2id$'):
+        return False
+    try:
+        return hasher.verify(encoded, password)
+    except (InvalidHashError, VerificationError):
+        return False
+
+
+def user_by_email(email):
+    with contextmanager(get_connection)() as db:
+        return db.execute('''SELECT user_id,first_name,last_name,email,password_hash,role,is_active
+            FROM public.users WHERE email=%s''', (email,)).fetchone()
+
+
+def user_by_id(user_id):
+    with contextmanager(get_connection)() as db:
+        return db.execute('SELECT user_id,first_name,last_name,email,role,is_active FROM public.users WHERE user_id=%s', (user_id,)).fetchone()
+
+
+def key_for(token):
+    return sha256(token.encode('ascii')).hexdigest()
+
+
+def revoke(token):
+    if token and token.isascii() and len(token) <= 128:
+        with lock:
+            sessions.pop(key_for(token), None)
+
+
+def create_session(user_id, previous=None):
+    now = time.monotonic()
+    revoke(previous)
+    token = secrets.token_urlsafe(32)
+    with lock:
+        for key, value in list(sessions.items()):
+            if value[1] <= now:
+                del sessions[key]
+        if len(sessions) >= 10000:
+            raise HTTPException(503, 'Authentication temporarily unavailable.')
+        sessions[key_for(token)] = (user_id, now + SESSION_SECONDS)
+    return token
+
+
+def get_current_user(request: Request):
+    token = request.cookies.get(COOKIE)
+    if not token or not token.isascii() or len(token) != 43:
+        raise HTTPException(401, 'Authentication required.')
+    with lock:
+        session = sessions.get(key_for(token))
+        if session and session[1] <= time.monotonic():
+            sessions.pop(key_for(token), None)
+            session = None
+    if not session:
+        raise HTTPException(401, 'Authentication required.')
+    # Re-read role and activation on every request: never trust client claims
+    # or a stale role stored in a session.
+    user = user_by_id(session[0])
+    if not user or not user['is_active'] or user['role'] not in ROLES:
+        revoke(token)
+        raise HTTPException(401, 'Authentication required.')
+    return user
+
+
+def require_roles(*allowed):
+    def dependency(user=Depends(get_current_user)):
+        if user['role'] not in allowed:
+            raise HTTPException(403, 'Access denied.')
+        return user
+    return dependency
+
+
+def same_origin(request: Request):
+    if request.query_params:
+        raise HTTPException(422, 'Query parameters are not accepted here.')
+    origin = request.headers.get('origin')
+    if origin is not None and origin != str(request.base_url).rstrip('/'):
+        raise HTTPException(403, 'Cross-origin authentication request denied.')
+    if request.headers.get('sec-fetch-site') == 'cross-site':
+        raise HTTPException(403, 'Cross-site authentication request denied.')
+
+
+def limit_login(request: Request, email):
+    now = time.monotonic()
+    peer = request.client.host
+    account = sha256(email.encode('utf-8')).hexdigest()
+    with lock:
+        for key, times in list(attempts.items()):
+            while times and times[0] <= now-300:
+                times.popleft()
+            if not times:
+                del attempts[key]
+        # Reserve counters BEFORE hashing, so concurrent requests are bounded.
+        if len(attempts) >= 20000:
+            raise HTTPException(429, 'Too many login attempts.', headers={'Retry-After': '300'})
+        keys = [('peer', peer, 30), ('account', account, 5), ('global', 'local', 60)]
+        if any(len(attempts[(kind, value)]) >= maximum for kind, value, maximum in keys):
+            raise HTTPException(429, 'Too many login attempts.', headers={'Retry-After': '300'})
+        for kind, value, _ in keys:
+            attempts[kind, value].append(now)
+
+
+router = APIRouter(prefix='/api/auth', tags=['authentication'], dependencies=[Depends(same_origin)])
+
+
+@router.post('/login', response_model=AuthUser)
+def login(payload: LoginRequest, request: Request, response: Response):
+    limit_login(request, payload.email)
+    if not login_slots.acquire(blocking=False):
+        raise HTTPException(429, 'Too many login attempts.', headers={'Retry-After': '1'})
+    try:
+        user = user_by_email(payload.email)
+        encoded = user['password_hash'] if user and user['is_active'] else dummy_hash
+        valid = verify_password(encoded, payload.password.get_secret_value())
+        if not valid or not user or not user['is_active'] or user['role'] not in ROLES:
+            raise HTTPException(401, 'Invalid email or password.')
+        token = create_session(user['user_id'], request.cookies.get(COOKIE))
+        response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
+                            secure=False, samesite='strict', path='/api')
+        return user
+    finally:
+        login_slots.release()
+
+
+@router.get('/me', response_model=AuthUser)
+def me(user=Depends(get_current_user)):
+    return user
+
+
+@router.post('/logout', status_code=204)
+def logout(request: Request):
+    # Idempotent, including an expired cookie. Hash is removed server-side;
+    # replay of this token subsequently fails. Other sessions are unaffected.
+    revoke(request.cookies.get(COOKIE))
+    response = Response(status_code=204)
+    response.delete_cookie(COOKIE, path='/api', httponly=True, samesite='strict')
+    return response

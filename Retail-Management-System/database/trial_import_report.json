@@ -1,0 +1,83 @@
+{
+  "status": "committed_and_rerun_verified",
+  "approved_invoices": [
+    "536365",
+    "536366",
+    "536409",
+    "536414",
+    "C536379"
+  ],
+  "first_run": {
+    "before_counts": {
+      "users": 0,
+      "customers": 0,
+      "products": 0,
+      "invoices": 0,
+      "invoice_items": 0,
+      "payments": 0,
+      "payment_documents": 0
+    },
+    "after_counts": {
+      "users": 0,
+      "customers": 3,
+      "products": 61,
+      "invoices": 5,
+      "invoice_items": 69,
+      "payments": 0,
+      "payment_documents": 0
+    },
+    "created": {
+      "users": 0,
+      "customers": 3,
+      "products": 61,
+      "invoices": 5,
+      "invoice_items": 69,
+      "payments": 0,
+      "payment_documents": 0
+    },
+    "fk_orphans": [
+      0,
+      0,
+      0
+    ],
+    "exact_line_multiplicity_and_totals": true,
+    "existing_data_unchanged": true
+  },
+  "rerun": {
+    "before_counts": {
+      "users": 0,
+      "customers": 3,
+      "products": 61,
+      "invoices": 5,
+      "invoice_items": 69,
+      "payments": 0,
+      "payment_documents": 0
+    },
+    "after_counts": {
+      "users": 0,
+      "customers": 3,
+      "products": 61,
+      "invoices": 5,
+      "invoice_items": 69,
+      "payments": 0,
+      "payment_documents": 0
+    },
+    "created": {
+      "users": 0,
+      "customers": 0,
+      "products": 0,
+      "invoices": 0,
+      "invoice_items": 0,
+      "payments": 0,
+      "payment_documents": 0
+    },
+    "fk_orphans": [
+      0,
+      0,
+      0
+    ],
+    "exact_line_multiplicity_and_totals": true,
+    "existing_data_unchanged": true
+  },
+  "full_import_executed": false
+}
