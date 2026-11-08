@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "product_id": 800001,
+      "stock_code": "DEMO-SKU",
+      "description": "Synthetic example product",
+      "current_price": "9.99",
+      "is_active": false
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 20
+}

@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "invoice_id": 900001,
+      "invoice_no": "C-DEMO-001",
+      "invoice_date": "2011-01-02T10:30:00",
+      "customer": null,
+      "total": "-12.50"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 20
+}

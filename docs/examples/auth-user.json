@@ -1,0 +1,8 @@
+{
+  "user_id": 500001,
+  "first_name": "Demo",
+  "last_name": "Operator",
+  "email": "operator@example.test",
+  "role": "supervisor",
+  "is_active": true
+}

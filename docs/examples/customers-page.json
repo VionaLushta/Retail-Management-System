@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "customer_id": 700001,
+      "original_customer_id": "00123",
+      "first_name": null,
+      "last_name": null,
+      "email": null,
+      "phone": null,
+      "country": "Exampleland"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 20
+}

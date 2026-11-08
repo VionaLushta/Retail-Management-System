@@ -1,0 +1,35 @@
+{
+  "invoice_id": 900001,
+  "invoice_no": "C-DEMO-001",
+  "invoice_date": "2011-01-02T10:30:00",
+  "customer": null,
+  "total": "-12.50",
+  "items": [
+    {
+      "invoice_item_id": 600001,
+      "product": {
+        "product_id": 800001,
+        "stock_code": "DEMO-SKU",
+        "description": "Synthetic example product",
+        "current_price": "9.99",
+        "is_active": false
+      },
+      "quantity": -1,
+      "unit_price": "6.25",
+      "line_total": "-6.25"
+    },
+    {
+      "invoice_item_id": 600002,
+      "product": {
+        "product_id": 800001,
+        "stock_code": "DEMO-SKU",
+        "description": "Synthetic example product",
+        "current_price": "9.99",
+        "is_active": false
+      },
+      "quantity": -1,
+      "unit_price": "6.25",
+      "line_total": "-6.25"
+    }
+  ]
+}

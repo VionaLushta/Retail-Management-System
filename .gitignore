@@ -1,0 +1,74 @@
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+.envrc
+.direnv/
+.pgpass
+pgpass.conf
+.pypirc
+*.dpapi
+*.dpapi.json
+*credentials*.json
+*service-account*.json
+
+# Python environments and generated files
+.venv/
+venv/
+env/
+node_modules/
+dist/
+build/
+.next/
+.vite/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+
+# Local datasets, backups and generated reports
+*.zip
+*.xlsx
+*.csv
+*.dump
+*.backup
+**/*_report.json
+
+# Local invoice review register
+**/PENDING_DATA_ISSUES.md
+# Additional raw data, exports and backups
+*.xls
+*.tsv
+*.bak
+*.sql.gz
+*.sql.zip
+*.sql
+!/database/schema.sql
+!/database/migrations/**/*.sql
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+*.db
+*.sqlite
+*.sqlite3
+
+# Local backup directories and private key material
+/backups/
+/local-artifacts/
+/artifacts/
+*.pem
+*.key
+*.pfx
+*.p12
