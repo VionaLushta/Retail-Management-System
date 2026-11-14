@@ -14,6 +14,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from .auth import hash_password, verify_password
+from .bootstrap_diagnostics import INPUT_GUIDANCE
 
 BOOTSTRAP_ROLE = 'retail_admin_bootstrap'
 DATABASE = 'retail_management_db'
@@ -29,20 +30,35 @@ def require(condition, message):
         raise BootstrapError(message)
 
 
+class InputValidationError(BootstrapError):
+    """Only an allowlisted code and static guidance can leave validation."""
+
+    def __init__(self, code):
+        if type(code) is not str or code not in INPUT_GUIDANCE:
+            raise ValueError('Unknown input validation code.')
+        self.code = code
+        super().__init__(INPUT_GUIDANCE[code])
+
+
+def input_require(condition, code):
+    if not condition:
+        raise InputValidationError(code)
+
+
 def validate_inputs(first_name, last_name, email, password, confirmation):
-    for name in (first_name,last_name):
-        require(isinstance(name,str) and name==name.strip() and 1<=len(name)<=100
-                and not any(ord(c)<32 or ord(c)==127 for c in name), 'Name fields must contain 1-100 characters without surrounding whitespace or control characters.')
-    require(isinstance(email,str) and len(email)<=255 and email==email.strip(), 'Invalid email format.')
-    require(re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+",email) is not None, 'Invalid email format.')
+    for name, code in ((first_name, 'FIRST_NAME_INVALID'), (last_name, 'LAST_NAME_INVALID')):
+        input_require(isinstance(name,str) and name==name.strip() and 1<=len(name)<=100
+                and not any(ord(c)<32 or ord(c)==127 for c in name), code)
+    input_require(isinstance(email,str) and len(email)<=255 and email==email.strip(), 'EMAIL_INVALID')
+    input_require(re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+",email) is not None, 'EMAIL_INVALID')
     local,domain=email.split('@')
-    require(len(local)<=64 and not local.startswith('.') and not local.endswith('.') and '..' not in local
-            and all(len(label)<=63 for label in domain.split('.')), 'Invalid email format.')
-    require(isinstance(password,str) and 12<=len(password)<=128
+    input_require(len(local)<=64 and not local.startswith('.') and not local.endswith('.') and '..' not in local
+            and all(len(label)<=63 for label in domain.split('.')), 'EMAIL_INVALID')
+    input_require(isinstance(password,str) and 12<=len(password)<=128
             and not any(ord(c)<32 or ord(c)==127 or 0xD800<=ord(c)<=0xDFFF for c in password),
-            'Password must contain 12-128 characters without control characters.')
-    require(len(password.encode('utf-8'))<=512, 'Password exceeds the supported UTF-8 limit.')
-    require(password==confirmation, 'Password confirmation does not match.')
+            'PASSWORD_INVALID')
+    input_require(len(password.encode('utf-8'))<=512, 'PASSWORD_INVALID')
+    input_require(password==confirmation, 'PASSWORD_CONFIRMATION_MISMATCH')
 
 
 def audit_bootstrap(connection):
@@ -114,14 +130,14 @@ def main():
     require(args.execute, 'Preparation only. Real execution requires separate approval and --execute.')
     require(sys.stdin.isatty(), 'Use an interactive local terminal.')
     warnings.simplefilter('error',GetPassWarning)
-    first=input('Administrator first name: ')
-    last=input('Administrator last name: ')
-    email=input('Administrator email: ')
-    password=getpass('New application password (hidden, 12-128 characters): ')
-    confirmation=getpass('Confirm application password (hidden): ')
+    first=input('Administrator first name (1-100 characters; no surrounding whitespace/control characters): ')
+    last=input('Administrator last name (1-100 characters; no surrounding whitespace/control characters): ')
+    email=input('Administrator email (case-sensitive; valid address, max 255 characters; no surrounding spaces): ')
+    password=getpass('New application password (hidden, 12-128 characters, max 512 UTF-8 bytes; no control/surrogate characters): ')
+    confirmation=getpass('Confirm application password (hidden; must match exactly): ')
     validate_inputs(first,last,email,password,confirmation)
     db_password=getpass('Dedicated PostgreSQL bootstrap role password (hidden): ')
-    require(db_password and db_password!=password, 'Use separate database and application credentials.')
+    input_require(db_password and db_password!=password, 'PASSWORD_SEPARATION_REJECTED')
     kwargs=dict(host=os.getenv('BOOTSTRAP_PGHOST',os.getenv('PGHOST','127.0.0.1')),
                 port=os.getenv('BOOTSTRAP_PGPORT',os.getenv('PGPORT','5432')),
                 dbname=DATABASE,user=BOOTSTRAP_ROLE,password=db_password,connect_timeout=5)
@@ -135,8 +151,11 @@ def main():
 if __name__=='__main__':
     try:
         main()
-    except BootstrapError as exc:
-        print('Bootstrap stopped:',str(exc))
+    except InputValidationError as exc:
+        print('Bootstrap stopped:', exc.code, INPUT_GUIDANCE[exc.code])
+        raise SystemExit(1)
+    except BootstrapError:
+        print('Bootstrap stopped safely; review approved requirements. No automatic retry.')
         raise SystemExit(1)
     except (Exception,KeyboardInterrupt):
         print('Bootstrap stopped safely; no credentials displayed. Review transaction state before any retry.')

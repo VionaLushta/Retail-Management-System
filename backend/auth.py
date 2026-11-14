@@ -12,8 +12,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from .database import get_connection
 from .schemas import AuthUser, LoginRequest
+from .permissions import PERMISSIONS, has_permission
 
-ROLES = frozenset(('super_admin', 'supervisor', 'payment_admin', 'customer'))
+ROLES = frozenset(PERMISSIONS)
 COOKIE = 'retail_session'
 SESSION_SECONDS = 1800
 hasher = PasswordHasher(type=Type.ID, time_cost=3, memory_cost=65536, parallelism=4)
@@ -93,6 +94,14 @@ def get_current_user(request: Request):
         revoke(token)
         raise HTTPException(401, 'Authentication required.')
     return user
+
+
+def require_permission(permission):
+    def dependency(user=Depends(get_current_user)):
+        if not has_permission(user['role'], permission):
+            raise HTTPException(403, 'Access denied.')
+        return user
+    return dependency
 
 
 def require_roles(*allowed):

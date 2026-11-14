@@ -1,0 +1,191 @@
+"""Protected Windows runtime profile; no network connections or writes at import.
+
+Only the existing runtime artifact is read. No bootstrap/owner credentials,
+provisioning modules, application .env, fallback targets, or credential output.
+"""
+import base64
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ENDPOINT_SHA256 = '991f7dff6ee17f8e5723d1ec0fc088770fe41a32eb7f791b80bfbfb0f9f146f9'
+CA_SHA256 = '22b557a27055b33606b6559f37703928d3e4ad79f110b407d04986e1843543d1'
+ROLE = 'retail_api_readonly'
+TABLES = frozenset({'users','customers','products','invoices','invoice_items'})
+_required = False
+_cached = None
+
+
+class NeonRuntimeError(RuntimeError):
+    def __init__(self):
+        super().__init__('Protected Neon read-only configuration or session rejected.')
+
+
+def require(condition):
+    if not condition:
+        raise NeonRuntimeError()
+
+
+def required():
+    return _required
+
+
+def paths():
+    require(os.name == 'nt' and bool(os.environ.get('APPDATA')))
+    base = Path(os.environ['APPDATA'])/'postgresql'
+    require(base.is_absolute() and base.resolve() == base)
+    return base/'retail-api-runtime/runtime.json', base/'neon-isrg-root-x1.pem'
+
+
+def ordinary(path):
+    require(not path.is_symlink() and not (getattr(path.lstat(),'st_file_attributes',0) & 0x400))
+
+
+def verify_acl():
+    # Separate stderr prevents Windows CLIXML progress from corrupting JSON.
+    script = r"""$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';
+$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;
+$allowed=@($sid,'S-1-5-18');$p=Join-Path $env:APPDATA 'postgresql/retail-api-runtime';
+$ok=$true;foreach($path in @($p,(Join-Path $p 'runtime.json'))){
+$a=Get-Acl -LiteralPath $path;$rules=@($a.Access);
+$ok=$ok -and ($allowed -contains $a.GetOwner([System.Security.Principal.SecurityIdentifier]).Value) -and ($rules.Count -gt 0);
+if($path -eq $p){$ok=$ok -and $a.AreAccessRulesProtected};
+foreach($r in $rules){$ok=$ok -and ($r.AccessControlType.ToString() -eq 'Allow') -and ($allowed -contains $r.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value)}};
+@{valid=$ok}|ConvertTo-Json -Compress"""
+    executable = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    # Wait for the direct process, never for pipe EOF held by a descendant.
+    with tempfile.TemporaryFile() as output:
+        process = subprocess.Popen([str(executable),'-NoProfile','-NonInteractive','-Command',script],
+            stdin=subprocess.DEVNULL,stdout=output,stderr=subprocess.DEVNULL,close_fds=True,
+            shell=False,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        try:
+            code = process.wait(timeout=10)
+        except BaseException:
+            try:process.kill()
+            except BaseException:pass
+            try:process.wait(timeout=2)
+            except BaseException:pass
+            raise NeonRuntimeError() from None
+        require(code == 0)
+        output.seek(0)
+        raw = output.read(8193)
+        require(len(raw) <= 8192)
+        checked = json.loads(raw.decode('utf-8-sig'))
+        require(type(checked) is dict and set(checked) == {'valid'} and checked['valid'] is True)
+
+
+def decrypt(encoded):
+    require(os.name == 'nt' and type(encoded) is str)
+    cipher = base64.b64decode(encoded,validate=True)
+    require(0 < len(cipher) <= 65536)
+    class Blob(ctypes.Structure):
+        _fields_ = [('cbData',wintypes.DWORD),('pbData',ctypes.POINTER(ctypes.c_ubyte))]
+    buffer = ctypes.create_string_buffer(cipher)
+    incoming = Blob(len(cipher),ctypes.cast(buffer,ctypes.POINTER(ctypes.c_ubyte)))
+    outgoing = Blob()
+    unprotect = ctypes.windll.crypt32.CryptUnprotectData
+    unprotect.argtypes = [ctypes.POINTER(Blob),ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,
+                          ctypes.c_void_p,wintypes.DWORD,ctypes.POINTER(Blob)]
+    unprotect.restype = wintypes.BOOL
+    require(unprotect(ctypes.byref(incoming),None,None,None,None,1,ctypes.byref(outgoing)))
+    try:
+        return ctypes.string_at(outgoing.pbData,outgoing.cbData).decode('utf-8')
+    finally:
+        ctypes.memset(outgoing.pbData,0,outgoing.cbData)
+        free = ctypes.windll.kernel32.LocalFree
+        free.argtypes = [ctypes.c_void_p];free.restype = ctypes.c_void_p
+        free(outgoing.pbData)
+
+
+def validate_connection(kwargs):
+    _, ca = paths()
+    require(set(kwargs) == {'host','port','dbname','user','password','sslmode','sslrootcert'})
+    require(type(kwargs['host']) is str and '-pooler' not in kwargs['host']
+            and hashlib.sha256(kwargs['host'].encode()).hexdigest() == ENDPOINT_SHA256)
+    require(type(kwargs['port']) is int and kwargs['port'] == 5432
+            and kwargs['dbname'] == 'neondb' and kwargs['user'] == ROLE
+            and kwargs['sslmode'] == 'verify-full')
+    require(type(kwargs['password']) is str and 0 < len(kwargs['password']) <= 4096
+            and '\x00' not in kwargs['password'])
+    ordinary(ca)
+    require(Path(kwargs['sslrootcert']).resolve() == ca
+            and hashlib.sha256(ca.read_bytes()).hexdigest() == CA_SHA256)
+
+
+def load_runtime_config():
+    global _cached
+    try:
+        if _cached is None:
+            profile, _ = paths()
+            ordinary(profile.parent);ordinary(profile)
+            require(profile.resolve() == profile and profile.stat().st_size <= 65536)
+            verify_acl()
+            def unique(pairs):
+                result = {}
+                for key,value in pairs:
+                    require(key not in result)
+                    result[key] = value
+                return result
+            data = json.loads(profile.read_text(encoding='utf-8-sig'),object_pairs_hook=unique)
+            require(set(data) == {'format','password_protection','environment','NEON_API_PGPASSWORD_DPAPI'}
+                and data['format'] == 'retail-runtime-dpapi-v1'
+                and data['password_protection'] == 'Windows DPAPI CurrentUser')
+            env = data['environment']
+            require(type(env) is dict and set(env) == {'DB_ENV','APP_ENV','NEON_PGHOST','NEON_PGPORT',
+                'NEON_PGDATABASE','NEON_API_PGUSER','NEON_PGSSLMODE','NEON_PGSSLROOTCERT'}
+                and all(type(value) is str for value in env.values()))
+            require(env['DB_ENV'] == 'neon_development' and env['APP_ENV'] in ('local','development','test')
+                    and env['NEON_PGPORT'] == '5432')
+            candidate = dict(host=env['NEON_PGHOST'],port=5432,dbname=env['NEON_PGDATABASE'],
+                user=env['NEON_API_PGUSER'],password=decrypt(data['NEON_API_PGPASSWORD_DPAPI']),
+                sslmode=env['NEON_PGSSLMODE'],sslrootcert=env['NEON_PGSSLROOTCERT'])
+            validate_connection(candidate)
+            _cached = candidate
+        # Recheck host/role/TLS and actual CA bytes before every connection.
+        validate_connection(_cached)
+        return dict(_cached)
+    except Exception:
+        raise NeonRuntimeError() from None
+
+
+def activate():
+    global _required
+    # Latch BEFORE loading: failure must never allow local fallback in this process.
+    _required = True
+    return load_runtime_config()
+
+
+def clear_credentials():
+    global _cached
+    _cached = None  # Keep the Neon-only latch; Python strings cannot guarantee zeroization.
+
+
+def verify_session(db, kwargs):
+    try:
+        require(db.pgconn.ssl_in_use and db.info.host == kwargs['host'] and db.info.port == 5432)
+        identity = db.execute("SELECT current_database() AS db,current_user AS role,session_user AS login,current_setting('transaction_read_only') AS readonly").fetchone()
+        require(identity == dict(db='neondb',role=ROLE,login=ROLE,readonly='on'))
+        flags = db.execute('SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolinherit FROM pg_roles WHERE rolname=current_user').fetchone()
+        require(flags and flags['rolcanlogin'] is True and not any(value for key,value in flags.items() if key != 'rolcanlogin'))
+        access = db.execute("""SELECT n.nspname,c.relname,
+            has_table_privilege(current_user,c.oid,'SELECT') AS sel,
+            has_any_column_privilege(current_user,c.oid,'SELECT') AS colsel,
+            has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+             OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES') AS writes
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND c.relkind IN ('r','p','v','m','f')""").fetchall()
+        require({(r['nspname'],r['relname']) for r in access if r['sel']} == {('public',t) for t in TABLES})
+        require(not any(r['writes'] or (r['colsel'] and (r['nspname'] != 'public' or r['relname'] not in TABLES)) for r in access))
+        forbidden = db.execute("""SELECT has_database_privilege(current_user,current_database(),'CREATE,TEMP') AS db_create,
+            EXISTS(SELECT 1 FROM pg_namespace WHERE has_schema_privilege(current_user,oid,'CREATE')) AS schema_create,
+            EXISTS(SELECT 1 FROM pg_class WHERE CASE WHEN relkind='S' THEN has_sequence_privilege(current_user,oid,'SELECT,USAGE,UPDATE') ELSE false END) AS sequences,
+            EXISTS(SELECT 1 FROM pg_roles WHERE rolname<>current_user AND (pg_has_role(current_user,oid,'SET') OR pg_has_role(current_user,oid,'USAGE'))) AS role_access,
+            EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user)) AS memberships""").fetchone()
+        require(forbidden is not None and not any(forbidden.values()))
+    except Exception:
+        raise NeonRuntimeError() from None

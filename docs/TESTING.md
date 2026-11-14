@@ -49,3 +49,39 @@ It contains schemas and routes, not database records or credentials. After an
 approved API change, regenerate it using the pinned dependencies and update the
 human contract and synthetic examples together. Do not modify application auth
 or install an identity override in a launcher to make a test pass.
+
+## Phase 3 foundation checks
+
+`backend/test_foundation.py` covers local/Neon profile isolation, fail-before-driver
+validation, TLS downgrade rejection, immutable default-deny permissions, supervisor
+write denial, payment administrator restrictions, and invoice customer redaction
+without fetching personal details. Driver calls are mocked; fixtures are synthetic
+SQLite in memory. Run through the offline runner above, which rejects unexpected
+real Psycopg connections. Existing live integration and bootstrap lab tests remain
+excluded/skipped. No Neon connectivity, certificate or grant validation is implied.
+
+## Neon-only bootstrap tests (offline)
+
+The same offline runner automatically discovers `backend/test_neon_bootstrap.py`.
+Each test blocks the real Psycopg driver; transactional cases replace it with
+synthetic SQL fixtures. Profile reads, NTFS metadata and DPAPI boundaries are mocked.
+No protected artifact is opened or created. Tests cover target/CA pins, profile/ACL
+failures, creator-membership direction, effective grants, schema drift, nonempty
+users, one parameterized INSERT, precommit verification, rollback, serialization
+errors, uncertain commit, terminal/getpass gates and secret redaction. Original
+Argon2id validation is also exercised offline.
+
+Do not run the bootstrap execution command to test installation. Do not configure
+the existing local write-lab against Neon. Mocks do not validate PostgreSQL catalog
+SQL or effective grant behavior; approved disposable-lab and live operator stages
+remain separate. See the [runbook](NEON_ADMIN_PROVISIONING.md) for reconciliation
+and retirement.
+
+`backend/test_bootstrap_diagnostics.py` adds full-CLI tests with actual `main()` and
+`create_first_admin()` calls; only terminal/profile/cryptographic boundaries and
+the PostgreSQL driver are fixtures. They check exact confirmation, all input
+gates, read-only/SERIALIZABLE failure stages, connection/INSERT/commit attempted
+flags, commit acknowledgement, uncertain outcomes and secret redaction. The real
+driver remains blocked. Coordinator tests publish only synthetic status JSON in
+temporary directories and verify atomic first-writer-wins outcomes, including
+later cancellation and concurrent publication. No credential files are created.

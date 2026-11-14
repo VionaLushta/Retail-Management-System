@@ -381,3 +381,44 @@ identike. Ndalim ne cdo mospërputhje; mos bej zgjerim privilegjesh automatik.
 
 **DATA IMPORT INCOMPLETE: 49 invoices and 3,471 source rows require review.**
 Asnje status PENDING nuk ndryshohet nga ky plan. Asnje hap nuk eshte ekzekutuar.
+
+## 10. Neon bootstrap addendum (Phase 3 Step 5A)
+
+This addendum documents a separate implementation; it does not authorize live
+role/grant/credential/account changes. The historical local procedure above is
+not a Neon execution procedure and the local bootstrap remains unchanged.
+
+See [Neon administrator provisioning](../docs/NEON_ADMIN_PROVISIONING.md) for the
+complete target pins, profile contract, operator workflow and retirement gates.
+The new tool is `backend/bootstrap_neon_admin.py`; offline tests are
+`backend/test_neon_bootstrap.py`. Neither creates roles, grants or credential files.
+
+The proposed temporary role is `retail_neon_admin_bootstrap`, never the runtime
+login. Allow only CONNECT on neondb, USAGE on public, table SELECT on users and
+INSERT on first_name,last_name,email,password_hash,role,is_active. No elevated
+attributes, other-role memberships, ownership, grant options, sequence privileges,
+CREATE/TEMP or unrelated relation privileges are allowed. Explicitly approve the
+automatic incoming creator membership from neondb_owner with ADMIN=true,
+INHERIT=false, SET=false. Do not alter other memberships or shared grants.
+
+Provision initially NOLOGIN; separately activate LOGIN for at most 30 minutes,
+with connection limit 1 and a strong random database credential in a dedicated
+CurrentUser-DPAPI/NTFS-restricted artifact outside Git. The tool verifies the pinned
+direct endpoint, neondb, verify-full CA, current/session identity, effective
+privileges, reviewed users schema and empty table before its single bound INSERT.
+It rechecks in a bounded SERIALIZABLE transaction and verifies the stored Argon2id
+super_admin row before explicit commit. No retry, upsert or automatic deletion.
+
+Before-commit errors roll back the row; identity allocation may survive rollback.
+Never reset sequences automatically. An uncertain commit requires read-only
+reconciliation. Privileges alone do not enforce exactly one row: retain single
+operator control and retire promptly after either success or failure. Disable
+LOGIN, close/appropriately terminate only bootstrap sessions, clear its password,
+revoke its narrow grants and preferably drop the unowned role. Verify retirement
+before removing its dedicated artifact. Preserve the application account, runtime
+role/profile, verification credentials, CA, local database and .env.
+
+Offline mocks are not proof of PostgreSQL catalog SQL, identity ACL behavior or
+live bootstrap success. Disposable-lab validation and all live provisioning and
+retirement operations require separate approval. No schema or API changes are
+needed for existing Argon2id login using the SELECT-only runtime role.

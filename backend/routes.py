@@ -6,7 +6,7 @@ from psycopg import Connection, sql
 
 from .database import get_connection
 from .schemas import Customer, Invoice, InvoiceDetail, Page, Product
-from .auth import get_current_user, require_roles
+from .auth import get_current_user, require_permission
 
 def validate_query(request: Request):
     allowed = set() if request.path_params else {'page', 'page_size', 'search'}
@@ -16,8 +16,9 @@ def validate_query(request: Request):
 
 
 router = APIRouter(prefix='/api', dependencies=[Depends(get_current_user), Depends(validate_query)])
-STAFF = Depends(require_roles('super_admin', 'supervisor', 'payment_admin'))
-CUSTOMER_STAFF = Depends(require_roles('super_admin', 'supervisor'))
+PRODUCT_READ = Depends(require_permission('products:read'))
+CATALOG_READ = Depends(require_permission('catalog:read'))
+CUSTOMER_STAFF = Depends(require_permission('customers:read'))
 DB = Annotated[Connection, Depends(get_connection)]
 ID = Annotated[int, Path(ge=1, le=9223372036854775807)]
 PAGE = Annotated[int, Query(ge=1, le=1000000)]
@@ -46,17 +47,31 @@ def listing(db, table, columns, search_columns, search, page, page_size):
     return dict(items=rows, total=total, page=page, page_size=page_size)
 
 
-@router.get('/products', response_model=Page[Product], dependencies=[STAFF])
+@router.get('/products', response_model=Page[Product], dependencies=[PRODUCT_READ],
+            description='Read products. Requires super_admin or supervisor; payment_admin is denied.')
 def products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
     return listing(db, 'products', PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size)
 
 
-@router.get('/products/{product_id}', response_model=Product, dependencies=[STAFF])
+@router.get('/products/{product_id}', response_model=Product, dependencies=[PRODUCT_READ],
+            description='Read one product. Requires super_admin or supervisor; payment_admin is denied.')
 def product(product_id: ID, db: DB):
     row = db.execute('SELECT ' + PRODUCT_COLUMNS + ' FROM public.products WHERE product_id=%s', (product_id,)).fetchone()
     if row is None:
         raise HTTPException(404, 'Product not found.')
     return row
+
+
+@router.get('/catalog/products', response_model=Page[Product], dependencies=[CATALOG_READ],
+            description='Authenticated read-only catalog for customer, supervisor and super_admin. Historical records; no inventory or product-origin claims.')
+def catalog_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
+    return listing(db, 'products', PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size)
+
+
+@router.get('/catalog/products/{product_id}', response_model=Product, dependencies=[CATALOG_READ],
+            description='Read one catalog product. Does not expose customer, invoice or credential data.')
+def catalog_product(product_id: ID, db: DB):
+    return product(product_id, db)
 
 
 @router.get('/customers', response_model=Page[Customer], dependencies=[CUSTOMER_STAFF])
@@ -72,7 +87,13 @@ def customer(customer_id: ID, db: DB):
     return row
 
 
-def attach_customers(db, rows):
+def attach_customers(db, rows, *, restricted=False):
+    if restricted:
+        # Invoice identifiers suffice for payment operations. Do not fetch PII.
+        for row in rows:
+            row.pop('customer_id')
+            row['customer'] = None
+        return rows
     ids = list({row['customer_id'] for row in rows if row['customer_id'] is not None})
     related = db.execute('SELECT ' + CUSTOMER_COLUMNS + ' FROM public.customers WHERE customer_id=ANY(%s)', (ids,)).fetchall() if ids else []
     mapping = {row['customer_id']: row for row in related}
@@ -81,10 +102,13 @@ def attach_customers(db, rows):
     return rows
 
 
-@router.get('/invoices', response_model=Page[Invoice], dependencies=[STAFF])
-def invoices(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
+@router.get('/invoices', response_model=Page[Invoice], description=
+            'Read invoices. Requires super_admin, supervisor or payment_admin. '
+            'For payment_admin, customer is always null (withheld); customer personal data is not fetched.')
+def invoices(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+             user=Depends(require_permission('invoices:read'))):
     result = listing(db, 'invoices', 'invoice_id,invoice_no,invoice_date,customer_id', ('invoice_no',), search, page, page_size)
-    attach_customers(db, result['items'])
+    attach_customers(db, result['items'], restricted=user['role'] == 'payment_admin')
     ids = [row['invoice_id'] for row in result['items']]
     totals = db.execute('''SELECT invoice_id,sum(quantity*unit_price) AS total FROM public.invoice_items
         WHERE invoice_id=ANY(%s) GROUP BY invoice_id''', (ids,)).fetchall() if ids else []
@@ -94,12 +118,14 @@ def invoices(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None
     return result
 
 
-@router.get('/invoices/{invoice_id}', response_model=InvoiceDetail, dependencies=[STAFF])
-def invoice(invoice_id: ID, db: DB):
+@router.get('/invoices/{invoice_id}', response_model=InvoiceDetail, description=
+            'Read an invoice and historical lines. Requires super_admin, supervisor or payment_admin. '
+            'For payment_admin, customer is always null (withheld); customer personal data is not fetched.')
+def invoice(invoice_id: ID, db: DB, user=Depends(require_permission('invoices:read'))):
     row = db.execute('SELECT invoice_id,invoice_no,invoice_date,customer_id FROM public.invoices WHERE invoice_id=%s', (invoice_id,)).fetchone()
     if row is None:
         raise HTTPException(404, 'Invoice not found.')
-    attach_customers(db, [row])
+    attach_customers(db, [row], restricted=user['role'] == 'payment_admin')
     lines = db.execute('''SELECT l.invoice_item_id,l.quantity,l.unit_price,
         p.product_id,p.stock_code,p.description,p.unit_price AS current_price,p.is_active
         FROM public.invoice_items l JOIN public.products p ON p.product_id=l.product_id
@@ -112,7 +138,7 @@ def invoice(invoice_id: ID, db: DB):
 
 
 @router.get('/my/invoices', response_model=Page[Invoice])
-def my_invoices(db: DB, user=Depends(require_roles('customer')),
+def my_invoices(db: DB, user=Depends(require_permission('invoices:read_own')),
                 page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
     # Identity comes exclusively from the authenticated server-side session.
     # Unknown customer links produce an empty page; no historical links created.

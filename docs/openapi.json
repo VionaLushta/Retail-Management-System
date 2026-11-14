@@ -8,6 +8,7 @@
     "/api/products": {
       "get": {
         "summary": "Products",
+        "description": "Read products. Requires super_admin or supervisor; payment_admin is denied.",
         "operationId": "products_api_products_get",
         "parameters": [
           {
@@ -109,7 +110,182 @@
     "/api/products/{product_id}": {
       "get": {
         "summary": "Product",
+        "description": "Read one product. Requires super_admin or supervisor; payment_admin is denied.",
         "operationId": "product_api_products__product_id__get",
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Product Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
+    "/api/catalog/products": {
+      "get": {
+        "summary": "Catalog Products",
+        "description": "Authenticated read-only catalog for customer, supervisor and super_admin. Historical records; no inventory or product-origin claims.",
+        "operationId": "catalog_products_api_catalog_products_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000,
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Product_"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
+    "/api/catalog/products/{product_id}": {
+      "get": {
+        "summary": "Catalog Product",
+        "description": "Read one catalog product. Does not expose customer, invoice or credential data.",
+        "operationId": "catalog_product_api_catalog_products__product_id__get",
         "parameters": [
           {
             "name": "product_id",
@@ -352,6 +528,7 @@
     "/api/invoices": {
       "get": {
         "summary": "Invoices",
+        "description": "Read invoices. Requires super_admin, supervisor or payment_admin. For payment_admin, customer is always null (withheld); customer personal data is not fetched.",
         "operationId": "invoices_api_invoices_get",
         "parameters": [
           {
@@ -453,6 +630,7 @@
     "/api/invoices/{invoice_id}": {
       "get": {
         "summary": "Invoice",
+        "description": "Read an invoice and historical lines. Requires super_admin, supervisor or payment_admin. For payment_admin, customer is always null (withheld); customer personal data is not fetched.",
         "operationId": "invoice_api_invoices__invoice_id__get",
         "parameters": [
           {

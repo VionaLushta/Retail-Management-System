@@ -1,0 +1,9 @@
+{
+  "source": "Online Retail.xlsx",
+  "source_rows": 541909,
+  "unique_stock_codes": 4070,
+  "products_with_positive_historical_price": 3938,
+  "products_without_positive_price": 132,
+  "price_policy": "first positive source-row price; never a verified current offer",
+  "origin_policy": "not provided; transaction Country is not manufacture origin"
+}

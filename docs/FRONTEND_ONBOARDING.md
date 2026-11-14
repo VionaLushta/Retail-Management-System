@@ -1,62 +1,25 @@
 # Frontend developer onboarding
 
-No PostgreSQL installation, import script, database dump or database credentials
-are required for frontend work. Access to real data will be through an approved
-shared FastAPI API and an individual application account.
+The React/Vite application is implemented in `frontend/`. Start with the
+[frontend README](../frontend/README.md) for exact installation, demo/live modes,
+role mapping, proxy design, limitations and verification commands.
 
-## Start immediately with the contract
+No PostgreSQL installation, import, dump or database credentials are needed for
+frontend development. Use explicit synthetic demo mode for visual work. Live
+sign-in requires an existing authorized application account and separately started
+secure local backend. Never substitute fixtures automatically after API failure.
 
-After the owner publishes this reviewed layout:
+The same-origin Vite proxy preserves browser Host and Origin and binds only to
+127.0.0.1. It does not change backend authentication or permissions. Customer catalog access now uses authenticated read-only catalog routes.
+Write operations, expenses and checkout still require future approved backend
+endpoints. Expense Manager is synthetic-only; payment_admin retains its
+existing meaning and permissions.
 
-```powershell
-git clone https://github.com/VionaLushta/Retail-Management-System.git
-cd Retail-Management-System
-git switch -c frontend/initial-setup
-```
+Consult [API_CONTRACT.md](API_CONTRACT.md) and the OpenAPI snapshot for data shapes.
+Prices/totals are decimal strings, historical invoice prices are distinct from
+current catalog prices, and nullable historical identity fields must stay honest.
+Do not add inventory, invoice status, personal records or financial results that
+the API does not provide. No real credentials belong in frontend variables.
 
-1. Read [API_CONTRACT.md](API_CONTRACT.md) and import `docs/openapi.json` into
-   your preferred API/schema tooling, or inspect it as JSON.
-2. Use `docs/examples/` as synthetic UI/mock payloads. They are not real database
-   records or credentials and do not create a login account.
-3. Plan product, customer and invoice tables, invoice details, pagination, search,
-   login/expiry states, missing-data labels, empty/error views and role-based UI.
-4. Agree with the team on a frontend framework/package manager and Node version,
-   then propose a starter inside `frontend/`. None has been selected or installed.
-
-There is no package.json yet: `npm install` / `npm run dev` are not currently
-valid startup instructions. Frontend scaffolding is a separate implementation
-decision; P0 supplies the workspace and contract rather than inventing an app.
-
-## When shared access is approved
-
-The owner will provide a public API base URL (not a database URL), an individual
-application account and documented local/preview authentication behavior.
-Frontend public environment variables may contain the API URL only. Never put
-database passwords, operator secrets or service-role keys into bundled code.
-`frontend/.env.example` is currently a commented design example, not runtime config.
-
-Current auth is same-origin and local-only. CORS is disabled; the cookie uses
-SameSite=Strict and is scoped to `/api`. An arbitrary localhost UI cannot simply
-call a future hosted API and expect login cookies to work. Prefer a reviewed
-same-origin UI/API deployment or explicitly approved development-proxy/origin
-design. Do not remove origin checks, spoof roles or ask for database credentials
-to work around this boundary.
-
-Use `credentials: 'include'` for authenticated fetches only once the approved
-same-origin/origin policy is available. Handle 401 by showing login/expiry UI,
-403 as lack of permission, 422 as invalid input, 429 as throttling, and 503 as
-temporary database unavailability. Do not assume every upstream proxy error is JSON.
-
-## Data rules
-
-- Treat prices/totals as exact decimal strings; use an appropriate decimal
-  representation for calculations, not binary floating-point arithmetic.
-- Do not substitute product catalog prices for historical line prices.
-- Display null names/contact fields honestly; do not fabricate customer identities.
-- Preserve cancellation prefixes, negative quantities, zero-price lines and repeats.
-- Source customer IDs are strings; leading zeros matter.
-- Invoice dates are naive historical timestamps, not UTC instants.
-- Imported products can be inactive; do not silently hide all historical records.
-
-Coordinate contract changes with Backend and use pull requests. Payment writes,
-user management, remote hosting and account provisioning remain future scope.
+Use the frontend component/browser tests and synthetic backend proxy-contract
+tests before review. Live authenticated E2E remains a separate operator task.

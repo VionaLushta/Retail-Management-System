@@ -2,8 +2,9 @@
 
 Python 3.12 / FastAPI backend with a verified PostgreSQL 18 historical dataset.
 Teammates can develop against fixtures and the API contract without installing
-PostgreSQL or importing the dataset. The frontend workspace is documented but
-does not yet contain a runnable application.
+PostgreSQL or importing the dataset. The React/Vite frontend now includes four
+role-specific experiences with explicit synthetic demo mode. See
+[frontend startup and limits](frontend/README.md).
 
 **Current limits:** the API intentionally runs on localhost, requires application
 login, and uses a restricted SELECT-only database role. Shared hosting and initial
@@ -27,7 +28,7 @@ tables, imports data, or creates an administrator.
 backend/           FastAPI application, authentication, schemas, fixture/API tests
 database/          Schema-only export, guarded maintenance tools and their tests
 docs/              API contract, synthetic examples, onboarding and publication review
-frontend/          Frontend workspace instructions and public-config example
+frontend/          React/Vite application, isolated demos and frontend tests
 tools/run_tests.py Offline/full test runner with live PostgreSQL safety checks
 .env.example       Empty-credential configuration template; not a provisioned account
 requirements.txt   Pinned Python application dependencies

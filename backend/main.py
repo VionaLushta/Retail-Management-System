@@ -1,7 +1,7 @@
 """Run locally: python -m backend.main (loopback only, no proxy headers)."""
 import logging
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from ipaddress import ip_address
 
 from fastapi import FastAPI, Request
@@ -14,7 +14,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .routes import router
 from .schemas import ErrorResponse
 from .auth import router as auth_router, sessions, attempts, lock
-from .database import DatabaseAccessError
+from .database import DatabaseAccessError, read_only_connection
+from . import neon_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +24,19 @@ logger = logging.getLogger(__name__)
 async def lifespan(application):
     if os.getenv('APP_ENV', 'development') not in ('development', 'local', 'test'):
         raise RuntimeError('This API supports local single-process development only.')
+    neon = neon_runtime.required() or os.getenv('DB_ENV') == 'neon_development'
     try:
+        if neon:
+            try:
+                neon_runtime.activate()
+                with contextmanager(read_only_connection)():
+                    pass
+            except Exception:
+                raise RuntimeError('Protected Neon local startup rejected.') from None
         yield
     finally:
+        if neon:
+            neon_runtime.clear_credentials()
         # A restart loses all sessions and counters; no session survives it.
         with lock:
             sessions.clear()

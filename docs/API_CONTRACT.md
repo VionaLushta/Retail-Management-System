@@ -18,6 +18,8 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/auth/logout` | POST | 204, no body | Invalidate session; safe to repeat |
 | `/api/products` | GET | 200 Page<Product> | Product listing |
 | `/api/products/{product_id}` | GET | 200 Product | One product |
+| `/api/catalog/products` | GET | 200 Page<Product> | Authenticated customer/staff read-only catalog |
+| `/api/catalog/products/{product_id}` | GET | 200 Product | One catalog product; product fields only |
 | `/api/customers` | GET | 200 Page<Customer> | Customer listing |
 | `/api/customers/{customer_id}` | GET | 200 Customer | One customer |
 | `/api/invoices` | GET | 200 Page<Invoice> | All-invoice listing for staff |
@@ -48,12 +50,42 @@ does not itself provision accounts or grant access.
 
 ## Authorization matrix
 
-| Role | Products | Customers | All invoices/detail | My invoices |
-| --- | --- | --- | --- | --- |
-| `super_admin` | Yes | Yes | Yes | No |
-| `supervisor` | Yes | Yes | Yes | No |
-| `payment_admin` | Yes | No | Yes | No |
-| `customer` | No | No | No | Own linked invoices only |
+| Role | Staff products | Catalog products | Customers | All invoices/detail | My invoices |
+| --- | --- | --- | --- | --- | --- |
+| `super_admin` | Yes | Yes | Yes | Yes | No |
+| `supervisor` | Yes | Yes | Yes | Yes | No |
+| `payment_admin` | No | No | No | Yes (customer redacted) | No |
+| `customer` | No | Yes | No | No | Own linked invoices only |
+
+`catalog:read` permits only the two authenticated GET catalog routes. It is granted
+to customer, supervisor and super_admin in application policy, not as a new
+PostgreSQL grant. Catalog queries project the existing Product fields only and
+use the same READ ONLY sessions, pagination and literal search validation as staff
+reads. No public/anonymous access, writes, personal records or invoice access is
+introduced. Restarting the backend is necessary to load new routes; no startup or
+live database verification was performed while implementing them.
+
+Products do not have images, country-of-manufacture or stock quantities in the
+schema. Frontend AI illustrations are explicit local presentation assets matched
+by stock code AND description. Excel Country belongs to transactions/customer
+location and must not be presented as product origin. Preview source-row prices
+are historical; live current_price remains the database value returned by the API.
+
+The centralized capability policy is `backend/permissions.py`. `super_admin` has
+read/create/update/delete capabilities for products, customers, invoices, payments
+and users, plus report reads. `supervisor` has business/report reads only and no
+user-account access. `payment_admin` has invoice reads and payment
+read/create/update/delete capabilities only. Unknown roles/capabilities deny access.
+These capabilities are a foundation: no business write or payment routes are
+enabled, and all runtime database transactions remain READ ONLY.
+
+For `payment_admin`, invoice list/detail always return `customer: null`, even
+when a customer exists. No customer identity/contact fields are fetched for these
+responses. Use `invoice_id` / `invoice_no` for payment references. For other
+permitted roles, existing customer projection behavior is unchanged. A null
+customer therefore means absent **or withheld**; clients must not infer a missing
+database relationship from it. Historical product data embedded in invoice lines
+remains available, but standalone product routes are denied to payment admins.
 
 `/api/my/invoices` scopes queries through `customers.user_id` from the server-side
 session. A customer without a link receives an empty page. There is no customer
@@ -147,3 +179,34 @@ Update response models/routes, relevant fixture tests, this document, synthetic
 examples and the OpenAPI snapshot together in a reviewed change. Do not add an
 authentication bypass, database password, default account or automatic import to
 make an example runnable. Payment/CRUD/session/hosting changes are separate scope.
+
+## Read-only database profiles (Phase 3 Step 1)
+
+`DB_ENV=local` (default) uses existing `PGHOST`/`PGPORT`/`PGDATABASE` settings.
+Host defaults to `127.0.0.1` and must be `127.0.0.1`, `localhost` or `::1`.
+Database names are validated identifiers, not fixed to a particular database.
+A complete `API_PGUSER`/`API_PGPASSWORD` pair takes precedence; partial pairs fail.
+The existing local `PGUSER`/`PGPASSWORD` fallback remains subject to the
+SELECT-only privilege gate. No default database credentials exist.
+
+`DB_ENV=neon_development` now uses the existing Windows DPAPI CurrentUser runtime
+artifact, not plaintext environment credentials. The dedicated operator command,
+for a separately authorized local startup, is `python -B -m backend.neon_local`.
+See [secure local Neon startup](NEON_LOCAL_STARTUP.md).
+
+All Neon entry points enforce the approved direct-endpoint SHA-256 pin, port 5432,
+database `neondb`, exact role `retail_api_readonly`, verify-full TLS and the fixed
+CA path/byte pin. Optional legacy public NEON target settings must match the
+protected profile; NEON_API_PGPASSWORD is rejected. Libpq service/hostaddr/options
+redirection fails before connecting. A Neon-only process latch prevents fallback
+on loading/session failure. Startup and every request-scoped session verify
+identity, TLS, READ ONLY state and approved least privileges. Configuration and
+session errors expose only static messages.
+
+`APP_ENV` still permits only development/local/test; Neon selection does not
+enable public hosting. The dedicated path does not load the local .env. Existing
+local-profile .env loading and credentials remain unchanged. No pooling, writes,
+provisioning or migrations are enabled; the provisioning version gate remains
+180006. Offline tests do not establish live connectivity or prove current Windows
+DPAPI/NTFS/certificate/grant behavior. A separately authorized live local startup
+of the new path is still required.

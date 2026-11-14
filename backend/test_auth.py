@@ -86,7 +86,7 @@ class AuthTests(unittest.TestCase):
         db = FixtureDB()
         self.addCleanup(db.close)
         app.dependency_overrides[get_connection] = lambda: db
-        for role,allowed in [('super_admin',{'products','customers','invoices'}),('supervisor',{'products','customers','invoices'}),('payment_admin',{'products','invoices'}),('customer',set())]:
+        for role,allowed in [('super_admin',{'products','customers','invoices'}),('supervisor',{'products','customers','invoices'}),('payment_admin',{'invoices'}),('customer',set())]:
             self.users[100]['role']=role
             self.client.cookies.clear()
             self.assertEqual(self.login().status_code,200)
@@ -261,8 +261,9 @@ class AuthTests(unittest.TestCase):
         # including effective table access and SET ROLE checks, without an operator.
         for name, role, create, select_only, privileged_set in cases:
             with self.subTest(privilege=name), patch.dict(os.environ, {
-                    'PGDATABASE':'retail_management_db', 'API_PGUSER':'test_runtime',
-                    'API_PGPASSWORD':'test-only-not-a-real-password'}), \
+                    'DB_ENV':'local', 'APP_ENV':'test', 'PGHOST':'127.0.0.1',
+                    'PGPORT':'5432', 'PGDATABASE':'retail_management_db', 'API_PGUSER':'test_runtime',
+                    'API_PGPASSWORD':'test-only-not-a-real-password'}, clear=True), \
                     patch('backend.database.psycopg.connect') as connect:
                 db = connect.return_value.__enter__.return_value
                 db.execute.side_effect = [MagicMock(), MagicMock(), MagicMock(),

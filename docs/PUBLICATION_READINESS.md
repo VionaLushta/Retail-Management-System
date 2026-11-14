@@ -69,7 +69,8 @@ in that manifest.
   environment, trusted-host/proxy, origin, Secure-cookie and session design.
 - No application users exist; bootstrap and individual teammate provisioning need
   separate approval. Runtime SELECT-only access must not be weakened.
-- No frontend framework/package.json exists. Agree on and implement a starter.
+- React/Vite frontend is implemented. Review its lockfile, demo/live separation and
+  synthetic tests; live authenticated integration remains unverified.
 - CI/branch protection and a team API/schema review policy need setup/approval.
 - A populated cloud development copy needs an approved post-import backup/copy;
   the original verified backup predates invoice import. Do not re-import production.

@@ -5,8 +5,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 import psycopg
 from psycopg.rows import dict_row
+from .config import database_config
+from . import neon_runtime
 
-load_dotenv(Path(__file__).resolve().parents[1] / '.env', override=False)
+if not neon_runtime.required() and os.getenv('DB_ENV', 'local') != 'neon_development':
+    load_dotenv(Path(__file__).resolve().parents[1] / '.env', override=False)
 
 
 class DatabaseAccessError(RuntimeError):
@@ -14,24 +17,25 @@ class DatabaseAccessError(RuntimeError):
 
 
 def read_only_connection(*, verify_privileges=True):
-    if os.getenv('PGDATABASE') != 'retail_management_db' or not (os.getenv('API_PGUSER') or os.getenv('PGUSER')):
-        raise RuntimeError('Database configuration is missing or invalid.')
-    # Explicit kwargs avoid accidental use of a different libpq service/database.
-    kwargs = {name: os.getenv(env) for name, env in (
-        ('host', 'PGHOST'), ('port', 'PGPORT'), ('dbname', 'PGDATABASE'),
-        ('user', 'PGUSER'), ('password', 'PGPASSWORD')) if os.getenv(env)}
-    if os.getenv('PGSSLMODE'):
-        kwargs['sslmode'] = os.environ['PGSSLMODE']
-    # Optional separate API credentials can be supplied later without changing
-    # importer credentials. No roles/grants are created by this application.
-    for name, env in (('user', 'API_PGUSER'), ('password', 'API_PGPASSWORD')):
-        if os.getenv(env):
-            kwargs[name] = os.environ[env]
+    try:
+        config = database_config()
+    except neon_runtime.NeonRuntimeError:
+        raise DatabaseAccessError('Protected Neon runtime configuration rejected.') from None
+    kwargs = config.kwargs
+    neon = config.profile == 'neon_development'
+    options = '-c default_transaction_read_only=on'
+    if neon:
+        options += ' -c statement_timeout=10000 -c lock_timeout=3000 -c transaction_timeout=30000 -c idle_in_transaction_session_timeout=15000'
     with psycopg.connect(**kwargs, connect_timeout=5, row_factory=dict_row,
-                         options='-c default_transaction_read_only=on') as connection:
+                         options=options) as connection:
         connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
         connection.execute("SET LOCAL statement_timeout = '10s'")
         connection.execute("SET LOCAL lock_timeout = '3s'")
+        if neon:
+            try:
+                neon_runtime.verify_session(connection, kwargs)
+            except neon_runtime.NeonRuntimeError:
+                raise DatabaseAccessError('Protected Neon read-only session rejected.') from None
         if verify_privileges:
             role = connection.execute('''SELECT rolsuper,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls
                 FROM pg_roles WHERE rolname=current_user''').fetchone()

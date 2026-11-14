@@ -72,7 +72,7 @@ class SchemaMappingTests(unittest.TestCase):
                     return self
                 def fetchone(self): return self.rows[0]
                 def fetchall(self): return self.rows
-            result = invoice(1, Probe())
+            result = invoice(1, Probe(), user={'role': 'super_admin'})
         self.assertEqual(result['total'], Decimal('6.00'))
         self.assertEqual(result['items'][0]['product']['current_price'], Decimal('9.00'))
 

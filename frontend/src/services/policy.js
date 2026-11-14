@@ -1,0 +1,35 @@
+export const roles = {
+  super_admin: { title: 'Super Admin', home: '/app/overview', pages: ['overview','products','customers','invoices','users','reports'] },
+  supervisor: { title: 'Read-Only Admin', home: '/app/overview', pages: ['overview','products','customers','invoices','reports'] },
+  payment_admin: { title: 'Finance workspace', home: '/app/invoices', pages: ['invoices'] },
+  expense_demo: { title: 'Expense Manager', home: '/app/overview', pages: ['overview','expenses','reports'] },
+  customer: { title: 'Customer', home: '/store', pages: [] },
+};
+export function allowed(role, page, demo = false) {
+  if (role === 'expense_demo' && !demo) return false;
+  return !!roles[role]?.pages.includes(page);
+}
+export const unavailable = 'Unavailable: no approved backend endpoint. No database changes will be made.';
+export function money(value) {
+  if (value === null || value === undefined || value === '') return 'Price unavailable';
+  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', maximumFractionDigits:6 }).format(Number(value));
+}
+export function cartCompatiblePrice(value) {
+  return /^\d+(\.\d{1,2})?$/.test(String(value)) && Number(value)>0;
+}
+// Decimal strings are converted to integer pence, never summed as floats.
+export function pence(value) {
+  if (!/^\d+(\.\d{1,2})?$/.test(String(value))) throw new Error('Invalid price');
+  const [whole, fraction = ''] = String(value).split('.');
+  const result = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  if (!Number.isSafeInteger(result)) throw new Error('Price out of range');
+  return result;
+}
+export function cartTotal(items) {
+  return items.reduce((total, item) => {
+    if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 99) throw new Error('Invalid quantity');
+    const next = total + pence(item.product.current_price) * item.quantity;
+    if (!Number.isSafeInteger(next)) throw new Error('Cart out of range');
+    return next;
+  }, 0);
+}
