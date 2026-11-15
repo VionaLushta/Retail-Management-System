@@ -24,6 +24,24 @@ HOST='ep-synthetic.us-east-2.aws.neon.tech'
 SECRET='SYNTHETIC_RUNTIME_PASSWORD_NEVER_PRINT'
 
 
+class SafeDiagnosticTests(unittest.TestCase):
+    def test_logs_stage_class_and_sqlstate_without_exception_text(self):
+        failure = psycopg.errors.InvalidPassword(SECRET)
+        with self.assertLogs(secure.logger, level='WARNING') as logs:
+            secure.report_failure('postgresql_connect_tls_authenticate', failure)
+        self.assertIn('stage=postgresql_connect_tls_authenticate', logs.output[0])
+        self.assertIn('error_type=InvalidPassword sqlstate=28P01', logs.output[0])
+        self.assertNotIn(SECRET, str(logs.output))
+
+    def test_untrusted_sqlstate_is_not_logged(self):
+        failure = RuntimeError(SECRET)
+        failure.sqlstate = SECRET
+        with self.assertLogs(secure.logger, level='WARNING') as logs:
+            secure.report_failure('profile_json', failure)
+        self.assertIn('sqlstate=unavailable', logs.output[0])
+        self.assertNotIn(SECRET, str(logs.output))
+
+
 class ProfileTests(unittest.TestCase):
     def setUp(self):
         self.driver=self.enterContext(patch.object(psycopg,'connect',side_effect=AssertionError('Live DB forbidden')))

@@ -21,6 +21,8 @@ class AuthTests(unittest.TestCase):
         cls.encoded = auth.hash_password(cls.password)
 
     def setUp(self):
+        # Never load SMTP secrets or send real mail in authentication fixtures.
+        self.notification_mock = self.enterContext(patch.object(auth, 'notify_account_event'))
         self.users = {
             100: dict(user_id=100,first_name='Test',last_name='Admin',email='admin@example.test',
                       password_hash=self.encoded,role='super_admin',is_active=True),
@@ -56,6 +58,95 @@ class AuthTests(unittest.TestCase):
         raw=self.client.cookies.get(auth.COOKIE)
         self.assertNotIn(raw,auth.sessions)
         self.assertIn(auth.key_for(raw),auth.sessions)
+
+    def test_missing_database_configuration_is_safe_service_unavailable(self):
+        from .config import ConfigurationError
+        self.email_mock.side_effect = ConfigurationError('synthetic-private-value')
+        with self.assertLogs('backend.main', level='WARNING') as logs:
+            response = self.login(101)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()['error']['code'], 'database_unavailable')
+        self.assertNotIn('synthetic-private-value', response.text + str(logs.output))
+        self.notification_mock.assert_not_called()
+
+    def test_login_notification_only_on_successful_credentials(self):
+        self.assertEqual(self.login(101).status_code, 200)
+        self.notification_mock.assert_called_once()
+        args, kwargs = self.notification_mock.call_args
+        self.assertEqual(args, ({'role': 'customer', 'email': 'customer@example.test'}, 'login'))
+        self.assertIsNotNone(kwargs['occurred_at'].tzinfo)
+        self.assertEqual(self.client.get('/api/auth/me').status_code, 200)
+        self.assertEqual(self.notification_mock.call_count, 1)
+        self.assertEqual(self.login(101).status_code, 200)
+        self.assertEqual(self.notification_mock.call_count, 2)
+        self.notification_mock.reset_mock()
+        self.assertEqual(self.login().status_code, 200)
+        self.assertEqual(self.client.post('/api/auth/login', json={
+            'email': 'customer@example.test', 'password': 'wrong'}).status_code, 401)
+        self.notification_mock.assert_called_once()
+
+    def test_smtp_failure_preserves_customer_session(self):
+        from . import email_service
+        self.notification_mock.side_effect = email_service.notify_account_event
+        with patch.object(email_service, 'dotenv_values', return_value={
+                'SMTP_ENABLED': 'true', 'SMTP_USERNAME': 'sender@example.test',
+                'SMTP_APP_PASSWORD': 'synthetic-test-password'}), patch.object(
+                    email_service.smtplib, 'SMTP', side_effect=OSError('private details')):
+            self.assertEqual(self.login(101).status_code, 200)
+        self.assertEqual(self.client.get('/api/auth/me').status_code, 200)
+
+    def test_smtp_authentication_and_send_failure_preserve_customer_session(self):
+        import smtplib
+        from . import email_service
+        self.notification_mock.side_effect = email_service.notify_account_event
+        with patch.object(email_service, 'dotenv_values', return_value={
+                'SMTP_ENABLED': 'true', 'SMTP_USERNAME': 'sender@example.test',
+                'SMTP_APP_PASSWORD': 'synthetic-password'}), patch.object(
+                    email_service.smtplib, 'SMTP') as smtp:
+            connection = smtp.return_value.__enter__.return_value
+            for method, stage, exc in (
+                ('login', 'authenticate', smtplib.SMTPAuthenticationError(535, b'private details')),
+                ('send_message', 'send', smtplib.SMTPDataError(554, b'private details')),
+            ):
+                with self.subTest(stage=stage):
+                    getattr(connection, method).side_effect = exc
+                    with self.assertLogs(email_service.logger, level='WARNING') as logs:
+                        self.assertEqual(self.login(101).status_code, 200)
+                    self.assertIn(f'stage={stage} error_type={type(exc).__name__}', logs.output[0])
+                    self.assertEqual(self.client.get('/api/auth/me').status_code, 200)
+                    getattr(connection, method).side_effect = None
+
+    def test_real_response_executes_one_smtp_task_per_customer_login(self):
+        from . import email_service
+        # Exercise the actual FastAPI response, middleware and BackgroundTasks,
+        # replacing only external configuration/database/SMTP, never the task body.
+        self.notification_mock.side_effect = email_service.notify_account_event
+        with patch.object(email_service, 'dotenv_values', return_value={
+                'SMTP_ENABLED': 'true', 'SMTP_USERNAME': 'sender@example.test',
+                'SMTP_APP_PASSWORD': 'synthetic-password'}), patch.object(
+                    email_service.smtplib, 'SMTP') as smtp:
+            connection = smtp.return_value.__enter__.return_value
+            connection.send_message.return_value = {}
+            for count in (1, 2):
+                with self.assertLogs(email_service.logger, level='INFO') as logs:
+                    response = self.login(101)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn('HttpOnly', response.headers['set-cookie'])
+                self.assertEqual(connection.send_message.call_count, count)
+                self.assertEqual([line.split(':')[-1] for line in logs.output], [
+                    'account_email login_task_scheduled', 'account_email task_started',
+                    'account_email smtp_started', 'account_email smtp_accepted'])
+            message = connection.send_message.call_args.args[0]
+            self.assertEqual(message['To'], self.users[101]['email'])
+            self.assertEqual(self.client.get('/api/auth/me').status_code, 200)
+            self.assertEqual(self.client.post('/api/auth/login', json={
+                'email': self.users[101]['email'], 'password': 'wrong'}).status_code, 401)
+            self.users[101]['is_active'] = False
+            self.assertEqual(self.login(101).status_code, 401)
+            for role in ('super_admin', 'supervisor', 'payment_admin'):
+                self.users[100]['role'] = role
+                self.assertEqual(self.login().status_code, 200)
+            self.assertEqual(connection.send_message.call_count, 5)
 
     def test_wrong_missing_and_inactive_are_identical(self):
         failures=[]
@@ -122,7 +213,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.login(101).status_code,200)
         self.assertEqual(self.client.get('/api/products',headers={'X-Role':'super_admin'}).status_code,403)
         self.assertEqual(self.client.patch('/api/auth/me',json={'role':'super_admin'}).status_code,405)
-        self.assertEqual(self.client.post('/api/auth/register',json={}).status_code,404)
+        self.assertEqual(self.client.post('/api/auth/register',json={}).status_code,422)
         self.assertEqual(self.users[101]['role'],'customer')
 
     def test_customer_ownership_query_and_empty_link(self):

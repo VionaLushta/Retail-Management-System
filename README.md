@@ -103,7 +103,9 @@ test requirement once approved application features add data.
 
 Users, payments and payment documents were not generated from the source dataset.
 The first administrator and subsequent teammate accounts require separate approval.
-The API currently has no user-management, payment-write or business CRUD routes.
+Account lifecycle routes and restricted staff creation now require the reviewed
+[account migration and separate writer](docs/ACCOUNT_SECURITY.md). Payment-write
+and business CRUD remain unavailable.
 
 ## Dataset attribution and code licensing
 

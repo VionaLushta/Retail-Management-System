@@ -26,8 +26,13 @@ def read_only_connection(*, verify_privileges=True):
     options = '-c default_transaction_read_only=on'
     if neon:
         options += ' -c statement_timeout=10000 -c lock_timeout=3000 -c transaction_timeout=30000 -c idle_in_transaction_session_timeout=15000'
-    with psycopg.connect(**kwargs, connect_timeout=5, row_factory=dict_row,
-                         options=options) as connection:
+    try:
+        opened = psycopg.connect(**kwargs, connect_timeout=5, row_factory=dict_row, options=options)
+    except Exception as exc:
+        if neon:
+            neon_runtime.report_failure('postgresql_connect_tls_authenticate', exc)
+        raise
+    with opened as connection:
         connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
         connection.execute("SET LOCAL statement_timeout = '10s'")
         connection.execute("SET LOCAL lock_timeout = '3s'")

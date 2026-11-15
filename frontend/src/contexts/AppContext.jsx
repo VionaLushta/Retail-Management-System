@@ -46,6 +46,7 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
     try { await real.logout(); setUser(null); setCart([]); }
     catch (error) { setNotice('Sign-out was not confirmed by the server. Please retry.'); throw error; }
   }
-  return <Context.Provider value={{ demo, user, loading, notice, setNotice, api, login, logout,
+  function clearSession() { setUser(null); setCart([]); }
+  return <Context.Provider value={{ demo, user, loading, notice, setNotice, api, accountApi: real, login, logout, clearSession,
     enterDemo, exitDemo, cart, setCart }}>{children}</Context.Provider>;
 }

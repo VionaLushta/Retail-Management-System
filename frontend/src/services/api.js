@@ -2,6 +2,8 @@ const messages = {
   401: 'Your session has expired. Please sign in again.',
   403: 'Your account does not have permission to view this resource.',
   404: 'This record could not be found.', 422: 'Please check the supplied information.',
+  400: 'The password or reset link was not accepted.',
+  409: 'An account could not be created with these details.',
   429: 'Too many requests. Please wait before trying again.',
   503: 'The data service is temporarily unavailable.',
 };
@@ -36,6 +38,11 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
   return {
     me: () => request('/auth/me'),
     login: (email, password) => request('/auth/login', { method: 'POST', body: { email, password } }),
+    register: body => request('/auth/register', { method: 'POST', body }),
+    createAccount: body => request('/auth/accounts', { method: 'POST', body }),
+    forgotPassword: email => request('/auth/forgot-password', { method: 'POST', body: { email } }),
+    resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
+    changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
     logout: () => request('/auth/logout', { method: 'POST' }),
     list(resource, { page = 1, search = '', signal } = {}) {
       if (!['products','catalog/products','customers','invoices','my/invoices'].includes(resource)) throw new ApiError(404);

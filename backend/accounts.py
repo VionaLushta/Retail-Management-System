@@ -1,0 +1,201 @@
+"""Transactional account writes and one-use reset tokens. No startup writes."""
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import logging
+import secrets
+from threading import Lock
+import time
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from psycopg.errors import UniqueViolation
+
+from . import auth
+from .account_database import account_connection, account_settings
+from .account_schemas import (RegisterRequest, StaffAccountRequest, EmailRequest,
+                              ChangePasswordRequest, ResetPasswordRequest)
+from .email_service import notify_account_event, notify_reset_link
+from .schemas import AuthUser
+
+logger = logging.getLogger(__name__)
+RESET_MINUTES = 15
+PUBLIC_FORGOT_MESSAGE = 'If an eligible account exists, password reset instructions will be sent.'
+account_attempts = defaultdict(deque)
+rate_lock = Lock()
+router = APIRouter(prefix='/api/auth', tags=['accounts'], dependencies=[Depends(auth.same_origin)])
+
+
+def rate_limit(request, operation, identity):
+    now = time.monotonic()
+    digest = sha256(identity.encode('utf-8')).hexdigest()
+    keys = [(operation, 'account', digest, 5),
+            (operation, 'peer', request.client.host, 30),
+            (operation, 'global', 'local', 100)]
+    with rate_lock:
+        for key, times in list(account_attempts.items()):
+            while times and times[0] <= now-900:
+                times.popleft()
+            if not times:
+                del account_attempts[key]
+        if len(account_attempts) >= 10000 or any(
+                len(account_attempts[k[:3]]) >= k[3] for k in keys):
+            raise HTTPException(429, 'Too many attempts.', headers={'Retry-After': '900'})
+        for key in keys:
+            account_attempts[key[:3]].append(now)
+
+
+def new_hash(password):
+    if not auth.login_slots.acquire(blocking=False):
+        raise HTTPException(429, 'Authentication temporarily busy.')
+    try:
+        return auth.hash_password(password)
+    finally:
+        auth.login_slots.release()
+
+
+def create_account(payload, role):
+    encoded = new_hash(payload.password.get_secret_value())
+    try:
+        with account_connection() as db:
+            user = db.execute('''INSERT INTO public.users
+                (first_name,last_name,email,password_hash,role,is_active)
+                VALUES (%s,%s,%s,%s,%s,true)
+                RETURNING user_id,first_name,last_name,email,role,is_active''',
+                (payload.first_name, payload.last_name, payload.email, encoded, role)).fetchone()
+        # Exiting the connection commits BEFORE a notification can be scheduled.
+        return user
+    except UniqueViolation:
+        raise HTTPException(409, 'Unable to create account with these details.') from None
+
+
+def frontend_origin():
+    value = (account_settings().get('FRONTEND_URL') or '').strip()
+    url = urlsplit(value)
+    if (url.scheme not in ('http','https') or not url.hostname or url.username or url.password
+            or url.path not in ('','/') or url.query or url.fragment
+            or any(c.isspace() for c in value)
+            or (url.scheme == 'http' and url.hostname not in ('127.0.0.1','localhost','::1'))):
+        raise ValueError('FRONTEND_URL must be an approved frontend origin.')
+    return value.rstrip('/')
+
+
+def issue_reset(email):
+    """Runs after a generic response; SMTP/storage errors cannot enumerate accounts."""
+    stage = 'frontend_url'
+    try:
+        origin = frontend_origin()
+        stage = 'reset_transaction'
+        raw_token = secrets.token_urlsafe(32)
+        digest = sha256(raw_token.encode('ascii')).hexdigest()
+        with account_connection() as db:
+            user = db.execute('''SELECT user_id,email,role,is_active,credential_version
+                FROM public.users WHERE email=%s FOR UPDATE''', (email,)).fetchone()
+            if not user or not user['is_active'] or user['role'] not in auth.ROLES:
+                return
+            now = datetime.now(timezone.utc)
+            db.execute('''UPDATE public.password_reset_tokens SET consumed_at=%s
+                WHERE user_id=%s AND consumed_at IS NULL''', (now, user['user_id']))
+            db.execute('''INSERT INTO public.password_reset_tokens
+                (token_hash,user_id,credential_version,created_at,expires_at,consumed_at)
+                VALUES (%s,%s,%s,%s,%s,NULL)''',
+                (digest,user['user_id'],user['credential_version'],now,now+timedelta(minutes=RESET_MINUTES)))
+        stage = 'reset_email'
+        # Fragment keeps the token out of HTTP request URLs and access logs.
+        notify_reset_link(user, origin + '/reset-password#token=' + raw_token)
+    except Exception as exc:
+        logger.warning('account_reset failed stage=%s error_type=%s', stage, type(exc).__name__)
+
+
+def invalidate_tokens(db, user_id, now):
+    db.execute('''UPDATE public.password_reset_tokens SET consumed_at=%s
+        WHERE user_id=%s AND consumed_at IS NULL''', (now, user_id))
+
+
+def change_password(user_id, current, new):
+    with account_connection() as db:
+        user = db.execute('''SELECT user_id,email,role,is_active,password_hash,credential_version
+            FROM public.users WHERE user_id=%s FOR UPDATE''', (user_id,)).fetchone()
+        if not auth.login_slots.acquire(blocking=False):
+            raise HTTPException(429, 'Authentication temporarily busy.')
+        try:
+            if (not user or not user['is_active'] or user['role'] not in auth.ROLES
+                    or not auth.verify_password(user['password_hash'], current)):
+                raise HTTPException(400, 'Current password was not accepted.')
+            encoded = auth.hash_password(new)
+        finally:
+            auth.login_slots.release()
+        db.execute('''UPDATE public.users SET password_hash=%s,credential_version=credential_version+1
+            WHERE user_id=%s''', (encoded,user_id))
+        invalidate_tokens(db, user_id, datetime.now(timezone.utc))
+    auth.revoke_user_sessions(user_id)
+    return user
+
+
+def reset_password(raw_token, new):
+    digest = sha256(raw_token.encode('ascii')).hexdigest()
+    with account_connection() as db:
+        token = db.execute('SELECT user_id FROM public.password_reset_tokens WHERE token_hash=%s', (digest,)).fetchone()
+        if not token:
+            raise HTTPException(400, 'Invalid or expired reset link.')
+        # All password/reset operations lock the user first, then token rows.
+        user = db.execute('''SELECT user_id,email,role,is_active,credential_version
+            FROM public.users WHERE user_id=%s FOR UPDATE''', (token['user_id'],)).fetchone()
+        now = datetime.now(timezone.utc)
+        token = db.execute('''SELECT token_hash FROM public.password_reset_tokens
+            WHERE token_hash=%s AND user_id=%s AND consumed_at IS NULL
+            AND expires_at>%s AND credential_version=%s FOR UPDATE''',
+            (digest,token['user_id'],now,user['credential_version'] if user else -1)).fetchone()
+        if not token or not user or not user['is_active'] or user['role'] not in auth.ROLES:
+            raise HTTPException(400, 'Invalid or expired reset link.')
+        encoded = new_hash(new)
+        db.execute('''UPDATE public.users SET password_hash=%s,credential_version=credential_version+1
+            WHERE user_id=%s''', (encoded,user['user_id']))
+        invalidate_tokens(db, user['user_id'], now)
+    auth.revoke_user_sessions(user['user_id'])
+    return user
+
+
+@router.post('/register', response_model=AuthUser, status_code=201)
+def register(payload: RegisterRequest, request: Request, tasks: BackgroundTasks):
+    rate_limit(request, 'register', payload.email)
+    user = create_account(payload, 'customer')
+    tasks.add_task(notify_account_event, {'email':user['email'],'role':user['role']}, 'registered')
+    return user
+
+
+@router.post('/accounts', response_model=AuthUser, status_code=201)
+def staff_account(payload: StaffAccountRequest, request: Request, tasks: BackgroundTasks,
+                  admin=Depends(auth.require_permission('users:create'))):
+    rate_limit(request, 'staff_create', str(admin['user_id']))
+    user = create_account(payload, payload.role)
+    tasks.add_task(notify_account_event, {'email':user['email'],'role':user['role']}, 'registered')
+    return user
+
+
+@router.post('/forgot-password', status_code=202)
+def forgot_password(payload: EmailRequest, request: Request, tasks: BackgroundTasks):
+    rate_limit(request, 'forgot', payload.email)
+    tasks.add_task(issue_reset, payload.email)
+    return {'message': PUBLIC_FORGOT_MESSAGE}
+
+
+@router.post('/change-password')
+def change(payload: ChangePasswordRequest, request: Request, response: Response,
+           tasks: BackgroundTasks, current_user=Depends(auth.get_current_user)):
+    rate_limit(request, 'change', str(current_user['user_id']))
+    user = change_password(current_user['user_id'], payload.current_password.get_secret_value(),
+                           payload.new_password.get_secret_value())
+    response.delete_cookie(auth.COOKIE, path='/api', httponly=True, samesite='strict')
+    tasks.add_task(notify_account_event, {'email':user['email'],'role':user['role']}, 'password_changed')
+    return {'message': 'Password changed. Sign in again.'}
+
+
+@router.post('/reset-password')
+def reset(payload: ResetPasswordRequest, request: Request, response: Response, tasks: BackgroundTasks):
+    raw = payload.token.get_secret_value()
+    rate_limit(request, 'reset', raw)
+    user = reset_password(raw, payload.new_password.get_secret_value())
+    response.delete_cookie(auth.COOKIE, path='/api', httponly=True, samesite='strict')
+    tasks.add_task(notify_account_event, {'email':user['email'],'role':user['role']}, 'password_reset')
+    return {'message': 'Password reset. Sign in again.'}

@@ -5,14 +5,16 @@ from hashlib import sha256
 import secrets
 from threading import Lock, BoundedSemaphore
 import time
+from datetime import datetime, timezone
 
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 
 from .database import get_connection
 from .schemas import AuthUser, LoginRequest
 from .permissions import PERMISSIONS, has_permission
+from .email_service import notify_account_event, ENABLED_ROLES, logger as notification_logger
 
 ROLES = frozenset(PERMISSIONS)
 COOKIE = 'retail_session'
@@ -22,6 +24,7 @@ hasher = PasswordHasher(type=Type.ID, time_cost=3, memory_cost=65536, parallelis
 dummy_hash = hasher.hash(secrets.token_urlsafe(32))
 lock = Lock()
 sessions = {}
+session_versions = {}
 attempts = defaultdict(deque)
 login_slots = BoundedSemaphore(2)
 
@@ -43,13 +46,13 @@ def verify_password(encoded, password):
 
 def user_by_email(email):
     with contextmanager(get_connection)() as db:
-        return db.execute('''SELECT user_id,first_name,last_name,email,password_hash,role,is_active
+        return db.execute('''SELECT user_id,first_name,last_name,email,password_hash,role,is_active,credential_version
             FROM public.users WHERE email=%s''', (email,)).fetchone()
 
 
 def user_by_id(user_id):
     with contextmanager(get_connection)() as db:
-        return db.execute('SELECT user_id,first_name,last_name,email,role,is_active FROM public.users WHERE user_id=%s', (user_id,)).fetchone()
+        return db.execute('SELECT user_id,first_name,last_name,email,role,is_active,credential_version FROM public.users WHERE user_id=%s', (user_id,)).fetchone()
 
 
 def key_for(token):
@@ -60,9 +63,10 @@ def revoke(token):
     if token and token.isascii() and len(token) <= 128:
         with lock:
             sessions.pop(key_for(token), None)
+            session_versions.pop(key_for(token), None)
 
 
-def create_session(user_id, previous=None):
+def create_session(user_id, previous=None, *, credential_version=0):
     now = time.monotonic()
     revoke(previous)
     token = secrets.token_urlsafe(32)
@@ -70,10 +74,20 @@ def create_session(user_id, previous=None):
         for key, value in list(sessions.items()):
             if value[1] <= now:
                 del sessions[key]
+                session_versions.pop(key, None)
         if len(sessions) >= 10000:
             raise HTTPException(503, 'Authentication temporarily unavailable.')
         sessions[key_for(token)] = (user_id, now + SESSION_SECONDS)
+        session_versions[key_for(token)] = credential_version
     return token
+
+
+def revoke_user_sessions(user_id):
+    with lock:
+        for key, value in list(sessions.items()):
+            if value[0] == user_id:
+                sessions.pop(key, None)
+                session_versions.pop(key, None)
 
 
 def get_current_user(request: Request):
@@ -82,15 +96,18 @@ def get_current_user(request: Request):
         raise HTTPException(401, 'Authentication required.')
     with lock:
         session = sessions.get(key_for(token))
+        version = session_versions.get(key_for(token), 0)
         if session and session[1] <= time.monotonic():
             sessions.pop(key_for(token), None)
+            session_versions.pop(key_for(token), None)
             session = None
     if not session:
         raise HTTPException(401, 'Authentication required.')
     # Re-read role and activation on every request: never trust client claims
     # or a stale role stored in a session.
     user = user_by_id(session[0])
-    if not user or not user['is_active'] or user['role'] not in ROLES:
+    if (not user or not user['is_active'] or user['role'] not in ROLES
+            or user.get('credential_version', 0) != version):
         revoke(token)
         raise HTTPException(401, 'Authentication required.')
     return user
@@ -146,7 +163,7 @@ router = APIRouter(prefix='/api/auth', tags=['authentication'], dependencies=[De
 
 
 @router.post('/login', response_model=AuthUser)
-def login(payload: LoginRequest, request: Request, response: Response):
+def login(payload: LoginRequest, request: Request, response: Response, background_tasks: BackgroundTasks):
     limit_login(request, payload.email)
     if not login_slots.acquire(blocking=False):
         raise HTTPException(429, 'Too many login attempts.', headers={'Retry-After': '1'})
@@ -156,9 +173,18 @@ def login(payload: LoginRequest, request: Request, response: Response):
         valid = verify_password(encoded, payload.password.get_secret_value())
         if not valid or not user or not user['is_active'] or user['role'] not in ROLES:
             raise HTTPException(401, 'Invalid email or password.')
-        token = create_session(user['user_id'], request.cookies.get(COOKIE))
+        token = create_session(user['user_id'], request.cookies.get(COOKIE),
+                               credential_version=user.get('credential_version', 0))
         response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
                             secure=False, samesite='strict', path='/api')
+        if user['role'] in ENABLED_ROLES:
+            background_tasks.add_task(
+                notify_account_event,
+                {'role': user['role'], 'email': user['email']}, 'login',
+                occurred_at=datetime.now(timezone.utc))
+            notification_logger.info('account_email login_task_scheduled')
+        else:
+            notification_logger.info('account_email skipped reason=role_not_enabled')
         return user
     finally:
         login_slots.release()

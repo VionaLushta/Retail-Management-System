@@ -93,7 +93,7 @@ class BootstrapLabTests(unittest.TestCase):
                         with c.transaction():c.execute(statement)
 
     def test_real_login_me_logout_no_secret_projection(self):
-        with TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',50000)) as client:
+        with patch('backend.auth.notify_account_event'), TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',50000)) as client:
             response=client.post('/api/auth/login',json=dict(email='bootstrap-admin@example.test',password=self.lab['application_password']))
             self.assertEqual(response.status_code,200)
             self.assertEqual(response.json()['role'],'super_admin')

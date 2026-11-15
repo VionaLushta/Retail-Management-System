@@ -13,15 +13,19 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .routes import router
 from .schemas import ErrorResponse
-from .auth import router as auth_router, sessions, attempts, lock
+from .auth import router as auth_router, sessions, attempts, session_versions, lock
+from .accounts import router as accounts_router, account_attempts, rate_lock
 from .database import DatabaseAccessError, read_only_connection
 from . import neon_runtime
+from .email_service import configure_notification_logging
+from .config import ConfigurationError
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(application):
+    configure_notification_logging()
     if os.getenv('APP_ENV', 'development') not in ('development', 'local', 'test'):
         raise RuntimeError('This API supports local single-process development only.')
     neon = neon_runtime.required() or os.getenv('DB_ENV') == 'neon_development'
@@ -31,7 +35,8 @@ async def lifespan(application):
                 neon_runtime.activate()
                 with contextmanager(read_only_connection)():
                     pass
-            except Exception:
+            except Exception as exc:
+                neon_runtime.report_failure('startup_readonly_preflight', exc)
                 raise RuntimeError('Protected Neon local startup rejected.') from None
         yield
     finally:
@@ -40,7 +45,10 @@ async def lifespan(application):
         # A restart loses all sessions and counters; no session survives it.
         with lock:
             sessions.clear()
+            session_versions.clear()
             attempts.clear()
+        with rate_lock:
+            account_attempts.clear()
 
 
 app = FastAPI(title='Retail Management System', version='0.2.0', lifespan=lifespan,
@@ -49,6 +57,7 @@ app = FastAPI(title='Retail Management System', version='0.2.0', lifespan=lifesp
                          503: {'model': ErrorResponse}, 500: {'model': ErrorResponse}})
 app.include_router(router)
 app.include_router(auth_router)
+app.include_router(accounts_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '::1'])
 
 
@@ -91,6 +100,16 @@ async def invalid_request(request: Request, exc: RequestValidationError):
 @app.exception_handler(DatabaseAccessError)
 async def database_access_error(request: Request, exc: DatabaseAccessError):
     logger.warning('Restricted API database credentials are required.')
+    return error(503, 'database_unavailable', 'Database temporarily unavailable.')
+
+
+@app.exception_handler(ConfigurationError)
+async def database_configuration_error(request: Request, exc: ConfigurationError):
+    # Never interpolate the exception or configuration values into logs/responses.
+    logger.warning('Database configuration unavailable. Local profile: check root .env '
+                   '(PGDATABASE, API_PGUSER, API_PGPASSWORD). '
+                   'Neon profile: use backend.neon_local with the existing protected runtime artifact. '
+                   'backend/.env is SMTP-only.')
     return error(503, 'database_unavailable', 'Database temporarily unavailable.')
 
 

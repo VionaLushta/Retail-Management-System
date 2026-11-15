@@ -1,5 +1,42 @@
 # Backend
 
+## Account email notifications
+
+To test the existing SMTP transport manually while Neon is unavailable, run from
+the repository root in an interactive terminal:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m backend.smtp_probe
+```
+
+Enter one recipient address at the prompt. This sends exactly one real test
+message using `backend/.env`, with no automatic retries, FastAPI startup, database
+connection or account lookup. `SMTP_TEST_ACCEPTED` means Gmail accepted the
+message, not verified inbox delivery; check inbox/spam. On failure, inspect
+`account_email failed stage=... error_type=...` or `smtp_disabled`.
+This does not verify customer login notifications. `--help` sends nothing, and
+noninteractive execution is refused. Offline tests:
+`python -B -m unittest backend.test_smtp_probe backend.test_email_service`.
+
+Gmail SMTP notifications now cover all four real roles. Account creation, password
+change and one-use password reset are implemented with a separate opt-in writer.
+See [Account security setup, migrations and verification](../docs/ACCOUNT_SECURITY.md)
+for the current contract. The original readonly connection is unchanged. No migration,
+role provisioning or account write occurs at startup. Neon live verification remains
+blocked by the known connection timeout.
+
+SMTP reads only `backend/.env`: `SMTP_ENABLED`, `SMTP_USERNAME`, and
+`SMTP_APP_PASSWORD`. Preserve these settings when adding the separate writer's
+`ACCOUNT_WRITES_ENABLED`, `ACCOUNT_DB_PASSWORD` and the public `FRONTEND_URL`.
+Google App Password spaces are removed in memory. Gmail uses port 587, STARTTLS
+and verified TLS; transport failures log only stage/exception class.
+
+Successful credential logins schedule exactly one notification for the stored
+account email. `/me`, failed logins, logout and demo do not send. Background email
+is best effort, with no durable queue or automatic retries. `smtp_accepted` means
+Gmail accepted the message, not verified inbox delivery. Configuration, connection,
+TLS, authentication and send failures have safe stage names in `account_email` logs.
+
 Start with [Backend onboarding](../docs/BACKEND_ONBOARDING.md),
 [API contract](../docs/API_CONTRACT.md) and [testing](../docs/TESTING.md).
 
