@@ -8,6 +8,7 @@ import ctypes
 from ctypes import wintypes
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -19,6 +20,16 @@ ROLE = 'retail_api_readonly'
 TABLES = frozenset({'users','customers','products','invoices','invoice_items'})
 _required = False
 _cached = None
+logger = logging.getLogger(__name__)
+
+
+def report_failure(stage, exc):
+    """Log only code-owned stage, exception class and a validated SQLSTATE."""
+    state = getattr(exc, 'sqlstate', None)
+    safe_state = state if isinstance(state, str) and len(state) == 5 and all(
+        c in '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ' for c in state) else 'unavailable'
+    logger.warning('neon_startup failed stage=%s error_type=%s sqlstate=%s',
+                   stage, type(exc).__name__, safe_state)
 
 
 class NeonRuntimeError(RuntimeError):
@@ -26,8 +37,10 @@ class NeonRuntimeError(RuntimeError):
         super().__init__('Protected Neon read-only configuration or session rejected.')
 
 
-def require(condition):
+def require(condition, check=None):
     if not condition:
+        if check:
+            logger.warning('neon_startup rejected check=%s', check)
         raise NeonRuntimeError()
 
 
@@ -106,24 +119,27 @@ def validate_connection(kwargs):
     _, ca = paths()
     require(set(kwargs) == {'host','port','dbname','user','password','sslmode','sslrootcert'})
     require(type(kwargs['host']) is str and '-pooler' not in kwargs['host']
-            and hashlib.sha256(kwargs['host'].encode()).hexdigest() == ENDPOINT_SHA256)
+            and hashlib.sha256(kwargs['host'].encode()).hexdigest() == ENDPOINT_SHA256, 'endpoint_pin')
     require(type(kwargs['port']) is int and kwargs['port'] == 5432
             and kwargs['dbname'] == 'neondb' and kwargs['user'] == ROLE
-            and kwargs['sslmode'] == 'verify-full')
+            and kwargs['sslmode'] == 'verify-full', 'port_database_role_tls_configuration')
     require(type(kwargs['password']) is str and 0 < len(kwargs['password']) <= 4096
             and '\x00' not in kwargs['password'])
     ordinary(ca)
     require(Path(kwargs['sslrootcert']).resolve() == ca
-            and hashlib.sha256(ca.read_bytes()).hexdigest() == CA_SHA256)
+            and hashlib.sha256(ca.read_bytes()).hexdigest() == CA_SHA256, 'ca_path_or_hash')
 
 
 def load_runtime_config():
     global _cached
+    stage = 'runtime_paths'
     try:
         if _cached is None:
             profile, _ = paths()
+            stage = 'profile_file'
             ordinary(profile.parent);ordinary(profile)
             require(profile.resolve() == profile and profile.stat().st_size <= 65536)
+            stage = 'profile_ntfs_acl'
             verify_acl()
             def unique(pairs):
                 result = {}
@@ -131,7 +147,9 @@ def load_runtime_config():
                     require(key not in result)
                     result[key] = value
                 return result
+            stage = 'profile_json'
             data = json.loads(profile.read_text(encoding='utf-8-sig'),object_pairs_hook=unique)
+            stage = 'profile_envelope'
             require(set(data) == {'format','password_protection','environment','NEON_API_PGPASSWORD_DPAPI'}
                 and data['format'] == 'retail-runtime-dpapi-v1'
                 and data['password_protection'] == 'Windows DPAPI CurrentUser')
@@ -141,15 +159,20 @@ def load_runtime_config():
                 and all(type(value) is str for value in env.values()))
             require(env['DB_ENV'] == 'neon_development' and env['APP_ENV'] in ('local','development','test')
                     and env['NEON_PGPORT'] == '5432')
+            stage = 'dpapi_current_windows_user'
+            password = decrypt(data['NEON_API_PGPASSWORD_DPAPI'])
             candidate = dict(host=env['NEON_PGHOST'],port=5432,dbname=env['NEON_PGDATABASE'],
-                user=env['NEON_API_PGUSER'],password=decrypt(data['NEON_API_PGPASSWORD_DPAPI']),
+                user=env['NEON_API_PGUSER'],password=password,
                 sslmode=env['NEON_PGSSLMODE'],sslrootcert=env['NEON_PGSSLROOTCERT'])
+            stage = 'target_role_tls_ca_validation'
             validate_connection(candidate)
             _cached = candidate
         # Recheck host/role/TLS and actual CA bytes before every connection.
+        stage = 'cached_target_role_tls_ca_validation'
         validate_connection(_cached)
         return dict(_cached)
-    except Exception:
+    except Exception as exc:
+        report_failure(stage, exc)
         raise NeonRuntimeError() from None
 
 
@@ -166,12 +189,16 @@ def clear_credentials():
 
 
 def verify_session(db, kwargs):
+    stage = 'session_tls_endpoint'
     try:
         require(db.pgconn.ssl_in_use and db.info.host == kwargs['host'] and db.info.port == 5432)
+        stage = 'session_database_role_readonly'
         identity = db.execute("SELECT current_database() AS db,current_user AS role,session_user AS login,current_setting('transaction_read_only') AS readonly").fetchone()
         require(identity == dict(db='neondb',role=ROLE,login=ROLE,readonly='on'))
+        stage = 'role_attributes'
         flags = db.execute('SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolinherit FROM pg_roles WHERE rolname=current_user').fetchone()
         require(flags and flags['rolcanlogin'] is True and not any(value for key,value in flags.items() if key != 'rolcanlogin'))
+        stage = 'table_privilege_query'
         access = db.execute("""SELECT n.nspname,c.relname,
             has_table_privilege(current_user,c.oid,'SELECT') AS sel,
             has_any_column_privilege(current_user,c.oid,'SELECT') AS colsel,
@@ -179,13 +206,21 @@ def verify_session(db, kwargs):
              OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES') AS writes
             FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND c.relkind IN ('r','p','v','m','f')""").fetchall()
+        stage = 'required_table_select_set'
         require({(r['nspname'],r['relname']) for r in access if r['sel']} == {('public',t) for t in TABLES})
+        stage = 'unexpected_table_or_column_privileges'
         require(not any(r['writes'] or (r['colsel'] and (r['nspname'] != 'public' or r['relname'] not in TABLES)) for r in access))
+        stage = 'forbidden_privilege_query'
         forbidden = db.execute("""SELECT has_database_privilege(current_user,current_database(),'CREATE,TEMP') AS db_create,
             EXISTS(SELECT 1 FROM pg_namespace WHERE has_schema_privilege(current_user,oid,'CREATE')) AS schema_create,
             EXISTS(SELECT 1 FROM pg_class WHERE CASE WHEN relkind='S' THEN has_sequence_privilege(current_user,oid,'SELECT,USAGE,UPDATE') ELSE false END) AS sequences,
             EXISTS(SELECT 1 FROM pg_roles WHERE rolname<>current_user AND (pg_has_role(current_user,oid,'SET') OR pg_has_role(current_user,oid,'USAGE'))) AS role_access,
             EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user)) AS memberships""").fetchone()
+        stage = 'forbidden_database_schema_sequence_membership_privileges'
+        if forbidden is not None:
+            for key in ('db_create', 'schema_create', 'sequences', 'role_access', 'memberships'):
+                require(not forbidden.get(key), 'forbidden_' + key)
         require(forbidden is not None and not any(forbidden.values()))
-    except Exception:
+    except Exception as exc:
+        report_failure(stage, exc)
         raise NeonRuntimeError() from None

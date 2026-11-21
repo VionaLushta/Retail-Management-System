@@ -5,6 +5,7 @@ import { allowed, roles } from '../services/policy';
 import AdminLayout from '../layouts/AdminLayout';
 import StoreLayout from '../layouts/StoreLayout';
 import Login from '../pages/Login';
+import AccountForm from '../pages/AccountForms';
 import { Overview, RecordList, RecordDetail, Reports } from '../pages/AdminPages';
 import Expenses from '../pages/Expenses';
 import { StoreHome, Catalog, StoreProduct, Cart, Checkout, Account, Orders } from '../pages/StorePages';
@@ -26,13 +27,12 @@ function Home() {
   if (loading) return <p role="status" className="loading">Checking your session…</p>;
   return <Navigate to={roles[user?.role]?.home || '/login'} replace/>;
 }
-function UnavailableAccount() {
-  return <main id="main-content" className="standalone"><section className="panel"><h1>Create an account</h1><p className="notice">Registration is not available yet. No registration or password-reset endpoint is exposed. These fields do not collect information.</p><form onSubmit={event=>event.preventDefault()}><fieldset disabled><div className="form-grid"><label>First name<input placeholder="Unavailable"/></label><label>Last name<input placeholder="Unavailable"/></label></div><label>Email address<input type="email" placeholder="Unavailable"/></label><label>Password<input type="password" placeholder="Unavailable"/></label><button className="button primary" disabled>Registration unavailable</button></fieldset></form><p><Link to="/login" className="text-link">Back to sign-in</Link></p></section></main>;
-}
 export default function AppRoutes() {
   const { notice, user } = useApp();
   return <><a className="skip-link" href="#main-content">Skip to content</a>{notice && user && <div role="status" className="global-notice">{notice}</div>}<Routes>
-    <Route path="/" element={<Home/>}/><Route path="/login" element={<Login/>}/><Route path="/register" element={<UnavailableAccount/>}/>
+    <Route path="/" element={<Home/>}/><Route path="/login" element={<Login/>}/><Route path="/register" element={<AccountForm key="register" mode="register"/>}/>
+    <Route path="/forgot-password" element={<AccountForm key="forgot" mode="forgot"/>}/><Route path="/reset-password" element={<AccountForm key="reset" mode="reset"/>}/>
+    <Route path="/change-password" element={<AccountForm key="change" mode="change"/>}/><Route path="/create-account" element={<AccountForm key="staff" mode="staff"/>}/>
     <Route path="/app" element={<RequireSession><AdminLayout/></RequireSession>}>
       <Route index element={<Home/>}/><Route path="overview" element={<Access page="overview"><Overview/></Access>}/>
       {['products','customers','invoices','users'].map(resource => <React.Fragment key={resource}><Route path={resource} element={<Access page={resource}><RecordList key={resource} resource={resource}/></Access>}/>{resource !== 'users' && <Route path={`${resource}/:id`} element={<Access page={resource}><RecordDetail key={resource} resource={resource}/></Access>}/>}</React.Fragment>)}

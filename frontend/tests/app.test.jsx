@@ -208,9 +208,57 @@ test('invoice details preserve historical item fields',async()=>{
   assert.ok(screen.getByText('WHITE HANGING HEART T-LIGHT HOLDER'));
   assert.ok(screen.getByText('Not tracked in this response'));
 });
-test('registration never collects data or enables account creation',()=>{
-  mount('/register');assert.equal(screen.getByRole('button',{name:'Registration unavailable'}).disabled,true);
-  assert.ok(screen.getByLabelText('Password').matches(':disabled'));
+test('registration in demo does not collect data or call real account APIs',()=>{
+  mount('/register');assert.ok(screen.getByRole('button',{name:'Return to real sign-in'}));
+  assert.equal(screen.queryByLabelText('Password'),null);
+});
+
+test('real registration submits customer fields without a client-selected role',async()=>{
+  let submitted;
+  mount('/register',false,()=>({me:async()=>{throw new ApiError(401);},register:async body=>{submitted=body;return {role:'customer'};}}));
+  fireEvent.change(screen.getByLabelText('First name'),{target:{value:'Test'}});
+  fireEvent.change(screen.getByLabelText('Last name'),{target:{value:'User'}});
+  fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'new@example.test'}});
+  fireEvent.change(screen.getByLabelText('Password'),{target:{value:'Long-Test-Password!'}});
+  fireEvent.change(screen.getByLabelText('Confirm password'),{target:{value:'Long-Test-Password!'}});
+  fireEvent.click(screen.getByRole('button',{name:'Create an account'}));
+  await waitFor(()=>assert.ok(submitted));
+  assert.deepEqual(submitted,{first_name:'Test',last_name:'User',email:'new@example.test',password:'Long-Test-Password!'});
+  await screen.findByRole('heading',{name:'Welcome back'});
+});
+
+test('forgot password uses the generic server message',async()=>{
+  let email;
+  mount('/forgot-password',false,()=>({me:async()=>{throw new ApiError(401);},forgotPassword:async value=>{email=value;return {message:'If an eligible account exists, password reset instructions will be sent.'};}}));
+  fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'missing@example.test'}});
+  fireEvent.click(screen.getByRole('button',{name:'Send reset link'}));
+  await screen.findByRole('status');
+  assert.equal(email,'missing@example.test');
+  assert.match(screen.getByRole('status').textContent,/If an eligible account exists/);
+});
+
+test('reset link submits its fragment token and redirects to sign-in',async()=>{
+  const token='a'.repeat(43);let submitted;
+  mount(`/reset-password#token=${token}`,false,()=>({me:async()=>{throw new ApiError(401);},resetPassword:async(...args)=>{submitted=args;}}));
+  fireEvent.change(screen.getByLabelText('New password'),{target:{value:'Long-New-Password!'}});
+  fireEvent.change(screen.getByLabelText('Confirm password'),{target:{value:'Long-New-Password!'}});
+  fireEvent.click(screen.getByRole('button',{name:'Reset password'}));
+  await waitFor(()=>assert.deepEqual(submitted,[token,'Long-New-Password!']));
+  await screen.findByRole('heading',{name:'Welcome back'});
+});
+
+test('password change requires current password and signs out after success',async()=>{
+  let submitted;let signedOut=false;
+  mount('/change-password',false,()=>({me:async()=>demoUser('customer'),changePassword:async(...args)=>{submitted=args;},logout:async()=>{signedOut=true;}}));
+  await screen.findByLabelText('Current password');
+  fireEvent.change(screen.getByLabelText('Current password'),{target:{value:'Long-Old-Password!'}});
+  fireEvent.change(screen.getByLabelText('New password'),{target:{value:'Long-New-Password!'}});
+  fireEvent.change(screen.getByLabelText('Confirm password'),{target:{value:'Long-New-Password!'}});
+  fireEvent.click(screen.getByRole('button',{name:'Change password'}));
+  await waitFor(()=>assert.deepEqual(submitted,['Long-Old-Password!','Long-New-Password!']));
+  await screen.findByRole('heading',{name:'Welcome back'});
+  // The password endpoint already revoked sessions; no redundant logout request.
+  assert.equal(signedOut,false);
 });
 
 test('dataset preview preserves source codes, historical prices and unknown origin',async()=>{

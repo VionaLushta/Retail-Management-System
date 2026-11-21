@@ -26,7 +26,8 @@ def main(argv=None):
         return 0
     except KeyboardInterrupt:
         return 0
-    except Exception:
+    except Exception as exc:
+        neon_runtime.report_failure('launcher', exc)
         print('NEON_LOCAL_START_FAILED')
         return 1
     finally:

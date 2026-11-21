@@ -8,6 +8,7 @@ import psycopg
 
 class ProxyContractTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(auth, 'notify_account_event'))
         self.enterContext(patch.dict(os.environ, {'APP_ENV':'test','DB_ENV':'local'}))
         self.enterContext(patch.object(neon_runtime,'_required',False))
         self.enterContext(patch.object(psycopg,'connect',side_effect=AssertionError('No real DB')))

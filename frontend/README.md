@@ -1,3 +1,9 @@
+Account lifecycle update: real registration, forgot/reset password and authenticated
+password change forms now call the FastAPI account endpoints. Super Admin can create
+accounts for the four real roles. These require the reviewed migration and separate
+writer; see [Account security](../docs/ACCOUNT_SECURITY.md). Neon integration remains
+unverified while connectivity is blocked. Demo never performs account writes.
+
 # Retail Studio frontend
 
 React + Vite + React Router, with responsive administrative workspaces and a
@@ -43,7 +49,7 @@ No tokens, passwords, profile data or carts are stored in localStorage/sessionSt
 | Super Admin | `super_admin` | Overview, products/customers/invoices and details, team/role interfaces, reports. Management forms/deletion confirmations cannot persist. |
 | Read-Only Admin | `supervisor` | Overview, products/customers/invoices and details, reports. No team or write controls. |
 | Expense Manager | **DEMO ONLY** `expense_demo` | Overview, expense listing/details, in-memory add/edit/delete, search, category distribution and monthly baseline reports. Never sent as an authenticated backend role. |
-| Customer | `customer` | Store/catalog/details, bag, disabled checkout preview, account/settings, disabled registration, own invoices and summaries. |
+| Customer | `customer` | Store/catalog/details, bag, disabled checkout preview, account/settings, real registration (separate account writer required), own invoices and summaries. |
 
 The existing **payment_admin is not an expense role**. It receives only the
 supported staff invoice workspace. Customer information remains withheld by the
@@ -89,7 +95,7 @@ Verified using mocks and synthetic ASGI fixtures, **not a live authenticated Neo
 session**. Search and pagination use the documented contract. Sorting and catalog
 status filters apply to the displayed page. Live dashboard counts use API totals;
 complete revenue is not inferred from one page. There are no supported user-list,
-expense, report, order, registration, profile-update or business-write endpoints.
+expense, report, order, profile-update or business-write endpoints.
 Those views are demo-only or disabled. Invoice status and inventory are not
 invented. Historical invoice prices remain separate from current catalog prices.
 Current display currency is GBP; cart arithmetic uses integer pence.

@@ -9,6 +9,8 @@ pgpass.conf
 .pypirc
 *.dpapi
 *.dpapi.json
+runtime.json
+retail-api-runtime/
 *credentials*.json
 *service-account*.json
 

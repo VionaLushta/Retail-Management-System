@@ -1,0 +1,91 @@
+"""Opt-in account writer, separate from the unchanged protected readonly role."""
+from contextlib import contextmanager
+import logging
+
+import psycopg
+from psycopg.rows import dict_row
+from dotenv import dotenv_values
+
+from .database import DatabaseAccessError
+from .email_service import CONFIG_PATH
+from . import neon_runtime
+
+logger = logging.getLogger(__name__)
+WRITER_ROLE = 'retail_account_writer'
+
+
+def account_settings():
+    return dotenv_values(CONFIG_PATH, interpolate=False)
+
+
+def verify_writer(db, kwargs):
+    """Fail closed on wrong identity, TLS, broad rights or inherited role access."""
+    if not db.pgconn.ssl_in_use or db.info.host != kwargs['host'] or db.info.port != 5432:
+        raise DatabaseAccessError('Account writer TLS/target rejected.')
+    identity = db.execute("SELECT current_database() AS db,current_user AS role,session_user AS login").fetchone()
+    if identity != dict(db='neondb', role=WRITER_ROLE, login=WRITER_ROLE):
+        raise DatabaseAccessError('Account writer identity rejected.')
+    flags = db.execute('''SELECT rolsuper,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls,rolinherit
+        FROM pg_roles WHERE rolname=current_user''').fetchone()
+    if not flags or any(flags.values()):
+        raise DatabaseAccessError('Account writer attributes rejected.')
+    forbidden = db.execute('''SELECT
+        has_database_privilege(current_user,current_database(),'CREATE,TEMP') AS database_create,
+        EXISTS(SELECT 1 FROM pg_namespace WHERE has_schema_privilege(current_user,oid,'CREATE')) AS schema_create,
+        EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user)) AS memberships,
+        EXISTS(SELECT 1 FROM pg_roles WHERE rolname<>current_user AND
+            (pg_has_role(current_user,oid,'SET') OR pg_has_role(current_user,oid,'USAGE'))) AS role_access,
+        EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
+            AND c.relkind IN ('r','p','v','m','f') AND
+            (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens')) AND
+            (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+             OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES'))) AS unrelated_writes
+        ''').fetchone()
+    if not forbidden or any(forbidden.values()):
+        raise DatabaseAccessError('Account writer privileges rejected.')
+    # No table-wide UPDATE/INSERT grants: only the reviewed column grants.
+    columns = db.execute('''SELECT c.relname,a.attname,
+        has_column_privilege(current_user,c.oid,a.attnum,'INSERT') AS ins,
+        has_column_privilege(current_user,c.oid,a.attnum,'UPDATE') AS upd
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens')''').fetchall()
+    allowed_insert = {
+        'users': {'first_name','last_name','email','password_hash','role','is_active'},
+        'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
+    }
+    allowed_update = {'users': {'password_hash','credential_version'}, 'password_reset_tokens': {'consumed_at'}}
+    for table in allowed_insert:
+        if {r['attname'] for r in columns if r['relname']==table and r['ins']} != allowed_insert[table]:
+            raise DatabaseAccessError('Account writer column grants rejected.')
+        if {r['attname'] for r in columns if r['relname']==table and r['upd']} != allowed_update[table]:
+            raise DatabaseAccessError('Account writer column grants rejected.')
+    broad = db.execute('''SELECT bool_or(has_table_privilege(current_user,c.oid,
+        'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')) AS forbidden,
+        bool_and(has_table_privilege(current_user,c.oid,'SELECT')) AS can_read
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens')''').fetchone()
+    if not broad or broad['forbidden'] or not broad['can_read']:
+        raise DatabaseAccessError('Account writer table grants rejected.')
+
+
+@contextmanager
+def account_connection():
+    settings = account_settings()
+    if (settings.get('ACCOUNT_WRITES_ENABLED') or '').strip().lower() != 'true':
+        raise DatabaseAccessError('Account writes are not configured.')
+    password = settings.get('ACCOUNT_DB_PASSWORD')
+    if not password or 'VENDOS_' in password:
+        raise DatabaseAccessError('Account writer credential required.')
+    # Reuse approved endpoint and pinned CA; never operator or readonly credentials to write.
+    kwargs = neon_runtime.load_runtime_config()
+    kwargs.update(user=WRITER_ROLE, password=password)
+    try:
+        with psycopg.connect(**kwargs, connect_timeout=5, row_factory=dict_row,
+                options='-c statement_timeout=10000 -c lock_timeout=3000 -c transaction_timeout=30000 -c idle_in_transaction_session_timeout=15000') as db:
+            verify_writer(db, kwargs)
+            yield db
+    except Exception as exc:
+        logger.warning('account_write failed error_type=%s', type(exc).__name__)
+        raise

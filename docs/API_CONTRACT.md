@@ -16,6 +16,11 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/auth/login` | POST | 200 AuthUser + session cookie | Verify an existing active user |
 | `/api/auth/me` | GET | 200 AuthUser | Current active user |
 | `/api/auth/logout` | POST | 204, no body | Invalidate session; safe to repeat |
+| `/api/auth/register` | POST | 201 AuthUser | Public customer creation; separate opt-in writer |
+| `/api/auth/accounts` | POST | 201 AuthUser | Staff/customer creation; requires users:create |
+| `/api/auth/change-password` | POST | 200 message | Authenticated self; current password required; sessions revoked |
+| `/api/auth/forgot-password` | POST | 202 generic message | Background one-use reset-link request |
+| `/api/auth/reset-password` | POST | 200 message | Consume unexpired token once; sessions revoked |
 | `/api/products` | GET | 200 Page<Product> | Product listing |
 | `/api/products/{product_id}` | GET | 200 Product | One product |
 | `/api/catalog/products` | GET | 200 Page<Product> | Authenticated customer/staff read-only catalog |
@@ -26,8 +31,10 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/invoices/{invoice_id}` | GET | 200 InvoiceDetail | Header, linked customer, full line occurrences |
 | `/api/my/invoices` | GET | 200 Page<Invoice> | Customer's linked invoices only |
 
-There are no registration, refresh, password-reset, user-management, payment,
-product-write or invoice-write endpoints.
+Account lifecycle routes are documented in [Account security](ACCOUNT_SECURITY.md):
+registration, restricted staff creation, password change and one-use reset. They
+require reviewed migrations and a separate opt-in writer. No refresh, business
+CRUD, payment-write or invoice-write endpoints are enabled.
 
 Login JSON has exactly `email` and `password`. Extra fields are rejected. Email
 identity is case-sensitive and must not have surrounding whitespace. Login
@@ -77,7 +84,8 @@ and users, plus report reads. `supervisor` has business/report reads only and no
 user-account access. `payment_admin` has invoice reads and payment
 read/create/update/delete capabilities only. Unknown roles/capabilities deny access.
 These capabilities are a foundation: no business write or payment routes are
-enabled, and all runtime database transactions remain READ ONLY.
+enabled. Business/session reads remain READ ONLY; account writes use a separate
+restricted writer, never the readonly role.
 
 For `payment_admin`, invoice list/detail always return `customer: null`, even
 when a customer exists. No customer identity/contact fields are fetched for these

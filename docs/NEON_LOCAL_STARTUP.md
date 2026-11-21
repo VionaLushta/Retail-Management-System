@@ -1,5 +1,45 @@
 # Secure local Neon read-only API startup
 
+## Preparing a missing local runtime profile
+
+If this Windows account has neither the runtime profile nor the CA file, obtain
+the existing approved **direct** endpoint and the password for the existing
+`retail_api_readonly` role from the project's Neon maintainer through a private
+channel. In Neon Console, choose the existing project and branch, Connect,
+database `neondb`, role `retail_api_readonly`, and disable Connection pooling.
+Do not create/reset roles or use `neondb_owner`. If that role is unavailable,
+the maintainer must supply the approved existing access; this helper cannot fix it.
+
+Obtain the approved `neon-isrg-root-x1.pem` certificate file from the maintainer
+and place it at `%APPDATA%\postgresql\neon-isrg-root-x1.pem` (create the
+`postgresql` directory if absent). This is a public CA certificate, not a private
+key or a file exported from Neon. Its bytes must match the CA pin in
+`backend/neon_runtime.py`; an arbitrary replacement is rejected. Likewise, the
+direct hostname must match the existing endpoint pin. Do not change either pin
+to force a different Neon branch/target to work.
+
+In Windows PowerShell 5.1, from this repository root:
+
+```powershell
+# Only reports file presence; no network, password prompts or writes:
+.\tools\prepare_neon_runtime.ps1
+# Explicit local preparation after obtaining the approved certificate and access:
+.\tools\prepare_neon_runtime.ps1 -Prepare
+```
+
+The second command prompts for the hostname and a hidden database password,
+encrypts the password with DPAPI CurrentUser, and creates the exact eight-field
+runtime envelope and restricted NTFS directory. It refuses existing profile
+directories, endpoint/CA pin mismatches and redirected paths. It never opens a
+database connection, rewrites `.env`, creates database roles, or changes data.
+If preparation fails after directory creation, have the maintainer inspect that
+directory locally; do not overwrite an existing runtime artifact blindly.
+Run the preparation under the same Windows user that will start the backend;
+another user's encrypted profile cannot be copied as a working replacement.
+
+SMTP continues to use `backend/.env`. Neon does not need a root `.env` or a
+plaintext `NEON_API_PGPASSWORD`; start it using `backend.neon_local` below.
+
 Status: source and synthetic offline verification only. A future live startup
 requires separate authorization. This command is not administrator provisioning.
 
@@ -137,6 +177,16 @@ it never reads passwords. Shutdown clears in-memory application sessions and the
 credential cache while retaining the process's Neon-only latch. Python strings
 cannot guarantee complete memory zeroization. No password or hash should be
 placed in chat, command arguments, logs, .env or version control.
+
+Safe startup diagnostics now log `neon_startup failed stage=... error_type=...`
+and a validated five-character SQLSTATE when available. Stages distinguish profile
+files/NTFS ACLs, DPAPI CurrentUser decryption, target/CA validation,
+`postgresql_connect_tls_authenticate`, session TLS/identity, role attributes,
+table grants and forbidden privileges. Fixed `check=` names identify failed
+endpoint/CA pins and forbidden grant categories. Raw exception messages, profile
+contents, credential values and SQL are never logged. A connection timeout before
+PostgreSQL responds cannot establish whether the password or grants are correct;
+resolve network/server reachability before recreating the profile or changing roles.
 
 The read-only runtime does not apply the administrator-provisioning server-version
 gate. The active provisioning requirement remains **180006**, unchanged. This
