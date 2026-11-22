@@ -25,7 +25,7 @@ def configure_notification_logging():
     logger.propagate = False
 
 
-def send_email(recipient, subject, body):
+def send_email(recipient, subject, body, *, html=None):
     """Shared Gmail transport; never propagate or log SMTP exception details."""
     stage = 'config'
     accepted = False
@@ -46,6 +46,8 @@ def send_email(recipient, subject, body):
         message['To'] = recipient
         message['Subject'] = subject
         message.set_content(body)
+        if html is not None:
+            message.add_alternative(html, subtype='html')
         stage = 'connect'
         logger.info('account_email smtp_started')
         with smtplib.SMTP('smtp.gmail.com', 587, timeout=10) as smtp:

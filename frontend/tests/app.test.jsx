@@ -116,6 +116,49 @@ test('real API failure remains an error instead of displaying demo products',asy
   mount('/app/products',false,apiFactory);
   assert.ok(await screen.findByRole('alert'));assert.equal(screen.queryByText('WHITE HANGING HEART T-LIGHT HOLDER'),null);
 });
+test('live checkout submits delivery details and card choice for the signed-in customer', async () => {
+  const requests = [];
+  const apiFactory = () => ({
+    me: async () => demoUser('customer'),
+    detail: async () => ({ product_id: 444, stock_code: 'TEST', description: 'Test product', current_price: '7.77', is_active: true }),
+    placeOrder: async body => {
+      requests.push(body);
+      return { order_id: '42', customer_id: '9', payment_method: 'card', total: '7.77', courier: 'mali' };
+    },
+  });
+  mount('/store/products/444', false, apiFactory);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
+  fireEvent.click(screen.getByRole('link', { name: 'View bag' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Review checkout' }));
+  const fields = {
+    'First name': 'Test', 'Last name': 'Recipient', 'Delivery courier (test)': 'mali',
+    'Street address': '1 Test Street', City: 'Test City', 'Postal code': '10000',
+    Country: 'Test Country', 'Phone number': '+383 44123456', 'Payment on delivery': 'card',
+  };
+  for (const [label, value] of Object.entries(fields)) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+  assert.equal(screen.getByRole('button', { name: 'Place order' }).disabled, true);
+  const mapUrl = new URL(screen.getByRole('link', { name: 'Check address in Google Maps' }).href);
+  assert.equal(mapUrl.searchParams.get('query'), '1 Test Street, Test City, 10000, Test Country');
+  fireEvent.click(screen.getByLabelText('Use this delivery address'));
+  fireEvent.change(screen.getByLabelText('Street address'), { target: { value: '2 Test Street' } });
+  assert.equal(screen.getByLabelText('Use this delivery address').checked, false);
+  fireEvent.change(screen.getByLabelText('Street address'), { target: { value: fields['Street address'] } });
+  fireEvent.click(screen.getByLabelText('Use this delivery address'));
+  fireEvent.click(screen.getByRole('button', { name: 'Place order' }));
+  assert.ok(await screen.findByText('Order #42 · Customer #9'));
+  assert.ok(screen.getByText('Test courier · Posta Mali'));
+  assert.equal(requests.length, 1);
+  const { request_id, ...body } = requests[0];
+  assert.match(request_id, /^[a-f0-9-]{36}$/);
+  assert.deepEqual(body, {
+    address: fields['Street address'], city: fields.City, postal_code: fields['Postal code'],
+    country: fields.Country, phone: fields['Phone number'], payment_method: 'card',
+    items: [{ product_id: 444, unit_price: '7.77', quantity: 1 }],
+    delivery: { first_name: 'Test', last_name: 'Recipient', courier: 'mali' },
+  });
+});
 test('real customer catalog uses only the dedicated read-only catalog and API prices',async()=>{
   const resources=[];
   const apiFactory=()=>({me:async()=>demoUser('customer'),list:async(resource)=>{

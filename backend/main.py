@@ -15,6 +15,7 @@ from .routes import router
 from .schemas import ErrorResponse
 from .auth import router as auth_router, sessions, attempts, session_versions, lock
 from .accounts import router as accounts_router, account_attempts, rate_lock
+from .orders import router as orders_router
 from .database import DatabaseAccessError, read_only_connection
 from . import neon_runtime
 from .email_service import configure_notification_logging
@@ -58,6 +59,7 @@ app = FastAPI(title='Retail Management System', version='0.2.0', lifespan=lifesp
 app.include_router(router)
 app.include_router(auth_router)
 app.include_router(accounts_router)
+app.include_router(orders_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '::1'])
 
 

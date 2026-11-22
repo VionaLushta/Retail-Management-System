@@ -12,6 +12,9 @@ from . import neon_runtime
 
 logger = logging.getLogger(__name__)
 WRITER_ROLE = 'retail_account_writer'
+ORDER_INSERT_COLUMNS = {'user_id', 'request_id', 'request_hash', 'address', 'city',
+                        'postal_code', 'country', 'phone', 'payment_method', 'items', 'total'}
+DELIVERY_INSERT_COLUMNS = {'recipient_first_name', 'recipient_last_name', 'courier'}
 
 
 def account_settings():
@@ -38,7 +41,7 @@ def verify_writer(db, kwargs):
         EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
             AND c.relkind IN ('r','p','v','m','f') AND
-            (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens')) AND
+            (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
              OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES'))) AS unrelated_writes
         ''').fetchone()
@@ -50,12 +53,16 @@ def verify_writer(db, kwargs):
         has_column_privilege(current_user,c.oid,a.attnum,'UPDATE') AS upd
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens')''').fetchall()
+        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders')''').fetchall()
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
     }
     allowed_update = {'users': {'password_hash','credential_version'}, 'password_reset_tokens': {'consumed_at'}}
+    if any(row['relname'] == 'customer_orders' for row in columns):
+        delivery_columns = {row['attname'] for row in columns if row['relname'] == 'customer_orders'}
+        allowed_insert['customer_orders'] = ORDER_INSERT_COLUMNS | (DELIVERY_INSERT_COLUMNS & delivery_columns)
+        allowed_update['customer_orders'] = set()
     for table in allowed_insert:
         if {r['attname'] for r in columns if r['relname']==table and r['ins']} != allowed_insert[table]:
             raise DatabaseAccessError('Account writer column grants rejected.')
@@ -68,6 +75,14 @@ def verify_writer(db, kwargs):
         WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens')''').fetchone()
     if not broad or broad['forbidden'] or not broad['can_read']:
         raise DatabaseAccessError('Account writer table grants rejected.')
+    order_grants = db.execute('''SELECT
+        has_table_privilege(current_user,c.oid,
+            'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') OR
+        has_any_column_privilege(current_user,c.oid,'REFERENCES') AS forbidden
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname='customer_orders' ''').fetchone()
+    if order_grants and order_grants['forbidden']:
+        raise DatabaseAccessError('Order writer table grants rejected.')
 
 
 @contextmanager

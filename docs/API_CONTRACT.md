@@ -30,11 +30,25 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/invoices` | GET | 200 Page<Invoice> | All-invoice listing for staff |
 | `/api/invoices/{invoice_id}` | GET | 200 InvoiceDetail | Header, linked customer, full line occurrences |
 | `/api/my/invoices` | GET | 200 Page<Invoice> | Customer's linked invoices only |
+| `/api/my/orders` | POST | 201 OrderReceipt | Save a signed-in customer's order and delivery details |
 
 Account lifecycle routes are documented in [Account security](ACCOUNT_SECURITY.md):
 registration, restricted staff creation, password change and one-use reset. They
-require reviewed migrations and a separate opt-in writer. No refresh, business
-CRUD, payment-write or invoice-write endpoints are enabled.
+require reviewed migrations and a separate opt-in writer.
+
+Checkout uses the protected Neon profile and the opt-in writer after applying
+[`002_customer_orders.sql`](../database/migrations/002_customer_orders.sql) and
+[`003_order_delivery_details.sql`](../database/migrations/003_order_delivery_details.sql).
+Send a UUID `request_id`, delivery `address`, `city`, `postal_code`, `country`,
+`phone`, `payment_method` (`cash` or `card` on delivery), and `items` containing
+`product_id`, `quantity` and the displayed `unit_price` as a decimal string.
+The storefront sends `delivery` with `first_name`, `last_name` and a test
+`courier` (`lumi`, `mali` or `ylli`). Older clients may omit `delivery`.
+The server verifies the products and prices and calculates the total in GBP.
+Retry an identical request with the same UUID to retrieve the original receipt.
+A changed price, unavailable product or reused UUID with different input returns
+409. The receipt contains `order_id`, `customer_id` (the customer's generated
+account ID), `payment_method`, `total` and the test `courier` when selected.
 
 Login JSON has exactly `email` and `password`. Extra fields are rejected. Email
 identity is case-sensitive and must not have surrounding whitespace. Login
@@ -83,9 +97,8 @@ read/create/update/delete capabilities for products, customers, invoices, paymen
 and users, plus report reads. `supervisor` has business/report reads only and no
 user-account access. `payment_admin` has invoice reads and payment
 read/create/update/delete capabilities only. Unknown roles/capabilities deny access.
-These capabilities are a foundation: no business write or payment routes are
-enabled. Business/session reads remain READ ONLY; account writes use a separate
-restricted writer, never the readonly role.
+Business and session reads use the read-only role. Account and customer order
+writes use the separate restricted writer.
 
 For `payment_admin`, invoice list/detail always return `customer: null`, even
 when a customer exists. No customer identity/contact fields are fetched for these

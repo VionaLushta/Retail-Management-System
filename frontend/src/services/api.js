@@ -39,6 +39,7 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     me: () => request('/auth/me'),
     login: (email, password) => request('/auth/login', { method: 'POST', body: { email, password } }),
     register: body => request('/auth/register', { method: 'POST', body }),
+    placeOrder: body => request('/my/orders', { method: 'POST', body }),
     createAccount: body => request('/auth/accounts', { method: 'POST', body }),
     forgotPassword: email => request('/auth/forgot-password', { method: 'POST', body: { email } }),
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),

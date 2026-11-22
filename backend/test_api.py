@@ -188,8 +188,9 @@ class APITests(unittest.TestCase):
                     self.assertEqual(self.client.request(method, '/api/' + resource + suffix).status_code, 405)
         spec = self.get('/openapi.json')
         for path, methods in spec['paths'].items():
-            if path.startswith(('/api/products','/api/customers','/api/invoices','/api/my/')):
+            if path.startswith(('/api/products','/api/customers','/api/invoices','/api/my/invoices')):
                 self.assertEqual(set(methods), {'get'})
+        self.assertEqual(set(spec['paths']['/api/my/orders']), {'post'})
         self.assertNotIn('password_hash', json.dumps(spec))
 
     def test_cors_disabled_and_security_headers(self):

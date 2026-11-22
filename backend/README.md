@@ -90,4 +90,17 @@ not make those changes or provision users.
 The approved capability matrix is centralized in `backend/permissions.py`.
 Supervisor is read-only. Payment administrators read invoices (customer details
 withheld) and have future payment-management capabilities; they cannot access
-standalone products/customers or manage invoices/users. No business writes are enabled.
+standalone products/customers or manage invoices/users.
+
+Customer checkout uses the protected Neon launcher and the existing account
+writer. Apply [the order migration](../database/migrations/002_customer_orders.sql)
+after the account migrations and writer grants. See the
+[checkout API contract](../docs/API_CONTRACT.md#availability-and-authentication)
+for the request and receipt. Pay-on-delivery orders are stored separately from
+historical invoices.
+
+Each newly saved order queues one confirmation to the customer's account email
+after commit. It includes the recipient, delivery address and Google Maps link,
+test courier, payment choice and priced items. Replaying an order request
+returns its receipt without sending a duplicate. Set `SMTP_ENABLED`,
+`SMTP_USERNAME` and `SMTP_APP_PASSWORD` in `backend/.env` to enable delivery.

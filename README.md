@@ -104,8 +104,9 @@ test requirement once approved application features add data.
 Users, payments and payment documents were not generated from the source dataset.
 The first administrator and subsequent teammate accounts require separate approval.
 Account lifecycle routes and restricted staff creation now require the reviewed
-[account migration and separate writer](docs/ACCOUNT_SECURITY.md). Payment-write
-and business CRUD remain unavailable.
+[account migration and separate writer](docs/ACCOUNT_SECURITY.md). Signed-in
+customers can place pay-on-delivery orders after applying the
+[order migration](database/migrations/002_customer_orders.sql).
 
 ## Dataset attribution and code licensing
 

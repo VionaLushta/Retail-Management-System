@@ -49,7 +49,7 @@ No tokens, passwords, profile data or carts are stored in localStorage/sessionSt
 | Super Admin | `super_admin` | Overview, products/customers/invoices and details, team/role interfaces, reports. Management forms/deletion confirmations cannot persist. |
 | Read-Only Admin | `supervisor` | Overview, products/customers/invoices and details, reports. No team or write controls. |
 | Expense Manager | **DEMO ONLY** `expense_demo` | Overview, expense listing/details, in-memory add/edit/delete, search, category distribution and monthly baseline reports. Never sent as an authenticated backend role. |
-| Customer | `customer` | Store/catalog/details, bag, disabled checkout preview, account/settings, real registration (separate account writer required), own invoices and summaries. |
+| Customer | `customer` | Store, catalog, bag, delivery checkout, account settings, registration and linked invoices. |
 
 The existing **payment_admin is not an expense role**. It receives only the
 supported staff invoice workspace. Customer information remains withheld by the
@@ -76,11 +76,15 @@ See public/images/products/README.md for attribution and exact coverage. Country
 of manufacture is unavailable. Source Country is a transaction/customer location,
 not product origin. Flags and product descriptions do not prove manufacture origin.
 
-Live catalog prices come only from the API. The tab-memory cart is a preview, not
-a price/stock reservation, and checkout remains disabled. Own history uses only
-`/api/my/invoices`; summary information never calls staff-only detail endpoints.
-A separately operator-controlled backend restart is needed to load new routes;
-this implementation did not start/restart FastAPI or connect to Neon.
+Signed-in customers enter the recipient name, delivery address and phone number.
+They can open the address in Google Maps and confirm the delivery address in
+checkout. Posta Lumi, Posta Mali and Posta Ylli are test couriers. Customers
+choose cash or card on delivery. Checkout requires the protected Neon backend,
+configured account writer and migrations
+[`002_customer_orders.sql`](../database/migrations/002_customer_orders.sql) and
+[`003_order_delivery_details.sql`](../database/migrations/003_order_delivery_details.sql).
+The customer ID in the confirmation is the generated account ID. Demo checkout
+remains a preview. The invoice page continues to show linked historical invoices.
 
 ## Existing API wiring
 
@@ -152,6 +156,6 @@ serves static UI only; it does not proxy live API requests.
 
 The frontend does not complete missing backend capabilities. Remaining work:
 authorized live login/E2E verification; live catalog verification, registration,
-orders, expenses, business CRUD and report endpoints; and separately scoped
+expenses, business CRUD and report endpoints; and separately scoped
 processing/ML, performance, Docker/CI/orchestration and presentation requirements.
 Never enable database writes merely to make a demo button work.

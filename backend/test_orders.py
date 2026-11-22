@@ -1,0 +1,108 @@
+from contextlib import contextmanager
+from decimal import Decimal
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from . import auth, orders, order_email
+from .main import app
+from .orders import CheckoutRequest, save_order
+
+
+class OrderTests(TestCase):
+    def setUp(self):
+        self.payload = CheckoutRequest(
+            request_id='cd00fae5-7b15-47c6-aeae-f3670f775e75',
+            address='1 Test Street', city='Test City', postal_code='10000',
+            country='Test Country', phone='+383 44 123456', payment_method='card',
+            items=[dict(product_id=2, quantity=3, unit_price='2.50')],
+            delivery=dict(first_name='Test', last_name='Recipient', courier='ylli'),
+        )
+        self.db = Mock()
+
+    def test_saves_catalog_prices_and_replays_original_receipt(self):
+        stored = {}
+
+        def execute(sql, params):
+            if 'SELECT order_id' in sql:
+                return Mock(fetchone=lambda: stored or None)
+            if 'FROM public.products' in sql:
+                return Mock(fetchall=lambda: [
+                    dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50')),
+                ])
+            stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
+            self.assertEqual(params[9].obj[0]['unit_price'], '2.50')
+            self.assertEqual(params[11:], ('Test', 'Recipient', 'ylli'))
+            return Mock(fetchone=lambda: stored)
+
+        self.db.execute.side_effect = execute
+        receipt, items = save_order(self.db, 12, self.payload)
+        self.assertEqual((receipt.order_id, receipt.customer_id, receipt.total), ('9', '12', Decimal('7.50')))
+        self.assertEqual(receipt.courier, 'ylli')
+        self.assertEqual(len(items), 1)
+        self.assertEqual(save_order(self.db, 12, self.payload), (receipt, None))
+        self.assertEqual(self.db.execute.call_count, 4)
+        with self.assertRaises(HTTPException) as failure:
+            save_order(self.db, 12, self.payload.model_copy(update={'payment_method': 'cash'}))
+        self.assertEqual(failure.exception.status_code, 409)
+
+    def test_price_change_prevents_insert(self):
+        self.db.execute.side_effect = [
+            Mock(fetchone=lambda: None),
+            Mock(fetchall=lambda: [dict(product_id=2, unit_price=Decimal('2.51'))]),
+        ]
+        with self.assertRaises(HTTPException) as failure:
+            save_order(self.db, 12, self.payload)
+        self.assertEqual(failure.exception.status_code, 409)
+        self.assertEqual(self.db.execute.call_count, 2)
+
+    def test_checkout_rejects_anonymous_and_staff_requests(self):
+        with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            body = self.payload.model_dump(mode='json')
+            self.assertEqual(client.post('/api/my/orders', json=body).status_code, 401)
+            app.dependency_overrides[auth.get_current_user] = lambda: {'role': 'super_admin'}
+            try:
+                self.assertEqual(client.post('/api/my/orders', json=body).status_code, 403)
+            finally:
+                del app.dependency_overrides[auth.get_current_user]
+
+    def test_email_is_scheduled_after_commit_only_for_new_orders(self):
+        events = []
+
+        @contextmanager
+        def connection():
+            yield self.db
+            events.append('commit')
+
+        customer = {'user_id': 12, 'role': 'customer', 'email': 'customer@example.test'}
+        receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card', total='7.50')
+        items = [{'product_id': 2, 'quantity': 3, 'unit_price': '2.50'}]
+        tasks = Mock()
+        tasks.add_task.side_effect = lambda *args: events.append('email')
+        with patch.object(orders.neon_runtime, 'required', return_value=True), \
+                patch.object(orders, 'account_connection', connection), \
+                patch.object(orders, 'save_order', side_effect=[(receipt, items), (receipt, None)]):
+            self.assertEqual(orders.place_order(self.payload, tasks, customer), receipt)
+            self.assertEqual(orders.place_order(self.payload, tasks, customer), receipt)
+        self.assertEqual(events, ['commit', 'email', 'commit'])
+        tasks.add_task.assert_called_once_with(orders.send_order_confirmation, customer, receipt, self.payload, items)
+
+    def test_email_has_escaped_product_text_and_a_map_link(self):
+        receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card',
+                                      total='7.50', courier='ylli')
+        items = [{'description': '<Test>', 'stock_code': 'T2', 'quantity': 3, 'unit_price': '2.50'}]
+        with patch.object(order_email, 'send_email') as send:
+            order_email.send_order_confirmation({'email': 'customer@example.test'}, receipt, self.payload, items)
+        email, subject, body = send.call_args.args
+        html = send.call_args.kwargs['html']
+        self.assertEqual(email, 'customer@example.test')
+        self.assertIn('#9', subject)
+        self.assertIn('Posta Ylli', body)
+        self.assertIn('Card', body)
+        self.assertIn('£7.50', body)
+        self.assertIn('Test Recipient', body)
+        self.assertIn('href="https://www.google.com/maps/search/?api=1&amp;query=1+Test+Street', html)
+        self.assertIn('&lt;Test&gt;', html)
+        self.assertNotIn('<Test>', html)
