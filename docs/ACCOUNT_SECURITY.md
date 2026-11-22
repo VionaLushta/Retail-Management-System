@@ -56,6 +56,7 @@ reject extra fields; new passwords follow the existing 12–128 character,
 | --- | --- | --- |
 | POST `/api/auth/register` | first_name, last_name, email, password | 201 AuthUser, always customer; no automatic login |
 | POST `/api/auth/accounts` | registration fields plus role | 201 AuthUser; requires authenticated `users:create` (super_admin) |
+| PATCH `/api/auth/accounts/role` | email, role | 200 AuthUser; requires an authenticated Super Admin and cannot target the actor's own account |
 | POST `/api/auth/login` | email, password | 200 AuthUser/cookie; exactly one notification attempt for each existing real role |
 | POST `/api/auth/change-password` | current_password, new_password | Authenticated self only; 200, all own sessions invalidated |
 | POST `/api/auth/forgot-password` | email | 202 generic message for eligible, absent, inactive and unavailable-storage cases |
@@ -74,6 +75,14 @@ reads a token from the URL **fragment** into component memory and removes the
 fragment with replace navigation. No password/token is persisted in browser
 storage. Referrer policy is `no-referrer`. A successful change/reset clears the
 UI session and asks for a new login.
+
+In the Super Admin dashboard, open **Team & access → Change account role**.
+Live role changes require the configured account writer and the separately
+reviewed `database/migrations/002_account_role_grant.sql`. Apply that grant with an
+authorized database operator. The original writer grants continue to support
+the existing account operations. An effective role change signs out the target
+and invalidates their pending reset links. Their next successful sign-in sends
+the usual login notification.
 
 ## Transaction and security behavior
 

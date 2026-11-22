@@ -9,11 +9,11 @@ import time
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
-from psycopg.errors import UniqueViolation
+from psycopg.errors import InsufficientPrivilege, UniqueViolation
 
 from . import auth
 from .account_database import account_connection, account_settings
-from .account_schemas import (RegisterRequest, StaffAccountRequest, EmailRequest,
+from .account_schemas import (AccountRoleRequest, RegisterRequest, StaffAccountRequest, EmailRequest,
                               ChangePasswordRequest, ResetPasswordRequest)
 from .email_service import notify_account_event, notify_reset_link
 from .schemas import AuthUser
@@ -171,6 +171,37 @@ def staff_account(payload: StaffAccountRequest, request: Request, tasks: Backgro
     user = create_account(payload, payload.role)
     tasks.add_task(notify_account_event, {'email':user['email'],'role':user['role']}, 'registered')
     return user
+
+
+@router.patch('/accounts/role', response_model=AuthUser)
+def change_account_role(payload: AccountRoleRequest, request: Request,
+                        admin=Depends(auth.require_permission('users:update'))):
+    rate_limit(request, 'staff_role_change', str(admin['user_id']))
+    try:
+        with account_connection() as db:
+            # Lock in ID order so two administrators changing each other's roles serialize.
+            rows = db.execute('''SELECT user_id,first_name,last_name,email,role,is_active,credential_version
+                FROM public.users WHERE user_id=%s OR email=%s ORDER BY user_id FOR UPDATE''',
+                (admin['user_id'], payload.email)).fetchall()
+            actor = next((row for row in rows if row['user_id'] == admin['user_id']), None)
+            if (not actor or not actor['is_active'] or actor['role'] != 'super_admin'
+                    or actor['credential_version'] != admin['credential_version']):
+                raise HTTPException(403, 'Access denied.')
+            target = next((row for row in rows if row['email'] == payload.email), None)
+            if not target:
+                raise HTTPException(404, 'Account not found.')
+            if target['user_id'] == actor['user_id']:
+                raise HTTPException(403, 'You cannot change your own role.')
+            if target['role'] == payload.role:
+                return target
+            updated = db.execute('''UPDATE public.users SET role=%s,credential_version=credential_version+1
+                WHERE user_id=%s RETURNING user_id,first_name,last_name,email,role,is_active''',
+                (payload.role, target['user_id'])).fetchone()
+            invalidate_tokens(db, target['user_id'], datetime.now(timezone.utc))
+    except InsufficientPrivilege:
+        raise HTTPException(503, 'Account role changes are unavailable.') from None
+    auth.revoke_user_sessions(target['user_id'])
+    return updated
 
 
 @router.post('/forgot-password', status_code=202)
