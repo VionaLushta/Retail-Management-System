@@ -66,7 +66,11 @@ def verify_writer(db, kwargs):
     for table in allowed_insert:
         if {r['attname'] for r in columns if r['relname']==table and r['ins']} != allowed_insert[table]:
             raise DatabaseAccessError('Account writer column grants rejected.')
-        if {r['attname'] for r in columns if r['relname']==table and r['upd']} != allowed_update[table]:
+        updates = {r['attname'] for r in columns if r['relname']==table and r['upd']}
+        accepted_updates = [allowed_update[table]]
+        if table == 'users':
+            accepted_updates.append(allowed_update[table] | {'role'})
+        if updates not in accepted_updates:
             raise DatabaseAccessError('Account writer column grants rejected.')
     broad = db.execute('''SELECT bool_or(has_table_privilege(current_user,c.oid,
         'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')) AS forbidden,

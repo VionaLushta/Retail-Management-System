@@ -11,25 +11,21 @@ import { localProxy } from '../vite.config';
 import { imageFor, provenance } from '../src/services/product-images';
 import { ProductArt } from '../src/components/UI';
 import { existsSync } from 'node:fs';
-const { render, screen, fireEvent, waitFor, cleanup, act } = await import('@testing-library/react');
+const { render, screen, fireEvent, waitFor, cleanup } = await import('@testing-library/react');
 afterEach(cleanup);
-const forbiddenApi = () => ({ me:async()=>{throw new Error('Network forbidden in demo');} });
-function mount(path='/app/overview', demo=true, apiFactory=forbiddenApi) {
-  return render(<MemoryRouter initialEntries={[path]}><AppProvider initialDemo={demo} apiFactory={apiFactory}><AppRoutes/></AppProvider></MemoryRouter>);
+const denied = async () => { throw new ApiError(401); };
+const sampleApi = role => () => ({ ...createDemoApi(), me: async () => demoUser(role) });
+function mount(path='/app/overview', apiFactory=sampleApi('super_admin')) {
+  return render(<MemoryRouter initialEntries={[path]}><AppProvider apiFactory={apiFactory}><AppRoutes/></AppProvider></MemoryRouter>);
 }
-async function asRole(role) {
-  mount('/login');
-  fireEvent.click(screen.getByRole('button',{name:role}));
-}
-test('role boundaries match existing backend roles; expenses are demo only',()=>{
-  assert.equal(allowed('supervisor','users'),false);
-  assert.equal(allowed('supervisor','products'),true);
-  assert.equal(allowed('payment_admin','products'),false);
-  assert.equal(allowed('payment_admin','invoices'),true);
-  assert.equal(allowed('expense_demo','expenses',false),false);
-  assert.equal(allowed('expense_demo','expenses',true),true);
-  assert.equal(allowed('customer','customers'),false);
-  assert.equal(allowed('invented','overview'),false);
+test('role boundaries match existing backend roles', () => {
+  assert.equal(allowed('supervisor', 'users'), false);
+  assert.equal(allowed('supervisor', 'products'), true);
+  assert.equal(allowed('payment_admin', 'products'), false);
+  assert.equal(allowed('payment_admin', 'invoices'), true);
+  assert.equal(allowed('expense_demo', 'expenses'), false);
+  assert.equal(allowed('customer', 'customers'), false);
+  assert.equal(allowed('invented', 'overview'), false);
 });
 test('integer-pence cart totals and quantity bounds',()=>{
   assert.equal(cartTotal([{product:{current_price:'0.10'},quantity:3},{product:{current_price:'0.20'},quantity:1}]),50);
@@ -47,6 +43,15 @@ test('API expiration is explicit and never falls back to fixtures',async()=>{
   const api=createApi({fetcher:async()=>({ok:false,status:401}),onExpired:()=>expired++});
   await assert.rejects(api.list('products'),error=>error.status===401);
   assert.equal(expired,1);
+});
+test('missing initial session and rejected sign-in do not announce expiration', async () => {
+  let expired = 0;
+  const api = createApi({ fetcher: async () => ({ ok: false, status: 401 }), onExpired: () => expired++ });
+  await assert.rejects(api.me(), { status: 401 });
+  await assert.rejects(api.login('test@example.invalid', 'synthetic'), {
+    status: 401, message: 'Invalid email or password.',
+  });
+  assert.equal(expired, 0);
 });
 test('API ignores raw server error messages and protects credentials from responses',async()=>{
   const api=createApi({fetcher:async()=>({ok:false,status:503,json:async()=>({error:'DO_NOT_DISPLAY'})})});
@@ -71,49 +76,39 @@ test('demo API pagination and customer scope stay synthetic',async()=>{
 });
 test('super admin overview renders synthetic metrics without network',async()=>{
   mount();assert.ok(await screen.findByRole('heading',{name:'Business overview'}));
-  assert.ok(screen.getAllByText('DEMO DATA').length);assert.ok(screen.getByRole('link',{name:'Team & access'}));
+  assert.ok(screen.getByRole('link',{name:'Team & access'}));
 });
 test('read-only admin navigation excludes users and modifications',async()=>{
-  await asRole('Read-Only Admin');fireEvent.click(screen.getByRole('link',{name:'Products'}));
+  mount('/app/overview', sampleApi('supervisor'));fireEvent.click(await screen.findByRole('link',{name:'Products'}));
   assert.ok(await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER'));
   assert.equal(screen.queryByRole('link',{name:'Team & access'}),null);
   assert.equal(screen.queryByRole('button',{name:'Add record'}),null);
 });
 test('expense manager interface is distinct and cannot navigate business records',async()=>{
-  await asRole('Expense Manager');assert.ok(await screen.findByRole('heading',{name:'Expense overview'}));
+  mount('/app/invoices', sampleApi('payment_admin'));assert.ok(await screen.findByRole('heading',{name:'Invoices'}));
   assert.equal(screen.queryByRole('link',{name:'Products'}),null);
-  fireEvent.click(screen.getByRole('link',{name:'Expenses'}));
-  assert.ok(await screen.findByRole('heading',{name:'Expense workspace'}));
-});
-test('expense demo edits only in memory with explicit notice',async()=>{
-  await asRole('Expense Manager');fireEvent.click(screen.getByRole('link',{name:'Expenses'}));
-  fireEvent.click(await screen.findByRole('button',{name:'Add demo expense'}));
-  fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Synthetic test cost'}});
-  fireEvent.change(screen.getByLabelText('Amount (GBP)'),{target:{value:'12.34'}});
-  fireEvent.change(screen.getByLabelText('Date'),{target:{value:'2026-06-02'}});
-  fireEvent.click(screen.getByRole('button',{name:'Save in demo memory'}));
-  assert.ok(await screen.findByText('Synthetic test cost'));
-  assert.match(screen.getByRole('status').textContent,/Nothing was saved to PostgreSQL/);
+  assert.equal(screen.queryByRole('link',{name:'Expenses'}),null);
 });
 test('customer lands in storefront without administrative sidebar',async()=>{
-  await asRole('Customer');assert.ok(await screen.findByRole('heading',{name:/Little things/}));
+  mount('/store', sampleApi('customer'));assert.ok(await screen.findByRole('heading',{name:/Little things/}));
   await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');
   assert.equal(screen.queryByRole('navigation',{name:'Workspace navigation'}),null);
   assert.ok(screen.getByRole('navigation',{name:'Store navigation'}));
 });
-test('demo cart quantities calculate correctly and checkout cannot submit',async()=>{
-  await asRole('Customer');fireEvent.click(await screen.findByRole('link',{name:/85123A/}));
-  fireEvent.click(await screen.findByRole('button',{name:'Add to preview bag'}));
+test('cart quantities calculate correctly',async()=>{
+  const apiFactory = () => {
+    const api = sampleApi('customer')();
+    return { ...api, detail: async (...args) => ({ ...await api.detail(...args), is_active: true }) };
+  };
+  mount('/store', apiFactory);fireEvent.click(await screen.findByRole('link',{name:/85123A/}));
+  fireEvent.click(await screen.findByRole('button',{name:'Add to bag'}));
   fireEvent.click(screen.getByRole('link',{name:'View bag'}));
   fireEvent.click(screen.getByRole('button',{name:'Increase WHITE HANGING HEART T-LIGHT HOLDER'}));
   assert.ok(screen.getAllByText('£5.10').length>=1);
-  fireEvent.click(screen.getByRole('link',{name:'Review checkout'}));
-  assert.equal(screen.getByRole('button',{name:'Place order — unavailable'}).disabled,true);
-  assert.equal(screen.getByLabelText('Email').matches(':disabled'),true);
 });
 test('real API failure remains an error instead of displaying demo products',async()=>{
   const apiFactory=()=>({me:async()=>demoUser('super_admin'),list:async()=>{throw new ApiError(503);}});
-  mount('/app/products',false,apiFactory);
+  mount('/app/products',apiFactory);
   assert.ok(await screen.findByRole('alert'));assert.equal(screen.queryByText('WHITE HANGING HEART T-LIGHT HOLDER'),null);
 });
 test('live checkout submits delivery details and card choice for the signed-in customer', async () => {
@@ -126,7 +121,7 @@ test('live checkout submits delivery details and card choice for the signed-in c
       return { order_id: '42', customer_id: '9', payment_method: 'card', total: '7.77', courier: 'mali' };
     },
   });
-  mount('/store/products/444', false, apiFactory);
+  mount('/store/products/444', apiFactory);
   fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
   fireEvent.click(screen.getByRole('link', { name: 'View bag' }));
   fireEvent.click(screen.getByRole('link', { name: 'Review checkout' }));
@@ -164,7 +159,7 @@ test('real customer catalog uses only the dedicated read-only catalog and API pr
   const apiFactory=()=>({me:async()=>demoUser('customer'),list:async(resource)=>{
     resources.push(resource);return {items:[{product_id:444,stock_code:'85123A',description:'WHITE HANGING HEART T-LIGHT HOLDER',current_price:'7.77',is_active:false}],total:1,page:1,page_size:12};
   }});
-  mount('/store/catalog',false,apiFactory);
+  mount('/store/catalog',apiFactory);
   await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');
   assert.deepEqual(resources,['catalog/products']);
   assert.ok(screen.getByText('\u00a37.77'));
@@ -173,23 +168,43 @@ test('real customer catalog uses only the dedicated read-only catalog and API pr
 test('real customer invoices use own-invoice endpoint only',async()=>{
   const resources=[];
   const apiFactory=()=>({me:async()=>demoUser('customer'),list:async resource=>{resources.push(resource);return {items:[],total:0,page:1,page_size:12};}});
-  mount('/store/orders',false,apiFactory);
+  mount('/store/orders',apiFactory);
   assert.ok(await screen.findByText('No linked invoices'));assert.deepEqual(resources,['my/invoices']);
 });
 test('direct restricted route denies read-only user without requesting users',async()=>{
   const apiFactory=()=>({me:async()=>demoUser('supervisor'),list:async()=>assert.fail('Forbidden list')});
-  mount('/app/users',false,apiFactory);
+  mount('/app/users',apiFactory);
   assert.ok(await screen.findByText('This space is not available to your account'));
 });
+test('Team & access lets a Super Admin update an existing account by email', async () => {
+  let submitted;
+  mount('/app/users', () => ({
+    me: async () => demoUser('super_admin'),
+    changeAccountRole: async body => { submitted = body; return body; },
+  }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Change account role' }));
+  assert.equal(screen.queryByRole('option', { name: 'Expense Manager' }), null);
+  fireEvent.change(screen.getByLabelText('Account email'), { target: { value: 'user@example.test' } });
+  fireEvent.change(screen.getByLabelText('New role'), { target: { value: 'supervisor' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save role' }));
+  assert.match((await screen.findByRole('status')).textContent, /Read-Only Admin/);
+  assert.deepEqual(submitted, { email: 'user@example.test', role: 'supervisor' });
+});
+test('Read-Only Admin cannot open the role change form directly', async () => {
+  mount('/app/users/change-role', sampleApi('supervisor'));
+  assert.ok(await screen.findByText('This space is not available to your account'));
+  assert.equal(screen.queryByLabelText('New role'), null);
+});
 test('missing real session redirects to login',async()=>{
-  mount('/app/overview',false,()=>({me:async()=>{throw new ApiError(401);}}));
-  assert.ok(await screen.findByRole('heading',{name:'Welcome back'}));
+  mount('/app/overview',()=>({me:async()=>{throw new ApiError(401);}}));
+  assert.ok(await screen.findByRole('heading',{name:'Choose your role'}));
 });
 test('login error clears password and keeps sign-in usable',async()=>{
-  mount('/login',false,()=>({me:async()=>{throw new ApiError(401);},login:async()=>{throw new ApiError(401);}}));
+  mount('/login/customer',()=>({me:denied,login:async()=>{throw new ApiError(401);}}));
   fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'sample@example.invalid'}});
   fireEvent.change(screen.getByLabelText('Password'),{target:{value:'synthetic'}});
-  fireEvent.click(await screen.findByRole('button',{name:'Sign in securely'}));
+  await waitFor(() => assert.equal(screen.getByRole('button',{name:'Sign in securely'}).disabled, false));
+  fireEvent.click(screen.getByRole('button',{name:'Sign in securely'}));
   assert.ok(await screen.findByRole('alert'));assert.equal(screen.getByLabelText('Password').value,'');
 });
 test('super admin write interfaces never enable persistence',async()=>{
@@ -197,43 +212,34 @@ test('super admin write interfaces never enable persistence',async()=>{
   assert.equal(screen.getByRole('button',{name:'Save unavailable'}).disabled,true);
   assert.ok(screen.getByText(/No database changes will be made/));
 });
-test('responsive navigation exposes an accessible mobile control',()=>{
-  mount();assert.ok(screen.getByRole('button',{name:'Open navigation'}));
+test('responsive navigation exposes an accessible mobile control',async()=>{
+  mount();assert.ok(await screen.findByRole('button',{name:'Open navigation'}));
   fireEvent.click(screen.getByRole('button',{name:'Open navigation'}));
   assert.ok(screen.getByRole('button',{name:'Close navigation'}));
-});
-test('late live-session expiration cannot replace an explicit demo session',async()=>{
-  let expire;
-  const apiFactory=({onExpired})=>{expire=onExpired;return {me:()=>new Promise(()=>{})};};
-  mount('/login',false,apiFactory);
-  fireEvent.click(screen.getByRole('button',{name:'Super Admin'}));
-  await screen.findByRole('heading',{name:'Business overview'});
-  act(()=>expire());
-  assert.ok(screen.getByRole('heading',{name:'Business overview'}));
 });
 test('successful real login redirects to role home and logout clears the UI session',async()=>{
   let logoutCalls=0;
   const apiFactory=()=>({me:async()=>{throw new ApiError(401);},
     login:async()=>demoUser('payment_admin'),logout:async()=>{logoutCalls++;},
     list:async()=>({items:[],total:0,page:1,page_size:12})});
-  mount('/login',false,apiFactory);
-  await screen.findByRole('button',{name:'Sign in securely'});
+  mount('/login/customer',apiFactory);
+  await waitFor(() => assert.equal(screen.getByRole('button',{name:'Sign in securely'}).disabled, false));
   fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'sample@example.invalid'}});
   fireEvent.change(screen.getByLabelText('Password'),{target:{value:'synthetic'}});
   fireEvent.click(screen.getByRole('button',{name:'Sign in securely'}));
   await screen.findByRole('heading',{name:'Invoices'});
   assert.equal(screen.queryByRole('link',{name:'Expenses'}),null);
   fireEvent.click(screen.getByRole('button',{name:'Sign out'}));
-  await screen.findByRole('heading',{name:'Welcome back'});
+  await screen.findByRole('heading',{name:'Choose your role'});
   assert.equal(logoutCalls,1);
 });
 test('a live 401 during record loading revokes the frontend session',async()=>{
   const apiFactory=({onExpired})=>({me:async()=>demoUser('supervisor'),list:async()=>{onExpired();throw new ApiError(401);}});
-  mount('/app/products',false,apiFactory);
-  await screen.findByRole('heading',{name:'Welcome back'});
+  mount('/app/products',apiFactory);
+  await screen.findByRole('heading',{name:'Choose your role'});
   assert.equal(screen.queryByRole('navigation',{name:'Workspace navigation'}),null);
 });
-test('product search and numeric sorting work in demo without writes',async()=>{
+test('product search and numeric sorting work with fixture API data',async()=>{
   mount('/app/products');await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');
   fireEvent.click(screen.getByRole('button',{name:'Price'}));
   let rows=screen.getAllByRole('row');
@@ -251,14 +257,10 @@ test('invoice details preserve historical item fields',async()=>{
   assert.ok(screen.getByText('WHITE HANGING HEART T-LIGHT HOLDER'));
   assert.ok(screen.getByText('Not tracked in this response'));
 });
-test('registration in demo does not collect data or call real account APIs',()=>{
-  mount('/register');assert.ok(screen.getByRole('button',{name:'Return to real sign-in'}));
-  assert.equal(screen.queryByLabelText('Password'),null);
-});
 
 test('real registration submits customer fields without a client-selected role',async()=>{
   let submitted;
-  mount('/register',false,()=>({me:async()=>{throw new ApiError(401);},register:async body=>{submitted=body;return {role:'customer'};}}));
+  mount('/register',()=>({me:async()=>{throw new ApiError(401);},register:async body=>{submitted=body;return {role:'customer'};}}));
   fireEvent.change(screen.getByLabelText('First name'),{target:{value:'Test'}});
   fireEvent.change(screen.getByLabelText('Last name'),{target:{value:'User'}});
   fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'new@example.test'}});
@@ -267,12 +269,12 @@ test('real registration submits customer fields without a client-selected role',
   fireEvent.click(screen.getByRole('button',{name:'Create an account'}));
   await waitFor(()=>assert.ok(submitted));
   assert.deepEqual(submitted,{first_name:'Test',last_name:'User',email:'new@example.test',password:'Long-Test-Password!'});
-  await screen.findByRole('heading',{name:'Welcome back'});
+  await screen.findByRole('heading',{name:'Customer sign in'});
 });
 
 test('forgot password uses the generic server message',async()=>{
   let email;
-  mount('/forgot-password',false,()=>({me:async()=>{throw new ApiError(401);},forgotPassword:async value=>{email=value;return {message:'If an eligible account exists, password reset instructions will be sent.'};}}));
+  mount('/forgot-password',()=>({me:async()=>{throw new ApiError(401);},forgotPassword:async value=>{email=value;return {message:'If an eligible account exists, password reset instructions will be sent.'};}}));
   fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'missing@example.test'}});
   fireEvent.click(screen.getByRole('button',{name:'Send reset link'}));
   await screen.findByRole('status');
@@ -282,24 +284,24 @@ test('forgot password uses the generic server message',async()=>{
 
 test('reset link submits its fragment token and redirects to sign-in',async()=>{
   const token='a'.repeat(43);let submitted;
-  mount(`/reset-password#token=${token}`,false,()=>({me:async()=>{throw new ApiError(401);},resetPassword:async(...args)=>{submitted=args;}}));
+  mount(`/reset-password#token=${token}`,()=>({me:async()=>{throw new ApiError(401);},resetPassword:async(...args)=>{submitted=args;}}));
   fireEvent.change(screen.getByLabelText('New password'),{target:{value:'Long-New-Password!'}});
   fireEvent.change(screen.getByLabelText('Confirm password'),{target:{value:'Long-New-Password!'}});
   fireEvent.click(screen.getByRole('button',{name:'Reset password'}));
   await waitFor(()=>assert.deepEqual(submitted,[token,'Long-New-Password!']));
-  await screen.findByRole('heading',{name:'Welcome back'});
+  await screen.findByRole('heading',{name:'Choose your role'});
 });
 
 test('password change requires current password and signs out after success',async()=>{
   let submitted;let signedOut=false;
-  mount('/change-password',false,()=>({me:async()=>demoUser('customer'),changePassword:async(...args)=>{submitted=args;},logout:async()=>{signedOut=true;}}));
+  mount('/change-password',()=>({me:async()=>demoUser('customer'),changePassword:async(...args)=>{submitted=args;},logout:async()=>{signedOut=true;}}));
   await screen.findByLabelText('Current password');
   fireEvent.change(screen.getByLabelText('Current password'),{target:{value:'Long-Old-Password!'}});
   fireEvent.change(screen.getByLabelText('New password'),{target:{value:'Long-New-Password!'}});
   fireEvent.change(screen.getByLabelText('Confirm password'),{target:{value:'Long-New-Password!'}});
   fireEvent.click(screen.getByRole('button',{name:'Change password'}));
   await waitFor(()=>assert.deepEqual(submitted,['Long-Old-Password!','Long-New-Password!']));
-  await screen.findByRole('heading',{name:'Welcome back'});
+  await screen.findByRole('heading',{name:'Choose your role'});
   // The password endpoint already revoked sessions; no redundant logout request.
   assert.equal(signedOut,false);
 });

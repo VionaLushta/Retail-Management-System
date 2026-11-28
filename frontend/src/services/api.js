@@ -13,7 +13,7 @@ export class ApiError extends Error {
 export function createApi({ base = '/api', fetcher = (...args) => fetch(...args), onExpired = () => {} } = {}) {
   // Same-origin API only; never accept arbitrary URLs or database settings.
   if (base !== '/api') throw new Error('Only the same-origin /api profile is supported.');
-  async function request(path, { method = 'GET', body, signal } = {}) {
+  async function request(path, { method = 'GET', body, signal, notifyOnUnauthorized = true } = {}) {
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
@@ -25,7 +25,7 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
         headers: body ? { 'Content-Type': 'application/json' } : {},
         ...(body ? { body: JSON.stringify(body) } : {}) });
       if (!response.ok) {
-        if (response.status === 401 && path !== '/auth/login') onExpired();
+        if (response.status === 401 && notifyOnUnauthorized) onExpired();
         throw new ApiError(response.status);
       }
       if (response.status === 204) return null;
@@ -36,11 +36,19 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort); }
   }
   return {
-    me: () => request('/auth/me'),
-    login: (email, password) => request('/auth/login', { method: 'POST', body: { email, password } }),
+    me: () => request('/auth/me', { notifyOnUnauthorized: false }),
+    async login(email, password) {
+      try {
+        return await request('/auth/login', { method: 'POST', body: { email, password }, notifyOnUnauthorized: false });
+      } catch (error) {
+        if (error.status === 401) error.message = 'Invalid email or password.';
+        throw error;
+      }
+    },
     register: body => request('/auth/register', { method: 'POST', body }),
     placeOrder: body => request('/my/orders', { method: 'POST', body }),
     createAccount: body => request('/auth/accounts', { method: 'POST', body }),
+    changeAccountRole: body => request('/auth/accounts/role', { method: 'PATCH', body }),
     forgotPassword: email => request('/auth/forgot-password', { method: 'POST', body: { email } }),
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
     changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),

@@ -72,6 +72,7 @@ class AuthTests(unittest.TestCase):
     def test_login_notification_only_on_successful_credentials(self):
         self.assertEqual(self.login(101).status_code, 200)
         self.notification_mock.assert_called_once()
+
         args, kwargs = self.notification_mock.call_args
         self.assertEqual(args, ({'role': 'customer', 'email': 'customer@example.test'}, 'login'))
         self.assertIsNotNone(kwargs['occurred_at'].tzinfo)
@@ -84,6 +85,22 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/auth/login', json={
             'email': 'customer@example.test', 'password': 'wrong'}).status_code, 401)
         self.notification_mock.assert_called_once()
+
+    def test_each_real_role_can_sign_in_restore_session_and_sign_out(self):
+        for role in ('super_admin', 'supervisor', 'payment_admin', 'customer'):
+            with self.subTest(role=role):
+                self.users[100]['role'] = role
+                self.notification_mock.reset_mock()
+                response = self.login()
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()['role'], role)
+                self.assertEqual(self.client.get('/api/auth/me').json()['role'], role)
+                self.notification_mock.assert_called_once()
+                self.assertEqual(self.notification_mock.call_args.args,
+                                 ({'role': role, 'email': self.users[100]['email']}, 'login'))
+                self.assertEqual(self.client.post('/api/auth/logout').status_code, 204)
+                self.assertEqual(self.client.get('/api/auth/me').status_code, 401)
+                self.notification_mock.assert_called_once()
 
     def test_smtp_failure_preserves_customer_session(self):
         from . import email_service
