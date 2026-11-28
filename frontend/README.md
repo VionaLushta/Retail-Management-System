@@ -1,9 +1,3 @@
-Account lifecycle update: real registration, forgot/reset password and authenticated
-password change forms now call the FastAPI account endpoints. Super Admin can create
-accounts for the four real roles. These require the reviewed migration and separate
-writer; see [Account security](../docs/ACCOUNT_SECURITY.md). Neon integration remains
-unverified while connectivity is blocked. Demo never performs account writes.
-
 # Retail Studio frontend
 
 React + Vite + React Router, with responsive administrative workspaces and a
@@ -25,22 +19,14 @@ not change execution policy. Vite binds only loopback and refuses an occupied
 5173 port. Frontend startup does not start FastAPI, PostgreSQL or any importer.
 Live sign-in requires the separately authorized secure backend launcher running.
 
-Default mode is **live**. The sign-in page has explicit demo-role buttons which
-switch to an offline preview with public source-product samples and synthetic
-business fixtures, without credentials. For a database-free
-demo from first render:
+The login page offers three role choices. The selected role identifies the sign-in
+form, and the backend account determines the destination. Customers can register
+publicly. Staff accounts are created by a signed-in Super Admin through
+**Create account**. Registration and account changes require the reviewed migration
+and separate writer described in [Account security](../docs/ACCOUNT_SECURITY.md).
 
-```powershell
-$env:VITE_DATA_MODE = 'demo'
-npm.cmd run dev
-# After stopping the dev server:
-Remove-Item Env:VITE_DATA_MODE
-```
-
-Demo starts as Super Admin; sign out to choose another demo role. Role, cart and
-edits are memory-only and reset on reload. Expense edits additionally reset on
-leaving that page. Overview/reports explicitly use baseline synthetic fixtures.
-No tokens, passwords, profile data or carts are stored in localStorage/sessionStorage.
+All workspaces require a session. No passwords, cookies or tokens are stored in
+localStorage or sessionStorage.
 
 ## Experiences and existing backend roles
 
@@ -48,7 +34,7 @@ No tokens, passwords, profile data or carts are stored in localStorage/sessionSt
 | --- | --- | --- |
 | Super Admin | `super_admin` | Overview, products/customers/invoices and details, team/role interfaces, reports. Management forms/deletion confirmations cannot persist. |
 | Read-Only Admin | `supervisor` | Overview, products/customers/invoices and details, reports. No team or write controls. |
-| Expense Manager | **DEMO ONLY** `expense_demo` | Overview, expense listing/details, in-memory add/edit/delete, search, category distribution and monthly baseline reports. Never sent as an authenticated backend role. |
+| Expense Manager | `payment_admin` | Existing accounts retain the invoice workspace. The role can no longer be assigned. |
 | Customer | `customer` | Store, catalog, bag, delivery checkout, account settings, registration and linked invoices. |
 
 The existing **payment_admin is not an expense role**. It receives only the
@@ -58,14 +44,6 @@ backend; existing permissions are not expanded.
 Guests use `/api/public/products` and `/api/public/products/{id}`. Signed-in
 customers use the authenticated catalog. Both return product fields only.
 Guest checkout redirects to sign-in and preserves the bag during the navigation.
-
-Preview mode includes all 4,070 distinct StockCodes from the supplied Online Retail.xlsx,
-with the first positive historical row price per StockCode and a source-row number.
-All 541,909 source rows were scanned. 3,938 codes have a positive historical price;
-132 have no positive price and explicitly show Price unavailable (no cart addition).
-These are not live database results or verified current prices. Other preview
-customers, invoices, users, expenses and reports remain synthetic. No original
-customer IDs or real invoice data are exported into frontend fixtures.
 
 Local AI-generated product illustrations are matched by StockCode AND
 normalized description and shared by staff/customer views. Unmatched products or
@@ -84,8 +62,7 @@ configured account writer and migrations
 [`002_customer_orders.sql`](../database/migrations/002_customer_orders.sql)
 through [`004_order_status_and_profile.sql`](../database/migrations/004_order_status_and_profile.sql).
 My Account lets customers edit their names and view their own order history.
-Super Admin manages statuses under Orders. The demo catalog supports browsing
-and preview bags. Placing orders requires real sign-in. SMTP account and order
+Super Admin manages statuses under Orders. Placing orders requires sign-in. SMTP account and order
 notifications use the backend's Gmail configuration in `backend/.env`.
 
 ## Existing API wiring
@@ -97,13 +74,11 @@ notifications use the backend's Gmail configuration in `backend/.env`.
 - GET `/api/invoices`, `/api/invoices/{id}` for authorized staff.
 - GET `/api/my/invoices` for customers' own linked invoices.
 
-Verified using mocks and synthetic ASGI fixtures, **not a live authenticated Neon
-session**. Search and pagination use the documented contract. Sorting and catalog
+Automated tests use mocks and synthetic ASGI fixtures. Search and pagination use the documented contract. Sorting and catalog
 status filters apply to the displayed page. Live dashboard counts use API totals;
 complete revenue is not inferred from one page. There are no supported user-list,
 expense, report, order, profile-update or business-write endpoints.
-Those views are demo-only or disabled. Invoice status and inventory are not
-invented. Historical invoice prices remain separate from current catalog prices.
+Views that depend on these endpoints remain unavailable. Historical invoice prices remain separate from current catalog prices.
 Current display currency is GBP; cart arithmetic uses integer pence.
 
 ## Same-origin proxy and session security
@@ -113,11 +88,10 @@ Vite proxies only `/api` to fixed `http://127.0.0.1:8000`, with
 FastAPI's origin equality check and HttpOnly cookie behavior. No permissive CORS,
 origin rewrites, auth overrides or frontend database credentials. Requests use
 same-origin credentials, bounded timeouts, safe errors and no automatic retries.
-API failures never fall back to demo. Late live-session failures cannot replace
-an explicitly selected demo session. No passwords, cookies or tokens are logged.
+No passwords, cookies or tokens are logged.
 
 `VITE_API_BASE` accepts only `/api`; arbitrary remote URLs are rejected.
-`VITE_DATA_MODE` accepts `live` or `demo`. All VITE settings are public, so never
+All VITE settings are public, so never
 place database credentials in them. The proxy is development-only and is not
 bundled into dist. Production hosting needs a separately reviewed same-origin
 reverse proxy and authentication policy. No deployment is configured.
@@ -128,8 +102,8 @@ reverse proxy and authentication policy. No deployment is configured.
 - `src/layouts`: administrative sidebar and storefront shells.
 - `src/pages`, `src/routes`: domain views and guarded role-aware navigation.
 - `src/services`: centralized API client, display permissions and decimal helpers.
-- `src/contexts`, `src/hooks`: session/mode/cart state and abortable data loading.
-- `src/demo`: invented fixtures, separate from API responses.
+- `src/contexts`, `src/hooks`: session/cart state and abortable data loading.
+- `src/demo`: synthetic test fixtures, excluded from the application bundle.
 - `src/styles`: desktop/tablet/mobile CSS, focus states and reduced-motion support.
 
 Charts use small accessible custom bars with text equivalents, without third-party
@@ -147,12 +121,11 @@ cd ..
 git diff --check
 ```
 
-Component tests use jsdom and mocks. Browser tests use installed Windows Edge
-(no download), own a temporary 127.0.0.1:5174 Vite server, block all API requests,
-and close their own resources. Port 5174 must be free (override with RETAIL_TEST_PORT). Set RETAIL_TEST_BROWSER to
-another installed Chromium executable if necessary. Screenshots are in ignored
-`.test-build/`. Dependencies, test output and dist are ignored. `npm run preview`
-serves static UI only; it does not proxy live API requests.
+Component tests use jsdom. Browser tests use installed Chrome and an isolated
+Vite server on port 5174. They simulate the API and check authorization redirects,
+the three login flows, cookie restoration after refresh and logout.
+Use RETAIL_TEST_PORT or RETAIL_TEST_BROWSER to override the port or executable.
+`npm run preview` serves static UI without the development API proxy.
 
 ## Remaining course work
 
@@ -160,4 +133,3 @@ The frontend does not complete missing backend capabilities. Remaining work:
 authorized live login/E2E verification; live catalog verification, registration,
 expenses, business CRUD and report endpoints; and separately scoped
 processing/ML, performance, Docker/CI/orchestration and presentation requirements.
-Never enable database writes merely to make a demo button work.

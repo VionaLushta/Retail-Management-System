@@ -4,14 +4,14 @@ Concrete administrator order, safe SQL checks, writer connection sources and
 step-by-step Chrome verification: [Administrator checklist](ACCOUNT_ADMIN_CHECKLIST.md).
 
 Implemented in FastAPI/Python with the existing Argon2id password rules, cookie
-sessions, same-origin checks and best-effort Gmail SMTP transport. Real Neon
-integration is **not verified**: the existing connection timeout remains a blocker.
+sessions, same-origin checks and best-effort Gmail SMTP transport. Verify the Neon
+writer grants and test signed-in account operations before live use.
 No migration, role change, account write or real email is performed by tests or startup.
 
 ## Required operator work before live use
 
-1. Resolve the existing approved Neon endpoint's PostgreSQL/TLS timeout first.
-   Keep the current endpoint/CA pins, `verify-full` and readonly runtime unchanged.
+1. Confirm PostgreSQL/TLS connectivity to the approved Neon endpoint using the
+   existing endpoint/CA pins, `verify-full` and readonly runtime.
 2. Review/backup the existing branch and apply `database/migrations/001_account_security.sql`
    using an authorized migration operator, never `retail_api_readonly`. It adds
    `users.credential_version` and the `password_reset_tokens` table/index. The
@@ -56,12 +56,15 @@ reject extra fields; new passwords follow the existing 12–128 character,
 | --- | --- | --- |
 | POST `/api/auth/register` | first_name, last_name, email, password | 201 AuthUser, always customer; no automatic login |
 | POST `/api/auth/accounts` | registration fields plus role | 201 AuthUser; requires authenticated `users:create` (super_admin) |
+| PATCH `/api/auth/accounts/role` | email, role | 200 AuthUser; requires an authenticated Super Admin and cannot target the actor's own account |
 | POST `/api/auth/login` | email, password | 200 AuthUser/cookie; exactly one notification attempt for each existing real role |
 | POST `/api/auth/change-password` | current_password, new_password | Authenticated self only; 200, all own sessions invalidated |
 | POST `/api/auth/forgot-password` | email | 202 generic message for eligible, absent, inactive and unavailable-storage cases |
 | POST `/api/auth/reset-password` | token, new_password | 200 on consumption; 400 invalid/expired/used link; 422 invalid payload |
 
 Real roles are `super_admin`, `supervisor`, `payment_admin`, `customer`.
+Existing `payment_admin` accounts can sign in. Account creation and role changes
+offer `super_admin`, `supervisor` and `customer`.
 `expense_demo` is not a database role and never gets real account operations.
 The public form cannot choose a staff role. Super Admin has a separate Create
 account link; all authenticated roles can change their own password. The existing
@@ -74,6 +77,14 @@ reads a token from the URL **fragment** into component memory and removes the
 fragment with replace navigation. No password/token is persisted in browser
 storage. Referrer policy is `no-referrer`. A successful change/reset clears the
 UI session and asks for a new login.
+
+In the Super Admin dashboard, open **Team & access → Change account role**.
+Live role changes require the configured account writer and the separately
+reviewed `database/migrations/002_account_role_grant.sql`. Apply that grant with an
+authorized database operator. The original writer grants continue to support
+the existing account operations. An effective role change signs out the target
+and invalidates their pending reset links. Their next successful sign-in sends
+the usual login notification.
 
 ## Transaction and security behavior
 

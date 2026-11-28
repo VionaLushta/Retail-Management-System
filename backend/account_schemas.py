@@ -52,8 +52,15 @@ def validate_password(value):
         raise ValueError('Password must contain 12-128 characters, at most 512 UTF-8 bytes.')
 
 
+AccountRole = Literal['super_admin', 'supervisor', 'customer']
+
+
 class StaffAccountRequest(RegisterRequest):
-    role: Literal['super_admin', 'supervisor', 'payment_admin', 'customer']
+    role: AccountRole
+
+
+class AccountRoleRequest(EmailRequest):
+    role: AccountRole
 
 
 class ChangePasswordRequest(BaseModel):

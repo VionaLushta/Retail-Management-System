@@ -4,29 +4,28 @@ import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, M
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, Empty, PageHeading, Pagination, ProductArt, ResourceState } from '../components/UI';
-import { money, cartTotal, unavailable, cartCompatiblePrice } from '../services/policy';
+import { money, cartTotal, cartCompatiblePrice } from '../services/policy';
 import { provenance } from '../services/product-images';
 export function StoreHome() {
-  const { demo } = useApp();
-  return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link>{demo && <span className="hero-note">Preview catalog</span>}</div><div className="hero-composition" role="img" aria-label="Abstract product illustration, not a product photograph"><div className="hero-circle"/><div className="hero-vase"/><div className="hero-bowl"/><div className="hero-card">THE DAILY EDIT<small>Objects with a little more intention.</small></div></div></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Transparent catalog experience</span><span><ShoppingBag size={20}/> Your bag, in your browser memory</span></section><Catalog featured/></>;
+  return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Transparent catalog experience</span><span><ShoppingBag size={20}/> Your bag, in your browser memory</span></section><Catalog featured/></>;
 }
 export function Catalog({ featured = false }) {
-  const { demo, user, loading } = useApp();
+  const { user, loading } = useApp();
   const [page,setPage] = useState(1);
   const [search,setSearch] = useState('');
   const [query,setQuery] = useState('');
   const [sort,setSort] = useState('default');
-  const state = useResource(demo || user?.role === 'customer' ? 'catalog/products' : 'public/products',{ page,search,enabled: !loading });
+  const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{ page,search,enabled: !loading });
   let rows = [...(state.data?.items || [])];
   if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (a.description || '').localeCompare(b.description || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
   if (featured) rows = rows.slice(0,4);
-  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description={demo ? 'Complete Online Retail source catalog - historical prices - GBP' : 'Database catalog - API prices in GBP - AI illustrations where available'} action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Source catalog order</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select></div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <div className="product-grid">{rows.map(row => <Link className="product-card" key={row.product_id} to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{row.description || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span></Link>)}</div> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
+  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description="Database catalog - API prices in GBP - AI illustrations where available" action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Source catalog order</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select></div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <div className="product-grid">{rows.map(row => <Link className="product-card" key={row.product_id} to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{row.description || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span></Link>)}</div> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
 }
 function ArrowUpRightIcon() { return <ArrowRight size={15} className="diagonal-arrow"/>; }
 export function StoreProduct() {
   const { id } = useParams();
-  const { demo, setCart, user, loading } = useApp();
-  const state = useResource(demo || user?.role === 'customer' ? 'catalog/products' : 'public/products',{id,enabled: !loading});
+  const { setCart, user, loading } = useApp();
+  const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{id,enabled: !loading});
   const [quantity,setQuantity] = useState(1);
   const [notice,setNotice] = useState('');
   function add(product) {
@@ -34,26 +33,22 @@ export function StoreProduct() {
       const existing = current.find(row => row.product.product_id === product.product_id);
       return existing ? current.map(row => row === existing ? {...row,quantity:Math.min(99,row.quantity+quantity)} : row) : [...current,{product,quantity}];
     });
-    setNotice(demo ? 'Added to the preview bag.' : 'Added to your shopping bag.');
+    setNotice('Added to your shopping bag.');
   }
-  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><Badge>{demo ? 'SOURCE CATALOG - PREVIEW' : 'DATABASE PRODUCT'}</Badge><h1>{state.data.description || state.data.stock_code}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. {demo ? 'Price: first positive historical source row, not a current offer.' : 'Price: current_price returned by the approved API, not a guaranteed checkout quote.'} No inventory count is available. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p><label>Quantity<input aria-label="Quantity" type="number" min="1" max="99" value={quantity} onChange={e => setQuantity(Math.min(99,Math.max(1,Number(e.target.value)||1)))}/></label><button className="button primary full" disabled={(!demo && !state.data.is_active) || !cartCompatiblePrice(state.data.current_price)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {demo ? 'Add to preview bag' : 'Add to bag'}</button>{!demo && !state.data.is_active && <p className="notice">This product is inactive and cannot be ordered.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
+  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><Badge>DATABASE PRODUCT</Badge><h1>{state.data.description || state.data.stock_code}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. No inventory count is available. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p><label>Quantity<input aria-label="Quantity" type="number" min="1" max="99" value={quantity} onChange={e => setQuantity(Math.min(99,Math.max(1,Number(e.target.value)||1)))}/></label><button className="button primary full" disabled={!state.data.is_active || !cartCompatiblePrice(state.data.current_price)} onClick={() => add(state.data)}><ShoppingBag size={18}/> Add to bag</button>{!state.data.is_active && <p className="notice">This product is inactive and cannot be ordered.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
 }
 export function Cart() {
-  const { cart, setCart, demo, exitDemo, user } = useApp();
+  const { cart, setCart, user } = useApp();
   const { state } = useLocation();
   const [reviewing, setReviewing] = useState(state?.reviewCheckout === true);
   const [accountMode, setAccountMode] = useState(null);
-  const showCheckout = reviewing && !demo && user?.role === 'customer';
+  const showCheckout = reviewing && user?.role === 'customer';
 
   function update(id, quantity) {
     setCart(items => items.map(row => row.product.product_id === id ? { ...row, quantity } : row));
   }
 
   function openAccount(mode) {
-    if (demo) {
-      exitDemo();
-      setCart(cart.map(row => ({ ...row, preview: true })));
-    }
     setAccountMode(mode);
     setReviewing(true);
   }
@@ -84,7 +79,7 @@ export function Cart() {
       </section>}
       <div className="bag-checkout">
       {!!cart.length && <OrderSummary cart={cart}>
-        {!showCheckout && (!demo && user?.role === 'customer'
+        {!showCheckout && (user?.role === 'customer'
           ? <button className="button primary full" onClick={() => setReviewing(true)}>
             Review checkout <ArrowRight size={17}/>
           </button>
@@ -373,7 +368,7 @@ export function Checkout({ inline = false }) {
 }
 
 export function Account() {
-  const { user, demo, updateProfile } = useApp();
+  const { user, updateProfile } = useApp();
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -401,17 +396,17 @@ export function Account() {
       <section className="panel">
         <h2>Profile</h2>
         <p>{user.email}</p>
-        {demo ? <p>{user.first_name} {user.last_name}</p> : <form onSubmit={save}>
+        <form onSubmit={save}>
           <label>First name<input name="first_name" defaultValue={user.first_name} maxLength={100} required/></label>
           <label>Last name<input name="last_name" defaultValue={user.last_name} maxLength={100} required/></label>
           <button className="button primary" disabled={busy}>Save profile</button>
           {saved && <p role="status">Profile saved.</p>}
           {error && <p role="alert">{error}</p>}
-        </form>}
+        </form>
       </section>
       <section className="panel">
         <h2>Account settings</h2>
-        {!demo && <><p><Link to="/store/orders">My orders</Link></p><p><Link to="/change-password">Change password</Link></p></>}
+        <p><Link to="/store/orders">My orders</Link></p><p><Link to="/change-password">Change password</Link></p>
         <p><Link to="/store/invoices">My invoices</Link></p>
       </section>
     </div>

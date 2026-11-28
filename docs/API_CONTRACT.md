@@ -18,6 +18,7 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/auth/logout` | POST | 204, no body | Invalidate session; safe to repeat |
 | `/api/auth/register` | POST | 201 AuthUser | Public customer creation; separate opt-in writer |
 | `/api/auth/accounts` | POST | 201 AuthUser | Staff/customer creation; requires users:create |
+| `/api/auth/accounts/role` | PATCH | 200 AuthUser | Super Admin changes another account's role by email. An effective change revokes sessions and pending reset links. |
 | `/api/auth/change-password` | POST | 200 message | Authenticated self; current password required; sessions revoked |
 | `/api/auth/forgot-password` | POST | 202 generic message | Background one-use reset-link request |
 | `/api/auth/reset-password` | POST | 200 message | Consume unexpired token once; sessions revoked |

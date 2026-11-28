@@ -5,6 +5,12 @@ import react from '@vitejs/plugin-react';
 // authentication check must reject foreign origins, never have them rewritten.
 export const localProxy = {
   target: 'http://127.0.0.1:8000', changeOrigin: false, ws: false,
+  configure(proxy) {
+    proxy.on('error', (_error, _request, response) => {
+      if (!response?.writeHead || response.headersSent || response.writableEnded) return;
+      response.writeHead(503, { 'Cache-Control': 'no-store' }).end();
+    });
+  },
 };
 export default defineConfig({
   plugins: [react()],
