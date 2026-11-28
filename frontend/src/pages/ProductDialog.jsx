@@ -1,9 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { Modal } from '../components/UI';
 import { useApp } from '../contexts/AppContext';
 
 export default function ProductDialog({ mode, product, onClose, onSaved }) {
   const { api } = useApp();
+  const descriptionId = useId();
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -48,7 +49,8 @@ export default function ProductDialog({ mode, product, onClose, onSaved }) {
           {product.is_active ? ' It will be removed from the storefront.' : ' It will appear for sale when it has stock and a positive price.'}
         </p> : <>
           <label>Stock code<input name="stock_code" defaultValue={product?.stock_code} maxLength={60} required/></label>
-          <label>Description<textarea name="description" defaultValue={product?.description ?? ''} maxLength={500} required/></label>
+          <label htmlFor={descriptionId}>Description</label>
+          <textarea id={descriptionId} name="description" defaultValue={product?.description ?? ''} maxLength={500} required/>
           <label>Current price (GBP)<input name="current_price" type="number" min="0" max="9999999999.99"
             step="0.01" defaultValue={product?.current_price} required/></label>
           {mode === 'create' && <p>New products are inactive with zero stock. Set stock in Inventory, then reactivate the product.</p>}

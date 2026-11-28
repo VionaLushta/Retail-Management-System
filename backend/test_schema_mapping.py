@@ -27,7 +27,9 @@ class SchemaMappingTests(unittest.TestCase):
 
     def test_product_list_detail_search_and_price(self):
         with contextmanager(read_only_connection)() as db:
-            row = db.execute('SELECT product_id,stock_code,unit_price FROM public.products ORDER BY product_id LIMIT 1').fetchone()
+            row = db.execute("""SELECT product_id,stock_code,unit_price,
+                to_jsonb(products)->>'catalog_revision' AS catalog_revision
+                FROM public.products ORDER BY product_id LIMIT 1""").fetchone()
         self.assertIsNotNone(row, 'An existing product is required; no fixtures are inserted.')
         response = self.client.get('/api/products', params={'search': row['stock_code'], 'page_size': 100})
         self.assertEqual(response.status_code, 200)
@@ -36,7 +38,10 @@ class SchemaMappingTests(unittest.TestCase):
         self.assertNotIn('unit_price', product)
         detail = self.client.get('/api/products/' + str(row['product_id']))
         self.assertEqual(detail.status_code, 200)
-        self.assertEqual(detail.json(), product)
+        expected_detail = dict(product)
+        if row['catalog_revision'] is not None:
+            expected_detail['catalog_revision'] = row['catalog_revision']
+        self.assertEqual(detail.json(), expected_detail)
 
     def test_customer_list_detail_search_and_source_id(self):
         with contextmanager(read_only_connection)() as db:
