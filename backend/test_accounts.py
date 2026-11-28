@@ -153,6 +153,45 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(self.login(role,password='wrong').status_code,401)
         self.assertEqual(self.mail.call_count,4)
 
+    def test_credential_login_uses_gmail_template_and_survives_smtp_failure(self):
+        with patch.object(auth, 'notify_account_event', email_service.notify_account_event), \
+                patch.object(email_service, 'dotenv_values', return_value={
+                    'SMTP_ENABLED': 'true', 'SMTP_USERNAME': 'sender@example.test',
+                    'SMTP_APP_PASSWORD': 'synthetic-password',
+                }), patch.object(email_service.smtplib, 'SMTP') as smtp:
+            send = smtp.return_value.__enter__.return_value.send_message
+            send.return_value = {}
+            for index, (role, title) in enumerate([
+                ('super_admin', 'Super Admin'), ('supervisor', 'Read-Only Admin'), ('customer', 'Customer'),
+            ], start=1):
+                self.assertEqual(self.login(role).json()['role'], role)
+                message = send.call_args.args[0]
+                self.assertEqual(message['To'], f'{role}@example.test')
+                self.assertEqual(message['Subject'], f'Retail Studio | {title} sign-in')
+                self.assertRegex(message.get_content(), r'Sign-in time: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC')
+                self.assertEqual(self.client.get('/api/auth/me').status_code, 200)
+                self.assertEqual(self.login(role, password='wrong').status_code, 401)
+                self.assertEqual(send.call_count, index)
+            smtp.side_effect = OSError('synthetic-password')
+            with self.assertLogs(email_service.logger, level='WARNING') as logs:
+                self.assertEqual(self.login().status_code, 200)
+            self.assertIn('error_type=OSError', logs.output[0])
+            self.assertNotIn('synthetic-password', logs.output[0])
+
+    def test_account_lookup_is_scoped_and_only_returns_profile_fields(self):
+        path = '/api/auth/accounts/lookup'
+        payload = {'email': 'customer@example.test'}
+        self.assertEqual(self.login('supervisor').status_code, 200)
+        self.assertEqual(self.client.post(path, json=payload).status_code, 403)
+        self.assertEqual(self.login('customer').status_code, 200)
+        self.assertEqual(self.client.post(path, json=payload).status_code, 403)
+        self.assertEqual(self.login('super_admin').status_code, 200)
+        result = self.client.post(path, json=payload)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()['role'], 'customer')
+        self.assertEqual(set(result.json()), {'user_id', 'first_name', 'last_name', 'email', 'role', 'is_active'})
+        self.assertEqual(self.client.post(path, json={'email': 'missing@example.test'}).status_code, 404)
+
     def test_role_change_requires_super_admin_and_replaces_target_session(self):
         path = '/api/auth/accounts/role'
         body = {'email': 'customer@example.test', 'role': 'supervisor'}

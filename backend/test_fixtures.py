@@ -18,6 +18,13 @@ class FixtureDB:
     def __init__(self, *, include_invoices=True):
         self.connection = sqlite3.connect(':memory:', check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
+        self.connection.create_function(
+            'regexp_replace', 4,
+            lambda value, pattern, replacement, flags: (
+                None if value is None else
+                re.sub(pattern.replace('[[:space:]]', r'\s'), replacement, value, count=0 if 'g' in flags else 1)
+            ),
+        )
         self.connection.executescript("""
             CREATE TABLE products(product_id INTEGER,stock_code TEXT,description TEXT,unit_price NUMERIC,is_active BOOLEAN);
             CREATE TABLE customers(customer_id INTEGER,source_customer_id TEXT,first_name TEXT,last_name TEXT,email TEXT,phone TEXT,country TEXT,user_id INTEGER);
@@ -55,6 +62,7 @@ class FixtureDB:
         if not query.lstrip().upper().startswith('SELECT '):
             raise AssertionError('Fixture accepts SELECT only')
         query = query.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
+        query = query.replace("(to_jsonb(products)->>'stock_quantity')::bigint", 'NULL')
         values = []
         # Expand PostgreSQL array parameters only in test SQL.
         parts = re.split(r'(=ANY\(%s\)|%s)', query)

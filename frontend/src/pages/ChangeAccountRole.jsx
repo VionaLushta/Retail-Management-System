@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
 import { PageHeading } from '../components/UI';
 import { assignableRoles, roles } from '../services/policy';
 
 export default function ChangeAccountRole() {
   const { accountApi, user } = useApp();
+  const { state } = useLocation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [updated, setUpdated] = useState(null);
@@ -32,12 +33,13 @@ export default function ChangeAccountRole() {
   }
 
   return <>
-    <Link className="back-link" to="/app/users">Back to Team &amp; access</Link>
+    <Link className="back-link" to="/app/users">Back to Team Accounts</Link>
     <PageHeading title="Change account role" description="Changing an account’s role signs that user out."/>
-    <section className="panel">
+    <section className="panel account-management-form">
       <form onSubmit={submit}>
         <fieldset disabled={busy}>
-          <label>Account email<input type="email" name="email" autoComplete="off" maxLength={255} required/></label>
+          <label>Account email<input type="email" name="email" autoComplete="off" maxLength={255}
+            defaultValue={state?.email || ''} required/></label>
           <label>New role<select name="role" defaultValue="" required>
             <option value="" disabled>Select a role</option>
             {assignableRoles.map(value => <option value={value} key={value}>{roles[value].title}</option>)}

@@ -1,6 +1,6 @@
 export const roles = {
-  super_admin: { title: 'Super Admin', home: '/app/overview', pages: ['overview','products','customers','invoices','users','reports'] },
-  supervisor: { title: 'Read-Only Admin', home: '/app/overview', pages: ['overview','products','customers','invoices','reports'] },
+  super_admin: { title: 'Super Admin', home: '/app/overview', pages: ['overview','users','products','customers','invoices','inventory','orders'] },
+  supervisor: { title: 'Read-Only Admin', home: '/app/products', pages: ['products','customers','invoices'] },
   payment_admin: { title: 'Expense Manager', home: '/app/invoices', pages: ['invoices'] },
   customer: { title: 'Customer', home: '/store', pages: [] },
 };
@@ -17,6 +17,15 @@ export function money(value) {
 export function cartCompatiblePrice(value) {
   return /^\d+(\.\d{1,2})?$/.test(String(value)) && Number(value)>0;
 }
+export function productCanBeOrdered(product) {
+  return Boolean(product?.is_active && product.stock_code !== 'D' &&
+    product.stock_code !== 'POST' && orderQuantityLimit(product) > 0 && cartCompatiblePrice(product.current_price));
+}
+
+export function orderQuantityLimit(product) {
+  return Math.min(99, product?.stock_quantity ?? 99);
+}
+
 // Decimal strings are converted to integer pence, never summed as floats.
 export function pence(value) {
   if (!/^\d+(\.\d{1,2})?$/.test(String(value))) throw new Error('Invalid price');

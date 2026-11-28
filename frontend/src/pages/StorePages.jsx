@@ -4,8 +4,8 @@ import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, M
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, Empty, PageHeading, Pagination, ProductArt, ResourceState } from '../components/UI';
-import { money, cartTotal, cartCompatiblePrice } from '../services/policy';
-import { provenance } from '../services/product-images';
+import { money, cartTotal, cartCompatiblePrice, productCanBeOrdered, orderQuantityLimit } from '../services/policy';
+import { provenance, productName } from '../services/product-images';
 export function StoreHome() {
   return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Transparent catalog experience</span><span><ShoppingBag size={20}/> Your bag, in your browser memory</span></section><Catalog featured/></>;
 }
@@ -14,12 +14,13 @@ export function Catalog({ featured = false }) {
   const [page,setPage] = useState(1);
   const [search,setSearch] = useState('');
   const [query,setQuery] = useState('');
+  const [availableOnly, setAvailableOnly] = useState(false);
   const [sort,setSort] = useState('default');
-  const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{ page,search,enabled: !loading });
+  const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{ page,search,availableOnly,enabled: !loading });
   let rows = [...(state.data?.items || [])];
-  if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (a.description || '').localeCompare(b.description || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
+  if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (productName(a) || '').localeCompare(productName(b) || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
   if (featured) rows = rows.slice(0,4);
-  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description="Database catalog - API prices in GBP - AI illustrations where available" action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Source catalog order</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select></div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <div className="product-grid">{rows.map(row => <Link className="product-card" key={row.product_id} to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{row.description || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span></Link>)}</div> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
+  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description="Database catalog - API prices in GBP - AI illustrations where available" action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Illustrated products first</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select><label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> Available to order</label></div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <div className="product-grid">{rows.map(row => <Link className="product-card" key={row.product_id} to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{productName(row) || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span></Link>)}</div> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
 }
 function ArrowUpRightIcon() { return <ArrowRight size={15} className="diagonal-arrow"/>; }
 export function StoreProduct() {
@@ -29,13 +30,15 @@ export function StoreProduct() {
   const [quantity,setQuantity] = useState(1);
   const [notice,setNotice] = useState('');
   function add(product) {
+    if (!productCanBeOrdered(product)) return;
+    const limit = orderQuantityLimit(product);
     setCart(current => {
       const existing = current.find(row => row.product.product_id === product.product_id);
-      return existing ? current.map(row => row === existing ? {...row,quantity:Math.min(99,row.quantity+quantity)} : row) : [...current,{product,quantity}];
+      return existing ? current.map(row => row === existing ? {...row,quantity:Math.min(limit,row.quantity+quantity),product} : row) : [...current,{product,quantity:Math.min(limit,quantity)}];
     });
     setNotice('Added to your shopping bag.');
   }
-  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><Badge>DATABASE PRODUCT</Badge><h1>{state.data.description || state.data.stock_code}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. No inventory count is available. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p><label>Quantity<input aria-label="Quantity" type="number" min="1" max="99" value={quantity} onChange={e => setQuantity(Math.min(99,Math.max(1,Number(e.target.value)||1)))}/></label><button className="button primary full" disabled={!state.data.is_active || !cartCompatiblePrice(state.data.current_price)} onClick={() => add(state.data)}><ShoppingBag size={18}/> Add to bag</button>{!state.data.is_active && <p className="notice">This product is inactive and cannot be ordered.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
+  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><Badge>DATABASE PRODUCT</Badge><h1>{productName(state.data)}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}<label>Quantity<input aria-label="Quantity" type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!productCanBeOrdered(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!productCanBeOrdered(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> Add to bag</button>{!productCanBeOrdered(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
 }
 export function Cart() {
   const { cart, setCart, user } = useApp();
@@ -64,12 +67,12 @@ export function Cart() {
         {cart.map(({ product, quantity }) => <div className="cart-row" key={product.product_id}>
           <ProductArt product={product} small index={product.product_id}/>
           <div>
-            <Link to={`/store/products/${product.product_id}`}>{product.description || product.stock_code}</Link>
+            <Link to={`/store/products/${product.product_id}`}>{productName(product)}</Link>
             <small>{money(product.current_price)} each</small>
             <div className="quantity-control">
               <button aria-label={`Decrease ${product.description}`} disabled={quantity === 1} onClick={() => update(product.product_id, quantity - 1)}><Minus size={14}/></button>
               <span>{quantity}</span>
-              <button aria-label={`Increase ${product.description}`} disabled={quantity === 99} onClick={() => update(product.product_id, quantity + 1)}><Plus size={14}/></button>
+              <button aria-label={`Increase ${product.description}`} disabled={quantity >= orderQuantityLimit(product)} onClick={() => update(product.product_id, quantity + 1)}><Plus size={14}/></button>
             </div>
           </div>
           <button aria-label={`Remove ${product.description}`} onClick={() => {
@@ -207,7 +210,7 @@ export function Checkout({ inline = false }) {
     Promise.all(previewRows.map(async ({ product, quantity }) => {
       const { items } = await api.list('public/products', { search: product.stock_code, signal: controller.signal });
       const match = items.find(item => item.stock_code === product.stock_code);
-      if (!match?.is_active || !cartCompatiblePrice(match.current_price)) {
+      if (!productCanBeOrdered(match) || quantity > orderQuantityLimit(match)) {
         throw new Error(`${product.description || product.stock_code} is unavailable. Remove it from the bag and try again.`);
       }
       return { product: match, quantity };
@@ -437,7 +440,12 @@ export function Orders({ staff = false }) {
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
-  const state = useResource(staff ? 'staff/orders' : 'my/orders', { page });
+  const [orderStatus, setOrderStatus] = useState('');
+  const [ordering, setOrdering] = useState('order_id:desc');
+  const [sort, direction] = ordering.split(':');
+  const state = useResource(staff ? 'staff/orders' : 'my/orders', {
+    page, ...(staff ? { orderStatus, sort, direction } : {}),
+  });
 
   async function setStatus(id, status) {
     if (!status || busy) return;
@@ -445,7 +453,11 @@ export function Orders({ staff = false }) {
     setError('');
     try {
       await api.updateOrderStatus(id, status);
-      state.retry();
+      if (orderStatus && status !== orderStatus && page > 1 && state.data?.items.length === 1) {
+        setPage(page - 1);
+      } else {
+        state.retry();
+      }
     } catch (failure) {
       setError(failure.status === 409 ? 'The order status changed. Reload the list before trying again.' : failure.message);
     } finally {
@@ -455,15 +467,34 @@ export function Orders({ staff = false }) {
 
   return <section className="store-section">
     <PageHeading title={staff ? 'Orders' : 'My orders'}/>
+    {staff && <div className="catalog-toolbar">
+      <select aria-label="Order status" value={orderStatus} onChange={event => {
+        setOrderStatus(event.target.value);
+        setPage(1);
+      }}>
+        <option value="">All order statuses</option>
+        {Object.keys(nextStatuses).map(status => <option key={status} value={status}>{statusLabel(status)}</option>)}
+      </select>
+      <select aria-label="Sort all orders" value={ordering} onChange={event => {
+        setOrdering(event.target.value);
+        setPage(1);
+      }}>
+        <option value="order_id:desc">Newest orders first</option>
+        <option value="created_at:asc">Oldest orders first</option>
+        <option value="total:desc">Highest total first</option>
+        <option value="total:asc">Lowest total first</option>
+      </select>
+    </div>}
     {error && <p className="field-error" role="alert">{error}</p>}
     <ResourceState state={state}>
       {state.data?.items.length ? <section className="panel">
-        {state.data.items.map(order => <div className="rank-row" key={order.order_id}>
+        {state.data.items.map(order => <div className="rank-row order-history-row" key={order.order_id}>
           <div><strong>Order #{order.order_id}</strong><small>{orderDate(order.created_at)}</small></div>
           <Badge>{statusLabel(order.status)}</Badge>
           <strong>{money(order.total)}</strong>
           {staff ? <div>
             <small>Customer #{order.user_id}</small>
+            <Link to={`/app/orders/${order.order_id}`} aria-label={`View order ${order.order_id}`}>View order</Link>
             {!!nextStatuses[order.status].length && <form onSubmit={event => {
               event.preventDefault();
               setStatus(order.order_id, new FormData(event.currentTarget).get('status'));
@@ -477,7 +508,7 @@ export function Orders({ staff = false }) {
           </div> : <Link to={`/store/orders/${order.order_id}`}>View order</Link>}
         </div>)}
         <Pagination page={page} total={state.data.total} onPage={setPage}/>
-      </section> : <Empty title="No orders yet"/>}
+      </section> : <Empty title={orderStatus ? 'No orders match this status' : 'No orders yet'}/>}
     </ResourceState>
   </section>;
 }
@@ -486,31 +517,31 @@ export function StaffOrders() {
   return <Orders staff/>;
 }
 
-export function OrderDetails() {
+export function OrderDetails({ staff = false }) {
   const { id } = useParams();
-  const state = useResource('my/orders', { id });
+  const state = useResource(staff ? 'staff/orders' : 'my/orders', { id });
   const order = state.data;
-  const address = order && [order.address, order.city, order.postal_code, order.country].join(', ');
+  const address = order && [order.address, order.city, order.postal_code, order.country].filter(Boolean).join(', ');
   const mapQuery = order?.delivery_latitude != null && order?.delivery_longitude != null
     ? `${order.delivery_latitude},${order.delivery_longitude}` : address;
   return <section className="store-section">
-    <Link to="/store/orders">Back to my orders</Link>
+    <Link to={staff ? '/app/orders' : '/store/orders'}>{staff ? 'Back to orders' : 'Back to my orders'}</Link>
     <PageHeading title={`Order #${id}`}/>
     <ResourceState state={state}>{order && <section className="panel">
       <p><Badge>{statusLabel(order.status)}</Badge> {orderDate(order.created_at)}</p>
       <h2>Items</h2>
       {order.items.map(item => <div className="rank-row" key={item.product_id}>
-        <strong>{item.description || item.stock_code}</strong>
+        <strong>{productName(item)}</strong>
         <span>{item.quantity} × {money(item.unit_price)}</span>
       </div>)}
       <p><strong>Total {money(order.total)}</strong></p>
       <p>{order.payment_method === 'cash' ? 'Cash' : 'Card'} on delivery</p>
       <h2>Delivery</h2>
       {order.recipient_first_name && <p>{order.recipient_first_name} {order.recipient_last_name}</p>}
-      <p>{address}</p>
-      <p>{order.phone}</p>
+      <p>{address || 'Delivery address unavailable'}</p>
+      {order.phone && <p>{order.phone}</p>}
       {order.courier && <p>Courier · {couriers[order.courier]}</p>}
-      <a href={googleMapsSearch(mapQuery)} target="_blank" rel="noreferrer">View delivery location in Google Maps</a>
+      {mapQuery && <a href={googleMapsSearch(mapQuery)} target="_blank" rel="noreferrer">View delivery location in Google Maps</a>}
     </section>}</ResourceState>
   </section>;
 }

@@ -68,8 +68,9 @@ export default function AccountForm({ mode }) {
         </fieldset>
       </form>}
       {error && <p role="alert" className="field-error">{error}</p>}{message && <p role="status" className="notice">{message}</p>}
-    <p><Link className="text-link" to="/login">Back to sign-in</Link>{(mode === 'reset' || mode === 'change') && <> · <Link className="text-link" to="/forgot-password">Request a reset link</Link></>}</p>
+    <p>{mode === 'staff' ? <Link className="text-link" to="/app/users">Back to Team Accounts</Link> : <Link className="text-link" to="/login">Back to sign-in</Link>}{(mode === 'reset' || mode === 'change') && <> · <Link className="text-link" to="/forgot-password">Request a reset link</Link></>}</p>
   </>;
+  if (mode === 'staff') return <section className="panel account-management-form">{content}</section>;
   if (creation) return <AuthLayout>{content}</AuthLayout>;
   return <main id="main-content" className="standalone"><section className="panel">{content}</section></main>;
 }

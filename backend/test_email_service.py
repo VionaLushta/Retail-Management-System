@@ -28,11 +28,26 @@ class EmailTests(unittest.TestCase):
         self.assertLess([c[0] for c in connection.method_calls].index('starttls'),
                         [c[0] for c in connection.method_calls].index('login'))
 
-    def test_login_timestamp(self):
+    def test_login_templates_match_authenticated_roles_and_use_utc(self):
         moment = datetime(2026, 11, 15, 12, 30, tzinfo=timezone.utc)
-        self.assertTrue(mail.notify_account_event(self.user, 'login', occurred_at=moment))
-        message = self.smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
-        self.assertIn('2026-11-15 12:30:00 UTC', message.get_content())
+        templates = [
+            ('super_admin', 'Super Admin', 'You signed in to Retail Studio as Super Admin. You can manage team accounts and review business records from your dashboard.'),
+            ('supervisor', 'Read-Only Admin', 'You signed in to Retail Studio as Read-Only Admin. You can view products, customers, and invoices from your dashboard.'),
+            ('customer', 'Customer', 'You signed in to your Retail Studio account. You can browse the catalog and view your invoices.'),
+        ]
+        send = self.smtp.return_value.__enter__.return_value.send_message
+        for role, name, text in templates:
+            with self.subTest(role=role):
+                email = f'{role}@example.test'
+                self.assertTrue(mail.notify_account_event({'role': role, 'email': email}, 'login', occurred_at=moment))
+                message = send.call_args.args[0]
+                self.assertEqual(message['To'].addresses[0].addr_spec, email)
+                self.assertEqual(len(message['To'].addresses), 1)
+                self.assertIsNone(message['Cc'])
+                self.assertIsNone(message['Bcc'])
+                self.assertEqual(message['Subject'], f'Retail Studio | {name} sign-in')
+                self.assertEqual(message.get_content().strip(), f'{text}\n\nSign-in time: 2026-11-15 12:30:00 UTC')
+        self.assertEqual(send.call_count, 3)
 
     def test_other_roles_and_events_do_not_send(self):
         for role in ('expense_demo', 'unknown'):

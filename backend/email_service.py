@@ -74,6 +74,22 @@ def send_email(recipient, subject, body, *, html=None):
         return accepted
 
 
+LOGIN_TEMPLATES = {
+    'super_admin': (
+        'Retail Studio | Super Admin sign-in',
+        'You signed in to Retail Studio as Super Admin. You can manage team accounts and review business records from your dashboard.',
+    ),
+    'supervisor': (
+        'Retail Studio | Read-Only Admin sign-in',
+        'You signed in to Retail Studio as Read-Only Admin. You can view products, customers, and invoices from your dashboard.',
+    ),
+    'customer': (
+        'Retail Studio | Customer sign-in',
+        'You signed in to your Retail Studio account. You can browse the catalog and view your invoices.',
+    ),
+}
+
+
 def notify_account_event(user, event, *, occurred_at=None):
     """Only call registration after commit; login after credentials/session succeed."""
     try:
@@ -86,10 +102,14 @@ def notify_account_event(user, event, *, occurred_at=None):
             body = 'Mirë se vini! Llogaria juaj u regjistrua me sukses.'
         elif event == 'login':
             moment = occurred_at or datetime.now(timezone.utc)
-            subject = 'Njoftim për kyçje në llogarinë tuaj'
-            body = ('U krye një kyçje e suksesshme me kredencialet tuaja.\n'
-                    f'Data dhe ora (UTC): {moment.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S %Z}\n'
-                    'Nëse nuk ishit ju, kontaktoni administratorin.')
+            if user['role'] in LOGIN_TEMPLATES:
+                subject, body = LOGIN_TEMPLATES[user['role']]
+                body += f'\n\nSign-in time: {moment.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S %Z}'
+            else:
+                subject = 'Njoftim për kyçje në llogarinë tuaj'
+                body = ('U krye një kyçje e suksesshme me kredencialet tuaja.\n'
+                        f'Data dhe ora (UTC): {moment.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S %Z}\n'
+                        'Nëse nuk ishit ju, kontaktoni administratorin.')
         elif event in ('password_changed', 'password_reset'):
             subject = 'Njoftim për ndryshimin e password-it'
             body = ('Password-i i llogarisë suaj u ndryshua me sukses.\n'
