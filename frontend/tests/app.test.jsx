@@ -4,7 +4,7 @@ import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { createApi, ApiError } from '../src/services/api';
 import { allowed, cartTotal, pence, money, cartCompatiblePrice } from '../src/services/policy';
-import { createDemoApi, demoUser } from '../src/demo/fixtures';
+import { createDemoApi, demoUser, products } from '../src/demo/fixtures';
 import { AppProvider } from '../src/contexts/AppContext';
 import AppRoutes from '../src/routes/AppRoutes';
 import { localProxy } from '../vite.config';
@@ -322,11 +322,9 @@ test('images match source stock code AND description, never database IDs or coun
   assert.equal(provenance.origin,'Not provided by the dataset');
   assert.match(provenance.countryNote,/not where the product was made/);
 });
-test('all eight local illustrations exist and preview products have matching mappings',async()=>{
-  const {items}=await createDemoApi().list('catalog/products');
-  assert.equal(items.length,12);
-  const illustrated=items.filter(row=>imageFor(row));
-  assert.equal(illustrated.length,8);
+test('all local illustrations exist and preview products have matching mappings',()=>{
+  const illustrated=products.filter(row=>imageFor(row));
+  assert.equal(illustrated.length,144);
   for(const row of illustrated){const image=imageFor(row);assert.ok(existsSync('public'+image.src));}
 });
 test('failed image loading shows an honest placeholder',()=>{

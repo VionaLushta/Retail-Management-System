@@ -69,7 +69,7 @@ These are not live database results or verified current prices. Other preview
 customers, invoices, users, expenses and reports remain synthetic. No original
 customer IDs or real invoice data are exported into frontend fixtures.
 
-Eight local AI-generated product illustrations are matched by StockCode AND
+Local AI-generated product illustrations are matched by StockCode AND
 normalized description and shared by staff/customer views. Unmatched products or
 failed images show an honest placeholder; no unrelated image is assigned by ID.
 See public/images/products/README.md for attribution and exact coverage. Country
