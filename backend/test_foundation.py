@@ -198,7 +198,11 @@ class PermissionTests(unittest.TestCase):
                     self.assertEqual(client.get('/api/invoices/1').json()['customer']['customer_id'], 1)
                 # Capability definitions must not create any business write endpoints.
                 for resource in ('products', 'customers', 'invoices'):
+                    self.assertEqual(client.post('/api/' + resource).status_code, 405)
                     for method in ('POST', 'PUT', 'PATCH', 'DELETE'):
                         self.assertEqual(client.request(method, '/api/' + resource + '/1').status_code, 405)
+                self.assertEqual(client.patch('/api/inventory/1', json={
+                    'expected_quantity': 0, 'stock_quantity': 1,
+                }).status_code, 403)
         finally:
             app.dependency_overrides.clear()

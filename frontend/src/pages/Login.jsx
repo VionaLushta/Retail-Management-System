@@ -12,7 +12,7 @@ const choices = [
 ];
 
 function RoleSignIn({ choice, loading }) {
-  const { login } = useApp();
+  const { login, setNotice } = useApp();
   const navigate = useNavigate();
   const { state } = useLocation();
   const [error, setError] = useState('');
@@ -29,6 +29,9 @@ function RoleSignIn({ choice, loading }) {
     setError('');
     try {
       const user = await login(data.get('email'), data.get('password'));
+      if (user.role !== choice.role) {
+        setNotice(`You're signed in as ${roles[user.role].title}. Sign out and use a ${title} account to open that workspace.`);
+      }
       navigate(user.role === "customer" && state?.checkout ? "/store/cart" : roles[user.role].home,
         { replace: true, state: state?.checkout ? { reviewCheckout: true } : undefined });
     } catch (failure) {

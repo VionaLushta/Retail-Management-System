@@ -60,7 +60,7 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
   }
   async function logout() {
     if (demo) { exitDemo(); return; }
-    try { await real.logout(); setUser(null); setCart([]); }
+    try { await real.logout(); setUser(null); setCart([]); setNotice(''); }
     catch (error) { setNotice('Sign-out was not confirmed by the server. Please retry.'); throw error; }
   }
   function clearSession() { setUser(null); setCart([]); }

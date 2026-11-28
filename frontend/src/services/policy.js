@@ -1,6 +1,6 @@
 export const roles = {
-  super_admin: { title: 'Super Admin', home: '/app/overview', pages: ['overview','products','customers','invoices','users','expenses','reports'] },
-  supervisor: { title: 'Read-Only Admin', home: '/app/overview', pages: ['overview','products','customers','invoices','reports'] },
+  super_admin: { title: 'Super Admin', home: '/app/overview', pages: ['overview','products','customers','invoices','users','inventory','orders','expenses','reports'] },
+  supervisor: { title: 'Read-Only Admin', home: '/app/products', pages: ['overview','products','customers','invoices','reports'] },
   expense_demo: { title: 'Expense Manager', home: '/app/overview', pages: ['overview','expenses','reports'] },
   payment_admin: { title: 'Finance workspace', home: '/app/invoices', pages: ['invoices'] },
   customer: { title: 'Customer', home: '/store', pages: [] },
@@ -9,7 +9,7 @@ export const assignableRoles = ['customer', 'supervisor', 'super_admin'];
 
 export function allowed(role, page, demo = false) {
   if (role === 'expense_demo' && !demo) return false;
-  if (role === 'super_admin' && demo && page === 'expenses') return false;
+  if (role === 'super_admin' && demo && ['expenses','inventory','orders'].includes(page)) return false;
   return Object.hasOwn(roles, role) && roles[role].pages.includes(page);
 }
 export const unavailable = 'Unavailable: no approved backend endpoint. No database changes will be made.';
@@ -20,6 +20,15 @@ export function money(value) {
 export function cartCompatiblePrice(value) {
   return /^\d+(\.\d{1,2})?$/.test(String(value)) && Number(value)>0;
 }
+export function productCanBeOrdered(product) {
+  return Boolean(product?.is_active && product.stock_code !== 'D' &&
+    product.stock_code !== 'POST' && orderQuantityLimit(product) > 0 && cartCompatiblePrice(product.current_price));
+}
+
+export function orderQuantityLimit(product) {
+  return Math.min(99, product?.stock_quantity ?? 99);
+}
+
 // Decimal strings are converted to integer pence, never summed as floats.
 export function pence(value) {
   if (!/^\d+(\.\d{1,2})?$/.test(String(value))) throw new Error('Invalid price');

@@ -73,6 +73,7 @@ export default function AccountForm({ mode }) {
     <p><Link className="text-link" to="/login">Back to sign-in</Link>{(mode === 'reset' || mode === 'change') && <> · <Link className="text-link" to="/forgot-password">Request a reset link</Link></>}</p>
     {mode === 'staff' && <p><Link className="text-link" to="/app/users">Back to Team &amp; access</Link></p>}
   </>;
+  if (mode === 'staff') return <section className="panel account-management-form">{content}</section>;
   if (creation) return <AuthLayout>{content}</AuthLayout>;
   return <main id="main-content" className="standalone"><section className="panel">{content}</section></main>;
 }

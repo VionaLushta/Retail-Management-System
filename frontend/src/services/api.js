@@ -73,23 +73,35 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
     changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
     logout: () => request('/auth/logout', { method: 'POST' }),
-    list(resource, { page = 1, search = '', sort, direction, status, role, start, end, group, signal } = {}) {
+    updateStock: (id, expectedQuantity, stockQuantity) => request(`/inventory/${id}`, {
+      method: 'PATCH', body: { expected_quantity: expectedQuantity, stock_quantity: stockQuantity },
+    }),
+    lookupAccount: email => request('/auth/accounts/lookup', { method: 'POST', body: { email } }),
+    list(resource, { page = 1, search = '', availableOnly = false, lowStock = false,
+      catalogStatus, country, year, orderStatus, status, role, start, end, group, sort, direction, signal } = {}) {
       if (resource === 'finance/report') {
         const dates = new URLSearchParams();
         for (const [key, value] of Object.entries({start, end, group})) if (value) dates.set(key, value);
         return request(`/finance/report?${dates}`, { signal });
       }
-      if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','staff/orders','users','finance/expenses'].includes(resource)) throw new ApiError(404);
+      if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','staff/orders','users','finance/expenses','inventory'].includes(resource)) throw new ApiError(404);
       const params = new URLSearchParams({ page: String(page), page_size: '12' });
       if (search) params.set('search', search);
-      if (sort) { params.set('sort', sort); params.set('direction', direction || 'asc'); }
-      if (status && (status !== 'all' || resource === 'finance/expenses')) params.set('status', status);
-      if (role && role !== 'all') params.set('role', role);
-      const path = resource === 'users' ? 'auth/accounts' : resource;
+      if (availableOnly) params.set('available_only', 'true');
+      if (lowStock) params.set('low_stock', 'true');
+      if (catalogStatus) params.set('catalog_status', catalogStatus);
+      if (country) params.set('country', country);
+      if (year) params.set('year', year);
+      if (orderStatus) params.set('status', orderStatus);
+      if (sort) params.set('sort', sort);
+      if (direction) params.set('direction', direction);
+      if (status && (status !== "all" || resource === "finance/expenses")) params.set("status", status);
+      if (role && role !== "all") params.set("role", role);
+      const path = resource === "users" ? "auth/accounts" : resource;
       return request(`/${path}?${params}`, { signal });
     },
     detail(resource, id, { signal } = {}) {
-      if (!['products','catalog/products','public/products','customers','invoices','my/orders'].includes(resource) || !/^\d+$/.test(String(id))) throw new ApiError(404);
+      if (!['products','catalog/products','public/products','customers','invoices','my/orders','staff/orders'].includes(resource) || !/^\d+$/.test(String(id))) throw new ApiError(404);
       return request(`/${resource}/${id}`, { signal });
     },
   };

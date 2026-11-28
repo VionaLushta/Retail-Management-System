@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowUpRight, Package, Users, Receipt, PoundSterling, Plus, Search, Download, Pencil, Trash2, ArrowLeft, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, Package, Users, Receipt, PoundSterling, Plus, Search, Download, Pencil, Trash2, ArrowLeft, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, Bars, DataTable, Empty, Modal, PageHeading, Pagination, ProductArt, ResourceState, Stat } from '../components/UI';
-import { money, pence, unavailable } from '../services/policy';
+import { allowed, money, pence, roles, unavailable } from '../services/policy';
 import { provenance } from '../services/product-images';
 import { products, customers, invoices, expenses } from '../demo/fixtures';
 import TeamAccountDialog, { teamRoles } from './TeamAccountDialog';
@@ -21,6 +21,7 @@ export function DemoReports({ expense = false }) {
     ['United Kingdom','Germany','France'].map(label => ({ label, value: sum(invoices.filter(row => row.customer.country === label), 'total') }));
   return <div className="chart-grid"><Bars title={expense ? 'Monthly expenses' : 'Revenue trends'} values={periods}/><Bars title={expense ? 'Expenses by category' : 'Sales by country'} values={groups} color="mint"/></div>;
 }
+
 export function Overview() {
   const { demo, user } = useApp();
   const expense = user.role === 'expense_demo';
@@ -39,7 +40,216 @@ export function Reports() {
   const { demo, user } = useApp();
   return <><PageHeading eyebrow="THE BIGGER PICTURE" title="Reports & analytics" description="Understand the story behind your numbers."/>{demo ? <><div className="notice">DEMO DATA · Baseline synthetic fixtures only. These are not live financial reports or edited expense-session totals.</div><DemoReports expense={user.role === 'expense_demo'}/>{user.role !== 'expense_demo' && <div className="chart-grid"><BestSellers/><section className="panel"><h2>Customer analytics</h2>{customers.map(row => <div key={row.customer_id} className="rank-row"><div><strong>{names(row)}</strong><small>{row.country}</small></div><span>{invoices.filter(i => i.customer.customer_id === row.customer_id).length} demo invoices</span></div>)}</section></div>}<p className="muted">Limitations: a small synthetic sample, one currency and six fixture months; no forecasting, causal inference or production performance claims.</p></> : <LiveFinance filters/>}</>;
 }
-export function RecordList({ resource }) {
+export function TeamAccounts() {
+  const { accountApi, user, demo } = useApp();
+  const [account, setAccount] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function lookup(event) {
+    event.preventDefault();
+    if (busy) return;
+    const email = new FormData(event.currentTarget).get('email');
+    setBusy(true);
+    setError('');
+    setAccount(null);
+    try {
+      setAccount(await accountApi.lookupAccount(email));
+    } catch (failure) {
+      setError(failure.status === 404 ? 'No account found for this email address.' : failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <PageHeading title="Team Accounts" description="Create accounts and change roles for existing accounts by email."/>
+    {!demo && <><section className="panel team-actions">
+      <Link className="button primary" to="/app/users/create">Create account</Link>
+      <Link className="button secondary" to="/app/users/change-role">Change account role</Link>
+    </section>
+    <section className="panel account-management-form">
+      <h2>Find an account</h2>
+      <form onSubmit={lookup}>
+        <label>Account email<input type="email" name="email" maxLength={255} autoComplete="off" required/></label>
+        <button className="button secondary" disabled={busy}>{busy ? 'Searching…' : 'Find account'}</button>
+      </form>
+      {error && <p role="alert" className="field-error">{error}</p>}
+      {account && <div className="account-lookup-result">
+        <dl aria-live="polite">
+          <dt>Account</dt><dd>{names(account)} · {account.email}</dd>
+          <dt>Current role</dt><dd>{roles[account.role].title}</dd>
+          <dt>Status</dt><dd>{account.is_active ? 'Active' : 'Inactive'}</dd>
+        </dl>
+        {account.email !== user.email && <Link className="button primary" to="/app/users/change-role"
+          state={{ email: account.email }}>Change role for this account</Link>}
+      </div>}
+    </section>
+    </>}
+    <TeamList/>
+  </>;
+}
+
+export function RecordList({ resource, selectedId }) {
+  const { user } = useApp();
+  const explorer = user.role === 'supervisor';
+  const detailPanel = useRef(null);
+  useEffect(() => {
+    if (selectedId) detailPanel.current?.focus();
+  }, [selectedId]);
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [sort, setSort] = useState({ key: '', reverse: false });
+  const [filter, setFilter] = useState('');
+  const state = useResource(resource, { page, search,
+    catalogStatus: resource === 'products' ? filter : undefined,
+    country: resource === 'customers' ? filter : undefined,
+    year: resource === 'invoices' ? filter : undefined,
+    sort: sort.key, direction: sort.key ? (sort.reverse ? 'desc' : 'asc') : undefined,
+  });
+  const rows = state.data?.items || [];
+  const title = resource[0].toUpperCase() + resource.slice(1);
+  const filterLabel = { products: 'Catalog status', customers: 'Customer country', invoices: 'Invoice year' }[resource];
+  const searchLabel = {
+    products: 'Search by stock code or description',
+    customers: 'Search by source customer ID',
+    invoices: 'Search by invoice number',
+  }[resource];
+  const key = { products: 'product_id', customers: 'customer_id', invoices: 'invoice_id' }[resource];
+  const detail = row => <Link className="row-link" to={`/app/${resource}/${row[key]}`}
+    aria-label={`View record ${recordTitle(resource, row)}, ID ${row[key]}`}
+    aria-current={String(row[key]) === selectedId ? 'true' : undefined}>View <ArrowUpRight size={14}/></Link>;
+  const columns = resource === 'products' ? [
+    { key:'description', label:'Product', sortable:true, render:row => <div className="product-cell"><ProductArt product={row} small index={row.product_id}/><div><strong>{row.description || 'Description not provided'}</strong><small>{row.stock_code}</small></div></div> },
+    { key:'stock_code', label:'Stock code', sortable:true },
+    { key:'current_price', label:'Price', sortable:true, render:row => money(row.current_price) },
+    { key:'is_active', label:'Catalog status', render:row => <Badge tone={row.is_active ? 'green' : ''}>{row.is_active ? 'Active' : 'Inactive'}</Badge> },
+  ] : resource === 'customers' ? [
+    { key:'first_name', label:'Customer', sortable:true, render:row => <strong>{names(row)}</strong> },
+    { key:'original_customer_id', label:'Source ID', sortable:true },
+    { key:'country', label:'Customer country', sortable:true },
+    { key:'email', label:'Email' },
+  ] : [
+    { key:'invoice_no', label:'Invoice', sortable:true, render:row => <strong>{row.invoice_no}</strong> },
+    { key:'invoice_date', label:'Invoice date', sortable:true, render:row => row.invoice_date.slice(0,10) },
+    { key:'customer', label:'Customer', render:row => row.customer ? names(row.customer) : 'Not provided / withheld' },
+    { key:'total', label:'Total', sortable:true, render:row => money(row.total) },
+  ];
+  return <>
+    <PageHeading title={title}/>
+    <div className={explorer ? 'records-explorer-grid' : undefined}>
+    <section className="panel records-panel">
+      <div className="table-toolbar">
+        <form className="search-field" onSubmit={event => {
+          event.preventDefault();
+          setSearch(query);
+          setPage(1);
+        }}>
+          <Search size={17}/>
+          <input aria-label={`Search ${resource}`} placeholder={searchLabel} value={query} onChange={event => setQuery(event.target.value)}/>
+          <button type="submit">Search</button>
+        </form>
+        {resource === 'products' ? <select aria-label={filterLabel} value={filter} onChange={event => {
+          setFilter(event.target.value);
+          setPage(1);
+        }}><option value="">All catalog statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select> :
+          <form className="record-filter" onSubmit={event => {
+            event.preventDefault();
+            setFilter(new FormData(event.currentTarget).get('filter').trim());
+            setPage(1);
+          }}>
+            <input aria-label={filterLabel} placeholder={filterLabel} name="filter"
+              type={resource === 'invoices' ? 'number' : 'text'}
+              min={resource === 'invoices' ? 1 : undefined} max={resource === 'invoices' ? 9998 : undefined}
+              maxLength={resource === 'customers' ? 100 : undefined}/>
+            <button className="button secondary" type="submit">Apply filter</button>
+          </form>}
+      </div>
+      <p className="table-note">Search, filters and sorting apply to all records.</p>
+      <ResourceState state={state}>
+        <DataTable columns={[...columns, { key:'view', label:'Details', render:detail }]} rows={rows}
+          rowKey={key} sort={sort} label={title} setSort={next => { setSort(next); setPage(1); }}/>
+        <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>
+      </ResourceState>
+    </section>
+    {explorer && <aside ref={detailPanel} tabIndex={-1} className="panel explorer-detail" aria-label="Record details">
+      <div className="explorer-detail-heading">
+        <h2>Record details</h2>
+        {selectedId && <Link to={`/app/${resource}`} className="explorer-close" aria-label="Close record details"><X size={18}/></Link>}
+      </div>
+      {selectedId ? <ExplorerDetail key={selectedId} resource={resource} id={selectedId}/> : <p className="muted">Select a record to view its details.</p>}
+    </aside>}
+    </div>
+  </>;
+}
+
+function recordTitle(resource, row) {
+  if (resource === 'products') return row.description || row.stock_code;
+  if (resource === 'customers') return names(row);
+  return `Invoice ${row.invoice_no}`;
+}
+
+function RecordFields({ resource, row }) {
+  if (resource === 'products') return <>
+    <ProductArt product={row} index={row.product_id}/>
+    <dl>
+      <dt>Stock code</dt><dd>{row.stock_code}</dd>
+      <dt>Current price</dt><dd>{money(row.current_price)}</dd>
+      <dt>Catalog status</dt><dd>{row.is_active ? 'Active' : 'Inactive'}</dd>
+      <dt>Country of manufacture</dt><dd>{provenance.origin}</dd>
+      <dt>Dataset source</dt><dd>{provenance.source}</dd>
+    </dl>
+  </>;
+  if (resource === 'customers') return <dl>
+    {['original_customer_id', 'email', 'phone', 'country'].map(field =>
+      <React.Fragment key={field}><dt>{field.replaceAll('_', ' ')}</dt><dd>{row[field] || 'Not provided'}</dd></React.Fragment>)}
+  </dl>;
+  return <>
+    <dl>
+      <dt>Invoice date</dt><dd>{row.invoice_date.replace('T', ' ')}</dd>
+      <dt>Customer</dt><dd>{row.customer ? names(row.customer) : 'Not provided / withheld'}</dd>
+      <dt>Invoice total</dt><dd>{money(row.total)}</dd>
+      <dt>Payment status</dt><dd>Not tracked in this response</dd>
+    </dl>
+    <div className="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Historical price</th><th scope="col">Line total</th></tr></thead>
+        <tbody>{row.items.map(item => <tr key={item.invoice_item_id}>
+          <td>{item.product.description || item.product.stock_code}</td>
+          <td>{item.quantity}</td><td>{money(item.unit_price)}</td><td>{money(item.line_total)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </>;
+}
+
+function ExplorerDetail({ resource, id }) {
+  const state = useResource(resource, { id });
+  const row = state.data;
+  return <ResourceState state={state}>
+    {row && <><h3>{recordTitle(resource, row)}</h3><RecordFields resource={resource} row={row}/></>}
+  </ResourceState>;
+}
+
+export function RecordDetail({ resource }) {
+  const { id } = useParams();
+  const { user, demo } = useApp();
+  const state = useResource(resource, { id });
+  const row = state.data;
+  return <>
+    <Link className="back-link" to={`/app/${resource}`}><ArrowLeft size={16}/> Back to {resource}</Link>
+    <ResourceState state={state}>{row && <>
+      <PageHeading title={recordTitle(resource, row)}
+        action={resource === 'products' && allowed(user.role, 'inventory') &&
+          <Link className="button secondary" to="/app/inventory">Manage stock</Link>}/>
+      <section className="panel detail-panel"><RecordFields resource={resource} row={row}/></section>
+    </>}</ResourceState>
+  </>;
+}
+
+function TeamList() {
+  const resource = "users";
   const { user, demo } = useApp();
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -49,11 +259,8 @@ export function RecordList({ resource }) {
   const [teamRole, setTeamRole] = useState('all');
   const [dialog, setDialog] = useState(null);
   const [notice, setNotice] = useState('');
-  const isUsers = resource === 'users';
-  const statusFilter = isUsers || resource === 'products';
   const state = useResource(resource, { page, search, sort: sort.key || undefined,
-    direction: sort.reverse ? 'desc' : 'asc', status: statusFilter ? filter : undefined,
-    role: isUsers ? teamRole : undefined });
+    direction: sort.reverse ? 'desc' : 'asc', status: filter, role: teamRole });
   const rows = state.data?.items || [];
   function saved(message) {
     setDialog(null);
@@ -61,22 +268,7 @@ export function RecordList({ resource }) {
     setPage(1);
     state.retry();
   }
-  const key = { products: 'product_id', customers: 'customer_id', invoices: 'invoice_id', users: 'user_id' }[resource];
-  const title = resource === 'users' ? 'Team & access' : resource[0].toUpperCase()+resource.slice(1);
-  const detail = row => <Link className="row-link" to={`/app/${resource}/${row[key]}`}>View <ArrowUpRight size={14}/></Link>;
-  const columns = resource === 'products' ? [
-    { key:'description', label:'Product', sortable:true, render:row => <div className="product-cell"><ProductArt product={row} small index={row.product_id}/><div><strong>{row.description || 'Description not provided'}</strong><small>{row.stock_code}</small></div></div> },
-    { key:'stock_code',label:'Stock code',sortable:true }, { key:'current_price',label:'Price',sortable:true,render:r => money(r.current_price) },
-    { key:'is_active',label:'Catalog status',render:r => <Badge tone={r.is_active ? 'green' : ''}>{r.is_active ? 'Active' : 'Inactive'}</Badge> }, { key:'view',label:'Details',render:detail },
-  ] : resource === 'customers' ? [
-    { key:'first_name',label:'Customer',sortable:true,render:r => <strong>{names(r)}</strong> }, { key:'original_customer_id',label:'Source ID',sortable:true },
-    { key:'country',label:'Customer country',sortable:true }, { key:'email',label:'Email' }, { key:'view',label:'Details',render:detail },
-  ] : resource === 'invoices' ? [
-    { key:'invoice_no',label:'Invoice',sortable:true,render:r => <strong>{r.invoice_no}</strong> },
-    { key:'invoice_date',label:'Invoice date',sortable:true,render:r => r.invoice_date.slice(0,10) },
-    { key:'customer',label:'Customer',render:r => r.customer ? names(r.customer) : 'Not provided / withheld' },
-    { key:'total',label:'Total',sortable:true,render:r => money(r.total) }, { key:'status',label:'Payment status',render:() => 'Not available' }, { key:'view',label:'Details',render:detail },
-  ] : [
+  const columns = [
     { key:'first_name',label:'Member',sortable:true,render:r => names(r) },
     { key:'email',label:'Email',sortable:true },
     { key:'role',label:'Role',sortable:true,render:r => <Badge>{r.role}</Badge> },
@@ -88,14 +280,7 @@ export function RecordList({ resource }) {
         {r.is_active && <button className="text-link" onClick={() => setDialog({row:r,deactivate:true})}>Deactivate</button>}
       </div> },
   ];
-  const create = user.role === 'super_admin' && (demo ?
-    <button className="button primary" onClick={() => setDialog(resource === 'invoices' ? 'Create invoice' : `Add ${resource.slice(0,-1)}`)}>
-      <Plus size={17}/> {resource === 'invoices' ? 'Create invoice' : 'Add record'}
-    </button> : isUsers && <div className="button-group"><Link to="/create-account" className="button primary"><Plus size={17}/> Create account</Link><Link className="button secondary" to="/app/users/change-role">Change account role</Link></div>);
   return <>
-    <PageHeading eyebrow="BUSINESS OPERATIONS" title={title}
-      description={resource === 'products' ? 'A considered collection. Every product, in one place.' :
-        `Browse ${title.toLowerCase()} with clear, permission-aware access.`} action={create}/>
     {notice && <p className="success-box" role="status">{notice}</p>}
     <section className="panel records-panel">
       <div className="table-toolbar">
@@ -103,18 +288,18 @@ export function RecordList({ resource }) {
           <Search size={17}/><input aria-label={`Search ${resource}`} placeholder={`Search ${resource}?`}
             maxLength={200} value={query} onChange={event => setQuery(event.target.value)}/><button type="submit">Search</button>
         </form>
-        {statusFilter && <select aria-label={isUsers ? 'Filter account status' : 'Filter catalog status'} value={filter}
+        <select aria-label="Filter account status" value={filter}
           onChange={event => { setFilter(event.target.value); setPage(1); }}>
           <option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option>
-        </select>}
-        {isUsers && <select aria-label="Filter team role" value={teamRole}
+        </select>
+        <select aria-label="Filter team role" value={teamRole}
           onChange={event => { setTeamRole(event.target.value); setPage(1); }}>
           <option value="all">All roles</option>{teamRoles.map(role => <option key={role} value={role}>{role}</option>)}
-        </select>}
-        <Badge>{demo ? 'DEMO DATA' : isUsers ? 'Live accounts' : 'Live read-only'}</Badge>
+        </select>
+        <Badge>{demo ? 'DEMO DATA' : 'Live accounts'}</Badge>
       </div>
       <ResourceState state={state}>
-        <DataTable columns={columns} rows={rows} rowKey={key} sort={sort}
+        <DataTable columns={columns} rows={rows} rowKey="user_id" sort={sort}
           setSort={value => { setSort(value); setPage(1); }}/>
         <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>
       </ResourceState>
@@ -124,15 +309,8 @@ export function RecordList({ resource }) {
       : <TeamAccountDialog {...dialog} onClose={() => setDialog(null)} onSaved={saved}/>)}
   </>;
 }
+
 function ManagementDialog({ title, resource, onClose }) {
   const fields = resource === 'products' ? ['Stock code','Description','Unit price'] : resource === 'customers' ? ['First name','Last name','Email','Country'] : resource === 'invoices' ? ['Customer ID','Invoice date','Product ID','Quantity','Unit price'] : ['Member ID'];
   return <Modal title={title} onClose={onClose}><p className="notice">{unavailable}</p><form onSubmit={event => event.preventDefault()}>{fields.map(label => <label key={label}>{label}<input disabled placeholder="Requires approved backend support"/></label>)}{resource === 'users' && <label>Role<select disabled><option>Select role</option><option>super_admin</option><option>supervisor</option><option>payment_admin</option><option>customer</option></select></label>}<div className="modal-actions"><button type="button" className="button secondary" onClick={onClose}>Close</button><button className="button primary" disabled title={unavailable}>Save unavailable</button></div></form></Modal>;
-}
-export function RecordDetail({ resource }) {
-  const { id } = useParams();
-  const { user, demo } = useApp();
-  const state = useResource(resource, { id });
-  const [dialog,setDialog] = useState(null);
-  const row = state.data;
-  return <><Link className="back-link" to={`/app/${resource}`}><ArrowLeft size={16}/> Back to {resource}</Link><ResourceState state={state}>{row && <><PageHeading eyebrow="RECORD DETAILS" title={resource === 'products' ? row.description || row.stock_code : resource === 'customers' ? names(row) : `Invoice ${row.invoice_no}`} description={demo ? 'PREVIEW - Source products; other records synthetic' : 'Authorized read-only record'} action={demo && user.role === 'super_admin' && <div className="button-group"><button className="button secondary" onClick={() => setDialog('Edit record')}><Pencil size={16}/> Edit</button><button className="button danger" onClick={() => setDialog('Delete record')}><Trash2 size={16}/> Delete</button></div>}/><section className="panel detail-panel">{resource === 'products' ? <><ProductArt product={row} index={row.product_id}/><dl><dt>Stock code</dt><dd>{row.stock_code}</dd><dt>{demo ? 'Historical source price' : 'API current price'}</dt><dd>{money(row.current_price)}</dd><dt>Catalog status</dt><dd>{row.is_active ? 'Active' : 'Inactive'}</dd><dt>Price basis</dt><dd>{demo ? 'Historical source-row price (preview only)' : 'Current price from the API'}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd><dt>Dataset source</dt><dd>{provenance.source}</dd><dt>Inventory quantity</dt><dd>Not tracked by the existing API</dd></dl></> : resource === 'customers' ? <dl>{['original_customer_id','email','phone','country'].map(field => <React.Fragment key={field}><dt>{field.replaceAll('_',' ')}</dt><dd>{row[field] || 'Not provided'}</dd></React.Fragment>)}</dl> : <><dl><dt>Invoice date</dt><dd>{row.invoice_date.replace('T',' ')}</dd><dt>Customer</dt><dd>{row.customer ? names(row.customer) : 'Not provided / withheld'}</dd><dt>Payment status</dt><dd>Not tracked in this response</dd><dt>Invoice total</dt><dd>{money(row.total)}</dd></dl><div className="table-scroll"><table><thead><tr><th>Item</th><th>Quantity</th><th>Historical price</th><th>Line total</th></tr></thead><tbody>{row.items.map(item => <tr key={item.invoice_item_id}><td>{item.product.description || item.product.stock_code}</td><td>{item.quantity}</td><td>{money(item.unit_price)}</td><td>{money(item.line_total)}</td></tr>)}</tbody></table></div></>}</section>{resource === 'customers' && <section className="panel"><h2>Purchase history</h2>{demo ? invoices.filter(i => i.customer.customer_id === row.customer_id).map(i => <div className="rank-row" key={i.invoice_id}><Link to={`/app/invoices/${i.invoice_id}`}>{i.invoice_no}</Link><strong>{money(i.total)}</strong></div>) : <p className="muted">The API has no customer-specific purchase-history endpoint. Other records are not fetched to infer a history.</p>}</section>}</>}</ResourceState>{dialog && (dialog === 'Delete record' ? <Modal title="Delete record?" onClose={() => setDialog(null)}><p>{unavailable}</p><button className="button danger" disabled>Deletion unavailable</button></Modal> : <ManagementDialog title={dialog} resource={resource} onClose={() => setDialog(null)}/>)}</>;
 }

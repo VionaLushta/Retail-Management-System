@@ -24,16 +24,23 @@ export function ProductArt({ product, index = 0, small = false }) {
   </div>;
 }
 export function Pagination({ page, total, onPage, size = 12 }) {
+  if (!total) return null;
   const pages = Math.max(1, Math.ceil(total / size));
   return <div className="pagination"><span>{total.toLocaleString()} records · Page {page} of {pages}</span><div><button aria-label="Previous page" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={17}/></button><button aria-label="Next page" disabled={page >= pages} onClick={() => onPage(page + 1)}><ChevronRight size={17}/></button></div></div>;
 }
-export function DataTable({ columns, rows, rowKey, sort, setSort }) {
-  return <div className="table-scroll"><table><thead><tr>{columns.map(col =>
-    <th key={col.key} scope="col" aria-sort={sort.key === col.key ? (sort.reverse ? 'descending' : 'ascending') : undefined}>
+export function DataTable({ columns, rows, rowKey, sort, setSort, label }) {
+  if (!rows.length) return <Empty title="No matching records"/>;
+  return <div className="table-scroll"><table aria-label={label}>
+    <thead><tr>{columns.map(col => <th key={col.key} scope="col"
+      aria-sort={sort.key === col.key ? (sort.reverse ? 'descending' : 'ascending') : undefined}>
       {col.sortable ? <button className="sort-button" onClick={() => setSort({
-        key: col.key, reverse: sort.key === col.key && !sort.reverse,
+        key: col.key, reverse: sort.key === col.key ? !sort.reverse : false,
       })}>{col.label}<ArrowUpDown size={13}/></button> : col.label}
-    </th>)}</tr></thead><tbody>{rows.map(row => <tr key={row[rowKey]}>{columns.map(col => <td key={col.key}>{col.render ? col.render(row) : row[col.key] ?? 'Not provided'}</td>)}</tr>)}</tbody></table>{!rows.length && <Empty title="No matching records"/>}</div>;
+    </th>)}</tr></thead>
+    <tbody>{rows.map(row => <tr key={row[rowKey]}>{columns.map(col =>
+      <td key={col.key}>{col.render ? col.render(row) : row[col.key] ?? 'Not provided'}</td>
+    )}</tr>)}</tbody>
+  </table></div>;
 }
 export function Modal({ title, onClose, children }) {
   const ref = useRef(null);

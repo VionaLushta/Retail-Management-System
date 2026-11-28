@@ -143,7 +143,7 @@ test('super admin overview renders synthetic metrics without network',async()=>{
 test('read-only admin navigation excludes users and modifications',async()=>{
   await asRole('Read-Only Admin');fireEvent.click(screen.getByRole('link',{name:'Products'}));
   assert.ok(await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER'));
-  assert.equal(screen.queryByRole('link',{name:'Team & access'}),null);
+  assert.equal(screen.queryByRole('link',{name:'Team Accounts'}),null);
   assert.equal(screen.queryByRole('button',{name:'Add record'}),null);
 });
 test('expense manager interface is distinct and cannot navigate business records',async()=>{
@@ -399,10 +399,16 @@ test('login error clears password and keeps sign-in usable',async()=>{
   fireEvent.click(await screen.findByRole('button',{name:'Sign in securely'}));
   assert.ok(await screen.findByRole('alert'));assert.equal(screen.getByLabelText('Password').value,'');
 });
-test('super admin write interfaces never enable persistence',async()=>{
-  mount('/app/products');await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');fireEvent.click(screen.getByRole('button',{name:'Add record'}));
-  assert.equal(screen.getByRole('button',{name:'Save unavailable'}).disabled,true);
-  assert.ok(screen.getByText(/No database changes will be made/));
+test('super admin product list omits unsupported record creation',async()=>{
+  mount('/app/products');
+  await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');
+  assert.equal(screen.queryByRole('button',{name:'Add record'}),null);
+  assert.equal(screen.queryByRole('link',{name:'Inventory'}),null);
+  cleanup();
+  mount('/app/products',false,()=>({
+    me:async()=>demoUser('super_admin'), list:async()=>({items:[],total:0}),
+  }));
+  assert.ok(await screen.findByRole('link',{name:'Inventory'}));
 });
 test('responsive navigation exposes an accessible mobile control',()=>{
   mount();assert.ok(screen.getByRole('button',{name:'Open navigation'}));

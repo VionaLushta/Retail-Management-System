@@ -10,7 +10,7 @@ const server = await createServer({
 });
 const roles = [
   ['Super Admin', 'super_admin', '/app/overview'],
-  ['Read-Only Admin', 'supervisor', '/app/overview'],
+  ['Read-Only Admin', 'supervisor', '/app/products'],
   ['Customer', 'customer', '/store'],
 ];
 const account = role => ({
@@ -53,6 +53,22 @@ try {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (!hasSession) return route.fulfill({ status: 401, json: {} });
+    if (path === '/api/products') {
+      return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
+    }
+    if (path === '/api/products/1') return route.fulfill({ json: product });
+    if (path === '/api/auth/accounts/lookup' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { ...account('supervisor'), email: request.postDataJSON().email } });
+    }
+    if (path === '/api/staff/orders' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { items: [{ order_id: '9', user_id: '12', status: 'pending',
+        total: '5.10', created_at: '2026-11-28T12:00:00Z' }], total: 1 } });
+    }
+    if (path === '/api/staff/orders/9' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { order_id: '9', status: 'pending', total: '5.10',
+        created_at: '2026-11-28T12:00:00Z', payment_method: 'cash',
+        address: '1 Test Street', items: [{ ...product, quantity: 2, unit_price: '2.55' }] } });
+    }
     if (path === '/api/auth/me') return route.fulfill({ json: account(signedInRole) });
     if (path === '/api/finance/report') return route.fulfill({ json: {
       start: '2026-01-01', end: '2026-11-28', group: 'month', order_count: 0,
@@ -120,8 +136,15 @@ try {
     await page.getByRole('button', { name: 'Sign in securely' }).click();
     await page.waitForURL(base + home);
     const restored = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/me' && response.ok());
+    if (selected !== title) {
+      await page.getByRole('status').filter({ hasText: `You're signed in as ${title}.` }).waitFor();
+    }
     await page.reload();
     await restored;
+    if (role === 'supervisor') {
+      await page.getByText('Records Explorer', { exact: true }).waitFor();
+      await page.locator('.records-profile summary').click();
+    }
     const signOut = page.getByRole('button', { name: 'Sign out' });
     await signOut.click();
     await page.waitForURL(base + '/login');

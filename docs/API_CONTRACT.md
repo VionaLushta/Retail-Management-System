@@ -22,26 +22,30 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/auth/accounts` | GET | 200 Page<AuthUser> | Team listing, requires users:read |
 | `/api/auth/accounts/{user_id}` | PATCH | 200 AuthUser | Update or reactivate another account, requires users:update |
 | `/api/auth/accounts/{user_id}` | DELETE | 204 | Deactivate another account, requires users:delete |
+| `/api/auth/accounts/lookup` | POST | 200 AuthUser | Super Admin lookup by exact email, with role and account status |
 | `/api/auth/accounts/role` | PATCH | 200 AuthUser | Super Admin changes another account's role by email. An effective change revokes sessions and pending reset links. |
 | `/api/auth/change-password` | POST | 200 message | Authenticated self; current password required; sessions revoked |
 | `/api/auth/forgot-password` | POST | 202 generic message | Background one-use reset-link request |
 | `/api/auth/reset-password` | POST | 200 message | Consume unexpired token once; sessions revoked |
 | `/api/products` | GET | 200 Page<Product> | Product listing |
 | `/api/products/{product_id}` | GET | 200 Product | One product |
-| `/api/catalog/products` | GET | 200 Page<Product> | Authenticated customer/staff read-only catalog |
-| `/api/catalog/products/{product_id}` | GET | 200 Product | One catalog product; product fields only |
+| `/api/catalog/products` | GET | 200 Page<StockProduct> | Authenticated customer/staff read-only catalog |
+| `/api/catalog/products/{product_id}` | GET | 200 StockProduct | One catalog product; product fields only |
 | `/api/customers` | GET | 200 Page<Customer> | Customer listing |
 | `/api/customers/{customer_id}` | GET | 200 Customer | One customer |
 | `/api/invoices` | GET | 200 Page<Invoice> | All-invoice listing for staff |
 | `/api/invoices/{invoice_id}` | GET | 200 InvoiceDetail | Header, linked customer, full line occurrences |
 | `/api/my/invoices` | GET | 200 Page<Invoice> | Customer's linked invoices only |
 | `/api/my/orders` | POST | 201 OrderReceipt | Save a signed-in customer's order and delivery details |
-| `/api/public/products` | GET | 200 Page<Product> | Guest catalog with product fields only |
-| `/api/public/products/{product_id}` | GET | 200 Product | Guest product detail |
+| `/api/public/products` | GET | 200 Page<StockProduct> | Guest catalog with product fields only |
+| `/api/public/products/{product_id}` | GET | 200 StockProduct | Guest product detail |
+| `/api/inventory` | GET | 200 Page<StockProduct> | Super Admin inventory, with optional `low_stock=true` |
+| `/api/inventory/{product_id}` | PATCH | 200 StockLevel | Super Admin sets `stock_quantity` with the last-read `expected_quantity` |
 | `/api/auth/me` | PATCH | 200 AuthUser | Update the authenticated user's first and last names |
 | `/api/my/orders` | GET | 200 Page<OrderSummary> | Customer's own orders |
 | `/api/my/orders/{order_id}` | GET | 200 OrderDetail | Customer's own order detail |
 | `/api/staff/orders` | GET | 200 Page<OrderSummary> | Order list for Super Admin |
+| `/api/staff/orders/{order_id}` | GET | 200 OrderDetail | Super Admin reads purchased items, status and delivery details |
 | `/api/staff/orders/{order_id}/status` | PATCH | 200 OrderSummary | Advance or cancel an order as Super Admin |
 | `/api/my/orders/requests/{request_id}` | GET | 200 RecoveredOrder | Recover a receipt after an uncertain submission |
 | `/api/my/orders/quote` | POST | 200 list of quote items | Refresh current prices and availability without placing an order |
@@ -64,8 +68,18 @@ linked records and invalidates sessions and outstanding reset tokens.
 Order history and recovery require [migration 005](../database/migrations/005_order_history.sql).
 Order details display the current fulfilment status, the saved line-price snapshot and
 the selected payment-on-delivery method. A recovered receipt omits delivery
-details and does not confirm payment. Catalog availability checks active status
-and a positive price. The schema has no stock quantity to reserve.
+details and does not confirm payment. Catalog availability checks active status,
+a positive price, and tracked quantity when the inventory migration is present.
+Codes D and POST are excluded from checkout. Staff order lists accept
+`status`, `sort`, `direction` and pagination.
+
+Inventory writes and order stock reservations require
+[007_product_inventory.sql](../database/migrations/007_product_inventory.sql).
+Without it stock is reported as untracked and stock changes are unavailable.
+After it is applied new orders reserve stock and cancelling a reserved order
+restores stock. Existing orders do not restore stock they never reserved.
+The initial quantity is zero. An isolated environment needs separately approved
+opening quantities before checkout is tested with the migration applied.
 
 Finance reports accept inclusive dates `start` and `end`, interpreted in UTC,
 and `group=day|month|year`. Without dates the range is the latest 30 UTC days.
@@ -165,7 +179,7 @@ the backend enforces the matrix independently.
 
 ## Pagination and search
 
-All list routes accept only:
+Catalog and record lists accept:
 
 | Parameter | Default | Validation |
 | --- | --- | --- |
@@ -176,8 +190,19 @@ All list routes accept only:
 Unknown or repeated query parameters yield 422. Blank search is ignored. Search
 is a case-insensitive literal substring, with SQL wildcard characters escaped.
 Products search stock code/description; customers search source customer ID;
-invoice lists search invoice number. There is no sort/filter API beyond this.
-Lists are ordered by ascending primary key. An out-of-range page has empty items
+invoice lists search invoice number. The public and authenticated storefront catalogs
+also search illustrated product names and accept `available_only=true` to limit
+results to active products with positive prices, excluding discount and postage entries.
+Those catalogs place illustrated products first. They return `stock_quantity` as
+null before inventory tracking is enabled. With tracking enabled, the availability
+filter also requires positive stock. Inventory limits low-stock results to active
+products with five units or fewer. Other record lists use ascending
+primary key by default. The administrative product, customer and invoice lists
+accept `catalog_status`, `country` (exact, case-insensitive), and `year`,
+respectively. They honor the route's allowed `sort` values and `direction=asc|desc`.
+Inventory supports sorting by description or stock quantity. Staff orders support
+filtering by `status` and sorting by ID, creation date, total or status. Filters and
+sorting run before pagination. An out-of-range page has empty items
 and retains the filtered total. Detail routes accept no query parameters; IDs
 must be positive signed-64-bit integers. Treat identifiers as opaque, not values
 to compute with; future large IDs may need explicit JavaScript precision handling.
