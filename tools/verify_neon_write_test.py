@@ -23,6 +23,8 @@ from backend.main import app
 
 ORIGIN = 'http://127.0.0.1:5173'
 STOCK_CODE = 'CODEX-E2E-250'
+CUSTOMER_FIXTURE_ID = 'CODEX-E2E-CUSTOMER-001'
+CUSTOMER_FIXTURE_EMAIL = 'codex-customer-fixture@example.test'
 TARGET_FILE = 'retail-neon-test-target.json'
 MODES = {'--execute', '--team', '--orders', '--finance'}
 
@@ -142,9 +144,15 @@ def preflight():
         unexpected = db.execute("""
             SELECT EXISTS (SELECT 1 FROM public.users WHERE email NOT LIKE %s)
                 OR EXISTS (SELECT 1 FROM public.products WHERE stock_code <> %s)
-                OR EXISTS (SELECT 1 FROM public.customers)
+                OR EXISTS (
+                    SELECT 1 FROM public.customers
+                    WHERE ROW(source_customer_id, first_name, last_name, email, country, city,
+                              address, phone, identity_data_source, user_id)
+                          IS DISTINCT FROM ROW(%s, 'Synthetic', 'Fixture', %s, 'Test Country',
+                              'Test City', '1 Test Street', NULL::varchar, 'synthetic', NULL::bigint)
+                )
                 OR EXISTS (SELECT 1 FROM public.invoices) AS found
-        """, ('codex-%@example.test', STOCK_CODE)).fetchone()
+        """, ('codex-%@example.test', STOCK_CODE, CUSTOMER_FIXTURE_ID, CUSTOMER_FIXTURE_EMAIL)).fetchone()
         if unexpected['found']:
             raise RuntimeError('Unexpected existing data on isolated target.')
         product = db.execute("""
@@ -210,7 +218,11 @@ def exercise(product, captured):
             assert reloaded['user_id'] == customer_id and reloaded['email'] == email
             assert expect(fresh_client.post('/api/my/orders', json=payload), 201) == receipt
         assert login(staff_email, initial)['role'] == 'supervisor'
-        expect(client.get('/api/customers'), 200)
+        customers = expect(client.get('/api/customers', params={'search': CUSTOMER_FIXTURE_ID}), 200)
+        assert customers['total'] == 1, 'Add the approved synthetic customer fixture.'
+        customer_row, = customers['items']
+        assert customer_row['original_customer_id'] == CUSTOMER_FIXTURE_ID
+        assert expect(client.get(f"/api/customers/{customer_row['customer_id']}"), 200) == customer_row
         expect(client.post('/api/my/orders', json=payload), 403)
 
 
@@ -281,6 +293,7 @@ def exercise_history(product):
         payload = dict(request_id=str(uuid4()), address='1 Test Street', city='Test City',
                        postal_code='10000', country='Test Country', phone='+383 44 123456',
                        payment_method='card', delivery=dict(first_name='Synthetic', last_name='History', courier='mali'),
+                       location=dict(latitude=42.66, longitude=21.16),
                        items=[dict(product_id=product['product_id'], quantity=2, unit_price='1.00')])
         expect(client.post(orders, json=payload), 409)
         quote = expect(client.post(orders + '/quote', json={'items': [
@@ -310,7 +323,18 @@ def exercise_history(product):
         assert expect(client.get(orders), 200)['total'] == 1
         receipt = expect(client.get(detail), 200)
         assert receipt['items'][0]['unit_price'] == '2.50' and receipt['items'][0]['quantity'] == 2
-        assert receipt['status'] == 'recorded' and 'request_hash' not in receipt and 'user_id' not in receipt
+        assert receipt['status'] == 'pending' and 'request_hash' not in receipt
+        assert receipt['delivery_latitude'] == 42.66 and receipt['delivery_longitude'] == 21.16
+        assert recovered['status'] == 'recorded' and 'user_id' not in recovered and 'address' not in recovered
+        admin = f'codex-history-admin-{token}@example.test'
+        accounts.create_account(RegisterRequest(first_name='Synthetic', last_name='History',
+                                                email=admin, password=password), 'super_admin')
+        expect(client.post('/api/auth/login', json=dict(email=admin, password=password)), 200)
+        status_path = f"/api/staff/orders/{first['order_id']}/status"
+        expect(client.patch(status_path, json={'status': 'shipped'}), 409)
+        assert expect(client.patch(status_path, json={'status': 'confirmed'}), 200)['status'] == 'confirmed'
+        expect(client.post('/api/auth/login', json=dict(email=owner, password=password)), 200)
+        assert expect(client.get(detail), 200)['status'] == 'confirmed'
 
 
 def exercise_finance(product):
