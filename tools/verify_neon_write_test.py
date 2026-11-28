@@ -330,6 +330,8 @@ def exercise_history(product):
         accounts.create_account(RegisterRequest(first_name='Synthetic', last_name='History',
                                                 email=admin, password=password), 'super_admin')
         expect(client.post('/api/auth/login', json=dict(email=admin, password=password)), 200)
+        listing = expect(client.get('/api/staff/orders', params={'page': 1, 'page_size': 12}), 200)
+        assert any(order['order_id'] == first['order_id'] for order in listing['items'])
         status_path = f"/api/staff/orders/{first['order_id']}/status"
         expect(client.patch(status_path, json={'status': 'shipped'}), 409)
         assert expect(client.patch(status_path, json={'status': 'confirmed'}), 200)['status'] == 'confirmed'

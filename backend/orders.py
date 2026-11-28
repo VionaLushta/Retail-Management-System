@@ -26,7 +26,7 @@ Courier = Literal['lumi', 'mali', 'ylli']
 OrderStatus = Literal['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled']
 OrderID = Annotated[int, Path(ge=1, le=9223372036854775807)]
 staff_router = APIRouter(prefix='/api/staff/orders', tags=['orders'],
-                         dependencies=[Depends(auth.same_origin), Depends(auth.require_roles('super_admin'))])
+                         dependencies=[Depends(auth.check_same_origin), Depends(auth.require_roles('super_admin'))])
 TRANSITIONS = {
     'pending': {'confirmed', 'cancelled'},
     'confirmed': {'processing', 'cancelled'},
@@ -156,12 +156,12 @@ def my_order(order_id: OrderID, customer=Depends(auth.require_roles('customer'))
     return row
 
 
-@staff_router.get('', response_model=Page[OrderSummary])
+@staff_router.get('', response_model=Page[OrderSummary], dependencies=[Depends(validate_query)])
 def staff_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100)):
     return order_history(page, page_size)
 
 
-@staff_router.patch('/{order_id}/status', response_model=OrderSummary)
+@staff_router.patch('/{order_id}/status', response_model=OrderSummary, dependencies=[Depends(auth.same_origin)])
 def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTasks):
     with account_connection() as db:
         row = db.execute('SELECT ' + SUMMARY_COLUMNS +

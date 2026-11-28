@@ -193,6 +193,22 @@ class OrderTests(TestCase):
         self.assertIn('&lt;Test&gt;', html)
         self.assertNotIn('<Test>', html)
 
+    def test_staff_order_list_accepts_pagination_and_keeps_role_boundary(self):
+        user = {'user_id': 12, 'role': 'super_admin'}
+        result = {'items': [], 'total': 0, 'page': 2, 'page_size': 12}
+        path = '/api/staff/orders'
+        with patch.dict(app.dependency_overrides, {auth.get_current_user: lambda: user}), \
+                patch.object(orders, 'order_history', return_value=result) as history, \
+                TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            response = client.get(path, params={'page': 2, 'page_size': 12})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), result)
+            self.assertEqual(client.get(path + '?page=1&page=2').status_code, 422)
+            self.assertEqual(client.get(path, headers={'Origin': 'https://example.test'}).status_code, 403)
+            user['role'] = 'customer'
+            self.assertEqual(client.get(path).status_code, 403)
+            history.assert_called_once_with(2, 12)
+
     def test_status_transitions_send_once_after_commit(self):
         row = dict(order_id=9, user_id=12, status='pending', total=Decimal('7.50'),
                    created_at=datetime.now(timezone.utc))
