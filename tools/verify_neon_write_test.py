@@ -15,6 +15,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from psycopg.errors import CheckViolation
 
 from backend import account_database, accounts, auth, database, email_service, neon_runtime
 from backend.account_schemas import RegisterRequest
@@ -26,7 +27,7 @@ STOCK_CODE = 'CODEX-E2E-250'
 CUSTOMER_FIXTURE_ID = 'CODEX-E2E-CUSTOMER-001'
 CUSTOMER_FIXTURE_EMAIL = 'codex-customer-fixture@example.test'
 TARGET_FILE = 'retail-neon-test-target.json'
-MODES = {'--execute', '--team', '--orders', '--finance'}
+MODES = {'--execute', '--team', '--orders', '--finance', '--inventory'}
 
 
 def check_target_acl():
@@ -401,25 +402,139 @@ def exercise_finance(product):
         return True
 
 
+
+def exercise_inventory(product):
+    product_id = product['product_id']
+    with contextmanager(database.read_only_connection)() as db:
+        ready = db.execute("""SELECT EXISTS (
+            SELECT 1 FROM pg_attribute WHERE attrelid='public.products'::regclass
+            AND attname='stock_quantity' AND NOT attisdropped) AS ready""").fetchone()
+        if not ready['ready']:
+            raise RuntimeError('Inventory migration is not installed.')
+
+    def stock(db):
+        return db.execute('SELECT stock_quantity FROM public.products WHERE product_id=%s',
+                          (product_id,)).fetchone()['stock_quantity']
+
+    with account_database.account_connection() as db:
+        before = stock(db)
+        try:
+            with db.transaction():
+                db.execute('UPDATE public.products SET stock_quantity=-1 WHERE product_id=%s', (product_id,))
+        except CheckViolation as exc:
+            assert exc.diag.constraint_name == 'products_stock_quantity_check'
+        else:
+            raise AssertionError('Negative stock was accepted.')
+        with db.transaction(force_rollback=True):
+            legacy = db.execute("""SELECT order_id FROM public.customer_orders
+                WHERE status='pending' AND items @> '[{"stock_code":"CODEX-E2E-250"}]'::jsonb
+                ORDER BY order_id LIMIT 1""").fetchone()
+            assert legacy, 'A pre-migration synthetic order is required.'
+            db.execute("UPDATE public.customer_orders SET status='cancelled' WHERE order_id=%s",
+                       (legacy['order_id'],))
+            assert stock(db) == before
+        assert stock(db) == before
+
+    suffix, password = uuid4().hex, uuid4().hex
+    identities = {role: f'codex-stock-{role}-{suffix}@example.test'
+                  for role in ('super_admin', 'supervisor', 'customer')}
+    for role, email in identities.items():
+        accounts.create_account(RegisterRequest(first_name='Synthetic', last_name='Inventory',
+                                email=email, password=password), role)
+
+    def client(role, port):
+        instance = TestClient(app, base_url=ORIGIN, headers={'Origin': ORIGIN},
+                              client=('127.0.0.1', port))
+        expect(instance.post('/api/auth/login', json={'email': identities[role], 'password': password}), 200)
+        return instance
+
+    with ExitStack() as stack:
+        admin = stack.enter_context(closing(client('super_admin', 50201)))
+        viewer = stack.enter_context(closing(client('supervisor', 50202)))
+        buyer = stack.enter_context(closing(client('customer', 50203)))
+        second = stack.enter_context(closing(client('customer', 50204)))
+        path = f'/api/inventory/{product_id}'
+        params = {'search': STOCK_CODE, 'low_stock': 'true'}
+
+        def available():
+            listing = expect(admin.get('/api/inventory', params={'search': STOCK_CODE}), 200)
+            row, = listing['items']
+            return row['stock_quantity']
+
+        for restricted in (viewer, buyer):
+            expect(restricted.get('/api/inventory'), 403)
+            expect(restricted.patch(path, json={'expected_quantity': before, 'stock_quantity': 6}), 403)
+        expect(admin.patch(path, json={'expected_quantity': before, 'stock_quantity': -1}), 422)
+        expect(admin.patch(path, json={'expected_quantity': before + 1, 'stock_quantity': 6}), 409)
+        expect(admin.patch(path, json={'expected_quantity': before, 'stock_quantity': 6}), 200)
+        assert available() == 6 and expect(admin.get('/api/inventory', params=params), 200)['total'] == 0
+
+        def order(quantity):
+            return dict(request_id=str(uuid4()), address='1 Test Street', city='Test City',
+                        postal_code='10000', country='Test Country', phone='+383 44 123456',
+                        payment_method='cash', items=[dict(product_id=product_id,
+                                                           quantity=quantity, unit_price='2.50')])
+
+        orders = '/api/my/orders'
+        payloads = [order(5), order(5)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            writes = [pool.submit(instance.post, orders, json=payload)
+                      for instance, payload in zip((buyer, second), payloads)]
+            results = [write.result() for write in writes]
+        assert sorted(response.status_code for response in results) == [201, 409]
+        successful = next(i for i, response in enumerate(results) if response.status_code == 201)
+        receipt = results[successful].json()
+        assert available() == 1
+        assert expect(admin.get('/api/inventory', params=params), 200)['items'][0]['stock_quantity'] == 1
+        assert expect(buyer.post(orders, json=payloads[successful]), 201) == receipt
+        assert available() == 1
+        expect(buyer.post(orders, json=order(2)), 409)
+        quote = expect(buyer.post(orders + '/quote', json={'items': order(2)['items']}), 200)
+        assert quote == [dict(product_id=product_id, available=False, unit_price=None)]
+
+        status = f"/api/staff/orders/{receipt['order_id']}/status"
+        for _ in range(2):
+            expect(admin.patch(status, json={'status': 'cancelled'}), 200)
+            assert available() == 6
+        expect(admin.patch(status, json={'status': 'pending'}), 409)
+        # A direct status cycle in a rolled-back transaction must not recreate a reservation.
+        with account_database.account_connection() as db, db.transaction(force_rollback=True):
+            for value in ('pending', 'cancelled'):
+                db.execute('UPDATE public.customer_orders SET status=%s WHERE order_id=%s',
+                           (value, receipt['order_id']))
+            assert stock(db) == 6
+
+
 def main():
     if not __debug__:
         print('Run without Python optimization so all checks are enforced.')
         return 2
     args = sys.argv[1:]
     if args and (len(args) != 2 or args[0] not in MODES):
-        print('Usage: python -m tools.verify_neon_write_test [--execute|--team|--orders|--finance BRANCH_ID]')
+        print('Usage: python -m tools.verify_neon_write_test [--execute|--team|--orders|--finance|--inventory BRANCH_ID]')
         return 2
     mode, branch = args if args else (None, None)
     stage = 'profile'
     try:
         with test_profile(branch) as captured:
+            if branch:
+                stage = 'server branch identity'
+                with contextmanager(database.read_only_connection)() as db:
+                    identity = db.execute(
+                        "SELECT current_setting('neon.branch_id', true) AS branch").fetchone()
+                    if identity['branch'] != branch:
+                        raise RuntimeError('Server reported an unexpected branch.')
             stage = 'read-only preflight'
             product = preflight()
             print('Isolated Neon target: TLS, database schema and restricted roles verified.')
             if not product:
                 print(f'Missing synthetic product {STOCK_CODE} priced at 2.50.')
                 return 2
-            if mode == '--finance':
+            if mode == '--inventory':
+                stage = 'isolated inventory checks'
+                exercise_inventory(product)
+                print('PASS: inventory constraints, legacy orders, roles, contention, release and readback.')
+            elif mode == '--finance':
                 stage = 'isolated finance checks'
                 if not exercise_finance(product):
                     return 2

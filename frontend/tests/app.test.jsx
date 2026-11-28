@@ -19,6 +19,37 @@ function mount(path='/app/overview', demo=true, apiFactory=forbiddenApi) {
   return render(<MemoryRouter initialEntries={[path]}><AppProvider initialDemo={demo} apiFactory={makeApi}><AppRoutes/></AppProvider></MemoryRouter>);
 }
 
+test('inventory refreshes low-stock results after a manual correction and remount', async () => {
+  let quantity = 4;
+  const product = { product_id: 700, stock_code: 'TEST-STOCK', description: 'Synthetic fixture',
+    current_price: '2.50', is_active: true };
+  const createInventoryApi = () => ({
+    me: async () => demoUser('super_admin'),
+    list: async (resource, { lowStock }) => {
+      assert.equal(resource, 'inventory');
+      const items = lowStock && quantity > 5 ? [] : [{ ...product, stock_quantity: quantity }];
+      return { items, total: items.length };
+    },
+    updateStock: async (id, previous, next) => {
+      assert.equal(id, product.product_id);
+      assert.equal(previous, quantity);
+      quantity = next;
+    },
+  });
+  mount('/app/inventory', false, createInventoryApi);
+  await screen.findByText('Low stock', { exact: true });
+  fireEvent.click(screen.getByLabelText('Low stock only'));
+  const input = await screen.findByLabelText('Stock quantity for TEST-STOCK');
+  fireEvent.change(input, { target: { value: '6' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+  await screen.findByText('No matching products.');
+  assert.equal(quantity, 6);
+  cleanup();
+  mount('/app/inventory', false, createInventoryApi);
+  const restored = await screen.findByLabelText('Stock quantity for TEST-STOCK');
+  assert.equal(restored.value, '6');
+});
+
 test('signed-out users see when the live database is unavailable', async () => {
   mount('/login', false, () => ({
     me: async () => { throw new ApiError(401); },
