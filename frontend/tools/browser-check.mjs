@@ -20,7 +20,13 @@ try {
   const errors = [];
   let apiRequests = 0;
   page.on('pageerror', error => errors.push(error.name));
-  await page.route('**/api/**', route => { apiRequests++; return route.abort(); });
+  await page.route('**/api/**', route => {
+    if (new URL(route.request().url()).pathname === '/api/auth/me') {
+      return route.fulfill({ status: 401, json: {} });
+    }
+    apiRequests++;
+    return route.abort();
+  });
   await page.goto(base+'/app/overview');
   await page.getByRole('heading', { name: 'Business overview' }).waitFor();
   await page.screenshot({ path: '.test-build/admin-desktop.png', fullPage: true });
@@ -38,11 +44,11 @@ try {
   await page.getByRole('link',{name:'The collection',exact:true}).click();
   await page.waitForFunction(()=>document.querySelectorAll('a.product-card').length===12);
   await page.locator('.product-card').last().scrollIntoViewIfNeeded();
-  await page.waitForFunction(()=>document.querySelectorAll('.product-card img').length===8 && [...document.querySelectorAll('.product-card img')].every(img=>img.complete && img.naturalWidth>0));
+  await page.waitForFunction(()=>document.querySelectorAll('.product-card img').length===12 && [...document.querySelectorAll('.product-card img')].every(img=>img.complete && img.naturalWidth>0));
   await page.evaluate(async()=>Promise.all([...document.querySelectorAll('.product-card img')].map(img=>img.decode())));
   await page.getByRole('heading',{name:'Find your next favourite'}).click();
   await page.screenshot({path:'.test-build/catalog-desktop.png',fullPage:true});
-  console.log('PASS: all eight source-product images load in the catalog');
+  console.log('PASS: all first-page product images load in the catalog');
   await page.getByRole('button',{name:'Next page',exact:true}).click();
   await page.locator('a.product-card[href="/store/products/13"]').waitFor();
   assert.equal(await page.locator('a.product-card[href="/store/products/1"]').count(),0);
@@ -57,9 +63,21 @@ try {
   await page.getByRole('link', { name: 'View bag' }).click();
   await page.getByRole('button', { name: 'Increase WHITE HANGING HEART T-LIGHT HOLDER' }).click();
   assert.ok(await page.getByText('£5.10', { exact: true }).count());
-  await page.getByRole('link', { name: 'Review checkout' }).click();
-  assert.equal(await page.getByRole('button', { name: 'Place order — unavailable' }).isDisabled(), true);
-  console.log('PASS: browser cart and disabled checkout');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await page.getByLabel('Confirm password').waitFor();
+  for (const width of [1440, 390, 360]) {
+    await page.setViewportSize({ width, height: 1000 });
+    const fits = await page.getByRole('complementary', { name: 'Bag summary' }).evaluate(panel => {
+      const frame = panel.getBoundingClientRect();
+      return Array.from(panel.querySelectorAll('input, button')).every(element => {
+        const bounds = element.getBoundingClientRect();
+        return bounds.left >= frame.left && bounds.right <= frame.right;
+      });
+    });
+    assert.ok(fits, `Bag account form overflows at ${width}px`);
+  }
+  assert.equal(await page.getByRole('button', { name: 'Place order' }).count(), 0);
+  console.log('PASS: browser preview cart requires real sign-in for checkout');
   for (const width of [390,768]) {
     await page.setViewportSize({ width,height:900 });
     await page.goto(base+'/login');

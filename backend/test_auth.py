@@ -212,7 +212,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.login(101,role='super_admin').status_code,422)
         self.assertEqual(self.login(101).status_code,200)
         self.assertEqual(self.client.get('/api/products',headers={'X-Role':'super_admin'}).status_code,403)
-        self.assertEqual(self.client.patch('/api/auth/me',json={'role':'super_admin'}).status_code,405)
+        self.assertEqual(self.client.patch('/api/auth/me',json={'role':'super_admin'}).status_code,422)
         self.assertEqual(self.client.post('/api/auth/register',json={}).status_code,422)
         self.assertEqual(self.users[101]['role'],'customer')
 

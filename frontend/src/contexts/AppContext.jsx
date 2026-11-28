@@ -14,7 +14,7 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
   const [cart, setCart] = useState([]);
   const [generation, setGeneration] = useState(0);
   const real = useMemo(() => apiFactory({ base: import.meta.env?.VITE_API_BASE || '/api',
-    onExpired: () => { if (!demoRef.current) { setUser(null); setCart([]); setNotice('Your session has expired. Sign in again.'); } } }), [apiFactory]);
+    onExpired: () => { if (!demoRef.current) { setUser(null); setNotice('Your session has expired. Sign in again.'); } } }), [apiFactory]);
   const api = useMemo(() => demo ? createDemoApi() : real, [demo, real]);
   useEffect(() => {
     if (demo) return;
@@ -38,7 +38,7 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
   async function login(email, password) {
     const value = await real.login(email, password);
     if (!value.is_active || !roles[value.role] || value.role === 'expense_demo') throw new Error('This account is not supported.');
-    setCart([]); setUser(value); setNotice('');
+    setUser(value); setNotice('');
     return value;
   }
   async function logout() {
@@ -47,6 +47,10 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
     catch (error) { setNotice('Sign-out was not confirmed by the server. Please retry.'); throw error; }
   }
   function clearSession() { setUser(null); setCart([]); }
-  return <Context.Provider value={{ demo, user, loading, notice, setNotice, api, accountApi: real, login, logout, clearSession,
+  async function updateProfile(details) {
+    const updated = await real.updateProfile(details);
+    setUser(current => current?.user_id === updated.user_id ? updated : current);
+  }
+  return <Context.Provider value={{ demo, user, loading, notice, setNotice, api, accountApi: real, login, logout, clearSession, updateProfile,
     enterDemo, exitDemo, cart, setCart }}>{children}</Context.Provider>;
 }

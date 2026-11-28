@@ -40,19 +40,24 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     login: (email, password) => request('/auth/login', { method: 'POST', body: { email, password } }),
     register: body => request('/auth/register', { method: 'POST', body }),
     placeOrder: body => request('/my/orders', { method: 'POST', body }),
+    updateProfile: body => request('/auth/me', { method: 'PATCH', body }),
+    updateOrderStatus: (id, status) => {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request(`/staff/orders/${id}/status`, { method: 'PATCH', body: { status } });
+    },
     createAccount: body => request('/auth/accounts', { method: 'POST', body }),
     forgotPassword: email => request('/auth/forgot-password', { method: 'POST', body: { email } }),
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
     changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
     logout: () => request('/auth/logout', { method: 'POST' }),
     list(resource, { page = 1, search = '', signal } = {}) {
-      if (!['products','catalog/products','customers','invoices','my/invoices'].includes(resource)) throw new ApiError(404);
+      if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','staff/orders'].includes(resource)) throw new ApiError(404);
       const params = new URLSearchParams({ page: String(page), page_size: '12' });
       if (search) params.set('search', search);
       return request(`/${resource}?${params}`, { signal });
     },
     detail(resource, id, { signal } = {}) {
-      if (!['products','catalog/products','customers','invoices'].includes(resource) || !/^\d+$/.test(String(id))) throw new ApiError(404);
+      if (!['products','catalog/products','public/products','customers','invoices','my/orders'].includes(resource) || !/^\d+$/.test(String(id))) throw new ApiError(404);
       return request(`/${resource}/${id}`, { signal });
     },
   };

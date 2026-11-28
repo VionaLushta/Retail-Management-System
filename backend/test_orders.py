@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from decimal import Decimal
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -58,6 +59,29 @@ class OrderTests(TestCase):
         self.assertEqual(failure.exception.status_code, 409)
         self.assertEqual(self.db.execute.call_count, 2)
 
+    def test_delivery_pin_is_written_with_order_and_checked_for_bounds(self):
+        with self.assertRaises(ValueError):
+            orders.DeliveryLocation(latitude=91, longitude=21)
+        location = orders.DeliveryLocation(latitude=42.66, longitude=21.16)
+        self.db.execute.side_effect = [
+            Mock(fetchone=lambda: None),
+            Mock(fetchall=lambda: [dict(product_id=2, stock_code='T2', description='Fixture',
+                                        unit_price=Decimal('2.50'))]),
+        ]
+
+        def insert(query, params):
+            self.assertIn('delivery_latitude, delivery_longitude', query)
+            self.assertEqual(params[-2:], (42.66, 21.16))
+            return Mock(fetchone=lambda: dict(order_id=9, request_hash=params[2],
+                                             payment_method=params[8], total=params[10]))
+
+        base_results = iter(self.db.execute.side_effect)
+        self.db.execute.side_effect = lambda query, params: (
+            insert(query, params) if query.startswith('INSERT') else next(base_results)
+        )
+        receipt, _ = save_order(self.db, 12, self.payload.model_copy(update={'location': location}))
+        self.assertEqual(receipt.order_id, '9')
+
     def test_checkout_rejects_anonymous_and_staff_requests(self):
         with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
             body = self.payload.model_dump(mode='json')
@@ -100,9 +124,39 @@ class OrderTests(TestCase):
         self.assertEqual(email, 'customer@example.test')
         self.assertIn('#9', subject)
         self.assertIn('Posta Ylli', body)
-        self.assertIn('Card', body)
+        self.assertIn('Për t’u paguar në dorëzim: £7.50 me kartë.', body)
+        with patch.object(order_email, 'send_email') as send:
+            cash_receipt = receipt.model_copy(update={'payment_method': 'cash'})
+            order_email.send_order_confirmation({'email': 'customer@example.test'}, cash_receipt, self.payload, items)
+        self.assertIn('Për t’u paguar në dorëzim: £7.50 me para në dorë.', send.call_args.args[2])
         self.assertIn('£7.50', body)
         self.assertIn('Test Recipient', body)
         self.assertIn('href="https://www.google.com/maps/search/?api=1&amp;query=1+Test+Street', html)
         self.assertIn('&lt;Test&gt;', html)
         self.assertNotIn('<Test>', html)
+
+    def test_status_transitions_send_once_after_commit(self):
+        row = dict(order_id=9, user_id=12, status='pending', total=Decimal('7.50'),
+                   created_at=datetime.now(timezone.utc))
+        updated = dict(row, status='cancelled')
+        events = []
+
+        @contextmanager
+        def connection():
+            yield self.db
+            events.append('commit')
+
+        tasks = Mock()
+        tasks.add_task.side_effect = lambda *args: events.append('email')
+        self.db.execute.side_effect = [
+            Mock(fetchone=lambda: row),
+            Mock(fetchone=lambda: updated),
+            Mock(fetchone=lambda: {'email': 'customer@example.test'}),
+            Mock(fetchone=lambda: updated),
+        ]
+        payload = orders.StatusChange(status='cancelled')
+        with patch.object(orders, 'account_connection', connection):
+            self.assertEqual(orders.update_status(9, payload, tasks), updated)
+            self.assertEqual(orders.update_status(9, payload, tasks), updated)
+        self.assertEqual(events, ['commit', 'email', 'commit'])
+        tasks.add_task.assert_called_once_with(orders.send_order_status, 'customer@example.test', 9, 'cancelled')

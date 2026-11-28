@@ -53,6 +53,15 @@ class CatalogTests(unittest.TestCase):
         self.user['is_active']=False
         self.assertEqual(self.client.get('/api/catalog/products/3').status_code,401)
 
+    def test_guest_catalog_exposes_only_public_product_fields(self):
+        self.client.cookies.clear()
+        page = self.client.get('/api/public/products', params={'page_size': 1})
+        self.assertEqual(page.status_code, 200)
+        detail = self.client.get('/api/public/products/3')
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(set(detail.json()), {'product_id', 'stock_code', 'description', 'current_price', 'is_active'})
+        self.assertEqual(self.client.get('/api/my/orders').status_code, 401)
+
     def test_catalog_has_no_write_operations(self):
         for method in ('post','put','patch','delete'):
             self.assertEqual(getattr(self.client,method)('/api/catalog/products/3').status_code,405)

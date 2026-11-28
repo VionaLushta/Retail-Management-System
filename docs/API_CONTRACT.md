@@ -31,6 +31,13 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/invoices/{invoice_id}` | GET | 200 InvoiceDetail | Header, linked customer, full line occurrences |
 | `/api/my/invoices` | GET | 200 Page<Invoice> | Customer's linked invoices only |
 | `/api/my/orders` | POST | 201 OrderReceipt | Save a signed-in customer's order and delivery details |
+| `/api/public/products` | GET | 200 Page<Product> | Guest catalog with product fields only |
+| `/api/public/products/{product_id}` | GET | 200 Product | Guest product detail |
+| `/api/auth/me` | PATCH | 200 AuthUser | Update the authenticated user's first and last names |
+| `/api/my/orders` | GET | 200 Page<OrderSummary> | Customer's own orders |
+| `/api/my/orders/{order_id}` | GET | 200 OrderDetail | Customer's own order detail |
+| `/api/staff/orders` | GET | 200 Page<OrderSummary> | Order list for Super Admin |
+| `/api/staff/orders/{order_id}/status` | PATCH | 200 OrderSummary | Advance or cancel an order as Super Admin |
 
 Account lifecycle routes are documented in [Account security](ACCOUNT_SECURITY.md):
 registration, restricted staff creation, password change and one-use reset. They
@@ -44,6 +51,10 @@ Send a UUID `request_id`, delivery `address`, `city`, `postal_code`, `country`,
 `product_id`, `quantity` and the displayed `unit_price` as a decimal string.
 The storefront sends `delivery` with `first_name`, `last_name` and a test
 `courier` (`lumi`, `mali` or `ylli`). Older clients may omit `delivery`.
+An optional `location` contains `latitude` and `longitude` for the delivery
+pin. Apply [migration 005](../database/migrations/005_order_delivery_location.sql)
+before enabling this workflow. The order detail returns the saved coordinates
+when present. Shipment progress comes from the order status.
 The server verifies the products and prices and calculates the total in GBP.
 Retry an identical request with the same UUID to retrieve the original receipt.
 A changed price, unavailable product or reused UUID with different input returns

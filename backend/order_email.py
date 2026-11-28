@@ -8,14 +8,23 @@ from .email_service import send_email
 COURIER_NAMES = {'lumi': 'Posta Lumi', 'mali': 'Posta Mali', 'ylli': 'Posta Ylli'}
 
 
+def send_order_status(email, order_id, status):
+    labels = {'confirmed': 'Konfirmuar', 'processing': 'Në përpunim', 'shipped': 'Dërguar',
+              'delivered': 'Dorëzuar', 'cancelled': 'Anuluar'}
+    subject = f'Porosia #{order_id} · {labels[status]}'
+    return send_email(email, subject, f'Statusi i porosisë #{order_id}: {labels[status]}.')
+
+
 def send_order_confirmation(customer, receipt, checkout, items):
     delivery = checkout.delivery
     recipient = f'{delivery.first_name} {delivery.last_name}' if delivery else (
         f"{customer['first_name']} {customer['last_name']}"
     )
     address = ', '.join((checkout.address, checkout.city, checkout.postal_code, checkout.country))
-    map_url = 'https://www.google.com/maps/search/?' + urlencode({'api': '1', 'query': address})
-    payment = 'Cash' if receipt.payment_method == 'cash' else 'Card'
+    location = checkout.location
+    query = f'{location.latitude},{location.longitude}' if location else address
+    map_url = 'https://www.google.com/maps/search/?' + urlencode({'api': '1', 'query': query})
+    payment = 'me para në dorë' if receipt.payment_method == 'cash' else 'me kartë'
     summary = [
         f'Numri i porosisë: #{receipt.order_id}',
         f'ID e klientit: {receipt.customer_id}',
@@ -25,7 +34,7 @@ def send_order_confirmation(customer, receipt, checkout, items):
     ]
     if receipt.courier:
         summary.append(f'Posta e testimit: {COURIER_NAMES[receipt.courier]}')
-    summary.append(f'Pagesa në dorëzim: {payment}')
+    summary.append(f'Për t’u paguar në dorëzim: £{receipt.total:.2f} {payment}.')
 
     products = []
     for item in items:

@@ -31,7 +31,7 @@ export default function AccountForm({ mode }) {
       if (mode === 'register' || mode === 'staff') {
         const body = { first_name: data.get('first_name'), last_name: data.get('last_name'), email: data.get('email'), password: data.get('password') };
         if (mode === 'staff') { body.role = data.get('role'); await accountApi.createAccount(body); setMessage('Account created. A welcome email will be attempted.'); }
-        else { await accountApi.register(body); setNotice('Account created. You can now sign in.'); navigate('/login'); }
+        else { await accountApi.register(body); setNotice('Account created. You can now sign in.'); navigate('/login', { state: location.state }); }
       } else if (mode === 'forgot') {
         const response = await accountApi.forgotPassword(data.get('email'));
         setMessage(response.message);
@@ -69,6 +69,6 @@ export default function AccountForm({ mode }) {
       </form>}
       {error && <p role="alert" className="field-error">{error}</p>}{message && <p role="status" className="notice">{message}</p>}
     </>}
-    <p><Link className="text-link" to="/login">Back to sign-in</Link>{(mode === 'reset' || mode === 'change') && <> · <Link className="text-link" to="/forgot-password">Request a reset link</Link></>}</p>
+    <p><Link className="text-link" to="/login" state={location.state}>Back to sign-in</Link>{(mode === 'reset' || mode === 'change') && <> · <Link className="text-link" to="/forgot-password">Request a reset link</Link></>}</p>
   </section></main>;
 }

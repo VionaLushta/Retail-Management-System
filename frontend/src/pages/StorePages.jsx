@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package, Search } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
@@ -11,12 +11,12 @@ export function StoreHome() {
   return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link>{demo && <span className="hero-note">Preview catalog</span>}</div><div className="hero-composition" role="img" aria-label="Abstract product illustration, not a product photograph"><div className="hero-circle"/><div className="hero-vase"/><div className="hero-bowl"/><div className="hero-card">THE DAILY EDIT<small>Objects with a little more intention.</small></div></div></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Transparent catalog experience</span><span><ShoppingBag size={20}/> Your bag, in your browser memory</span></section><Catalog featured/></>;
 }
 export function Catalog({ featured = false }) {
-  const { demo } = useApp();
+  const { demo, user, loading } = useApp();
   const [page,setPage] = useState(1);
   const [search,setSearch] = useState('');
   const [query,setQuery] = useState('');
   const [sort,setSort] = useState('default');
-  const state = useResource('catalog/products',{ page,search });
+  const state = useResource(demo || user?.role === 'customer' ? 'catalog/products' : 'public/products',{ page,search,enabled: !loading });
   let rows = [...(state.data?.items || [])];
   if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (a.description || '').localeCompare(b.description || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
   if (featured) rows = rows.slice(0,4);
@@ -25,8 +25,8 @@ export function Catalog({ featured = false }) {
 function ArrowUpRightIcon() { return <ArrowRight size={15} className="diagonal-arrow"/>; }
 export function StoreProduct() {
   const { id } = useParams();
-  const { demo, setCart } = useApp();
-  const state = useResource('catalog/products',{id});
+  const { demo, setCart, user, loading } = useApp();
+  const state = useResource(demo || user?.role === 'customer' ? 'catalog/products' : 'public/products',{id,enabled: !loading});
   const [quantity,setQuantity] = useState(1);
   const [notice,setNotice] = useState('');
   function add(product) {
@@ -39,35 +39,197 @@ export function StoreProduct() {
   return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><Badge>{demo ? 'SOURCE CATALOG - PREVIEW' : 'DATABASE PRODUCT'}</Badge><h1>{state.data.description || state.data.stock_code}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. {demo ? 'Price: first positive historical source row, not a current offer.' : 'Price: current_price returned by the approved API, not a guaranteed checkout quote.'} No inventory count is available. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p><label>Quantity<input aria-label="Quantity" type="number" min="1" max="99" value={quantity} onChange={e => setQuantity(Math.min(99,Math.max(1,Number(e.target.value)||1)))}/></label><button className="button primary full" disabled={(!demo && !state.data.is_active) || !cartCompatiblePrice(state.data.current_price)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {demo ? 'Add to preview bag' : 'Add to bag'}</button>{!demo && !state.data.is_active && <p className="notice">This product is inactive and cannot be ordered.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
 }
 export function Cart() {
-  const { cart,setCart,demo } = useApp();
-  function update(id,quantity) { if (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99) setCart(items => items.map(row => row.product.product_id === id ? {...row,quantity} : row)); }
-  return <section className="store-section"><PageHeading eyebrow="A FEW GOOD CHOICES" title="Your shopping bag" description="Stored in this tab’s memory only. No order has been created."/>{!cart.length ? <Empty title="Your bag is waiting"><Link to="/store/catalog" className="button primary">Explore the collection</Link></Empty> : <div className="checkout-grid"><section className="panel">{cart.map(row => <div className="cart-row" key={row.product.product_id}><ProductArt product={row.product} small index={row.product.product_id}/><div><Link to={`/store/products/${row.product.product_id}`}>{row.product.description}</Link><small>{money(row.product.current_price)} each</small><div className="quantity-control"><button aria-label={`Decrease ${row.product.description}`} disabled={row.quantity===1} onClick={() => update(row.product.product_id,row.quantity-1)}><Minus size={14}/></button><span>{row.quantity}</span><button aria-label={`Increase ${row.product.description}`} disabled={row.quantity===99} onClick={() => update(row.product.product_id,row.quantity+1)}><Plus size={14}/></button></div></div><button aria-label={`Remove ${row.product.description}`} onClick={() => setCart(items => items.filter(item => item !== row))}><Trash2 size={18}/></button></div>)}</section><OrderSummary cart={cart}><Link className="button primary full" to="/store/checkout">Review checkout <ArrowRight size={17}/></Link></OrderSummary></div>}</section>;
+  const { cart, setCart, demo, exitDemo, user } = useApp();
+  const { state } = useLocation();
+  const [reviewing, setReviewing] = useState(state?.reviewCheckout === true);
+  const [accountMode, setAccountMode] = useState(null);
+  const showCheckout = reviewing && !demo && user?.role === 'customer';
+
+  function update(id, quantity) {
+    setCart(items => items.map(row => row.product.product_id === id ? { ...row, quantity } : row));
+  }
+
+  function openAccount(mode) {
+    if (demo) {
+      exitDemo();
+      setCart(cart.map(row => ({ ...row, preview: true })));
+    }
+    setAccountMode(mode);
+    setReviewing(true);
+  }
+
+  return <section className="store-section">
+    <PageHeading title="Your shopping bag"/>
+    {!cart.length && !showCheckout && <Empty title="Your bag is waiting">
+      <Link to="/store/catalog" className="button primary">Explore the collection</Link>
+    </Empty>}
+    <div className={cart.length ? 'checkout-grid' : undefined}>
+      {!!cart.length &&
+      <section className="panel">
+        {cart.map(({ product, quantity }) => <div className="cart-row" key={product.product_id}>
+          <ProductArt product={product} small index={product.product_id}/>
+          <div>
+            <Link to={`/store/products/${product.product_id}`}>{product.description || product.stock_code}</Link>
+            <small>{money(product.current_price)} each</small>
+            <div className="quantity-control">
+              <button aria-label={`Decrease ${product.description}`} disabled={quantity === 1} onClick={() => update(product.product_id, quantity - 1)}><Minus size={14}/></button>
+              <span>{quantity}</span>
+              <button aria-label={`Increase ${product.description}`} disabled={quantity === 99} onClick={() => update(product.product_id, quantity + 1)}><Plus size={14}/></button>
+            </div>
+          </div>
+          <button aria-label={`Remove ${product.description}`} onClick={() => {
+            setCart(items => items.filter(row => row.product.product_id !== product.product_id));
+          }}><Trash2 size={18}/></button>
+        </div>)}
+      </section>}
+      <div className="bag-checkout">
+      {!!cart.length && <OrderSummary cart={cart}>
+        {!showCheckout && (!demo && user?.role === 'customer'
+          ? <button className="button primary full" onClick={() => setReviewing(true)}>
+            Review checkout <ArrowRight size={17}/>
+          </button>
+          : accountMode ? <BagAccount mode={accountMode} setMode={setAccountMode}/> : <>
+            <button className="button primary full" onClick={() => openAccount('register')}>Create account</button>
+            <p><button className="text-link" onClick={() => openAccount('login')}>Already have an account? Sign in</button></p>
+          </>)}
+      </OrderSummary>}
+      {showCheckout && <Checkout inline/>}
+      </div>
+    </div>
+  </section>;
 }
-export function OrderSummary({ cart,children }) {
-  return <aside className="panel order-summary"><h2>Bag summary</h2><div><span>Subtotal</span><strong>{money(cartTotal(cart)/100)}</strong></div>{children}</aside>;
+
+function BagAccount({ mode, setMode }) {
+  const { accountApi, login, loading } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [email, setEmail] = useState('');
+  const creating = mode === 'register';
+
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || loading) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const password = fields.get('password');
+    if (creating && password !== fields.get('confirmation')) {
+      setError('Passwords must match.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    let registered = false;
+    try {
+      if (creating) {
+        await accountApi.register({
+          first_name: fields.get('first_name').trim(),
+          last_name: fields.get('last_name').trim(),
+          email, password,
+        });
+        registered = true;
+      }
+      const account = await login(email, password);
+      if (account.role !== 'customer') setError('Sign in with a customer account to place an order.');
+    } catch (failure) {
+      if (registered) {
+        setMode('login');
+        setError('Account created. Sign in to continue checkout.');
+      } else {
+        setError(!creating && failure.status === 401 ? 'The email or password was not accepted.' : failure.message);
+      }
+    } finally {
+      for (const input of form.querySelectorAll('input[type="password"]')) input.value = '';
+      setBusy(false);
+    }
+  }
+
+  return <form className="bag-account" key={mode} onSubmit={submit}>
+    <fieldset disabled={busy || loading}>
+      <legend>{creating ? 'Create account' : 'Sign in'}</legend>
+      {creating && <div className="form-grid">
+        <label>First name<input name="first_name" autoComplete="given-name" maxLength={100} required/></label>
+        <label>Last name<input name="last_name" autoComplete="family-name" maxLength={100} required/></label>
+      </div>}
+      <label>Email address<input name="email" type="email" autoComplete="email" maxLength={255}
+        value={email} onChange={event => setEmail(event.target.value)} required/></label>
+      <label>Password<input name="password" type="password" autoComplete={creating ? 'new-password' : 'current-password'}
+        minLength={creating ? 12 : undefined} maxLength={128}
+        aria-describedby={creating ? 'bag-password-hint' : undefined} required/></label>
+      {creating && <p className="bag-account-hint" id="bag-password-hint">Use at least 12 characters.</p>}
+      {creating && <label>Confirm password<input name="confirmation" type="password" autoComplete="new-password"
+        minLength={12} maxLength={128} required/></label>}
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <button className="button primary full">{busy ? 'Please wait…' : creating ? 'Create account' : 'Sign in'}</button>
+      <button type="button" className="text-link bag-account-switch" onClick={() => {
+        setError('');
+        setMode(creating ? 'login' : 'register');
+      }}>{creating ? 'Already have an account? Sign in' : 'Create an account instead'}</button>
+    </fieldset>
+  </form>;
 }
-export function Checkout() {
-  const { demo } = useApp();
-  return demo ? <CheckoutPreview/> : <CustomerCheckout/>;
+
+export function OrderSummary({ cart, children }) {
+  const quantity = cart.reduce((total, row) => total + row.quantity, 0);
+  return <aside className="panel order-summary" aria-label="Bag summary">
+    <h2>Bag summary</h2>
+    <div><span>Items</span><span>{quantity}</span></div>
+    <div><span>Subtotal</span><strong>{money(cartTotal(cart) / 100)}</strong></div>
+    {children}
+  </aside>;
 }
 
 const couriers = { lumi: 'Posta Lumi', mali: 'Posta Mali', ylli: 'Posta Ylli' };
 const addressFields = { address: '', city: '', postal_code: '', country: '' };
+function googleMapsSearch(query) {
+  return `https://www.google.com/maps/search/?${new URLSearchParams({ api: '1', query })}`;
+}
 
-function CustomerCheckout() {
+export function Checkout({ inline = false }) {
   const { api, cart, setCart, user } = useApp();
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [addressFieldsValue, setAddressFieldsValue] = useState(addressFields);
   const [addressConfirmed, setAddressConfirmed] = useState(false);
+  const [location, setLocation] = useState('');
+  const [locationMessage, setLocationMessage] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const submission = useRef(null);
   const inFlight = useRef(false);
   const addressParts = Object.values(addressFieldsValue).map(value => value.trim());
   const addressLabel = addressParts.filter(Boolean).join(', ');
-  const mapQuery = new URLSearchParams({ api: '1', query: addressLabel });
-  const mapUrl = `https://www.google.com/maps/search/?${mapQuery}`;
+  const mapUrl = googleMapsSearch(location || addressLabel);
   const addressComplete = addressParts.every(Boolean);
+  const needsLivePrices = cart.some(row => row.preview);
+
+  useEffect(() => {
+    if (!needsLivePrices) return;
+    const controller = new AbortController();
+    const previewRows = cart.filter(row => row.preview);
+    setCatalogError('');
+    Promise.all(previewRows.map(async ({ product, quantity }) => {
+      const { items } = await api.list('public/products', { search: product.stock_code, signal: controller.signal });
+      const match = items.find(item => item.stock_code === product.stock_code);
+      if (!match?.is_active || !cartCompatiblePrice(match.current_price)) {
+        throw new Error(`${product.description || product.stock_code} is unavailable. Remove it from the bag and try again.`);
+      }
+      return { product: match, quantity };
+    })).then(rows => {
+      if (controller.signal.aborted) return;
+      const merged = new Map();
+      for (const row of [...cart.filter(item => !item.preview), ...rows]) {
+        const id = row.product.product_id;
+        merged.set(id, { ...row, quantity: Math.min(99, (merged.get(id)?.quantity || 0) + row.quantity) });
+      }
+      setCart([...merged.values()]);
+    }).catch(failure => {
+      if (!controller.signal.aborted) setCatalogError(failure.status === undefined ? failure.message :
+        'Unable to check live prices. Retry before placing your order.');
+    });
+    return () => controller.abort();
+  }, [api, cart, catalogAttempt, needsLivePrices, setCart]);
 
   function updateAddress(event) {
     const { name, value } = event.currentTarget;
@@ -75,16 +237,40 @@ function CustomerCheckout() {
     setAddressConfirmed(false);
   }
 
+  function useCurrentLocation() {
+    if (!navigator.geolocation) {
+      setLocationMessage('Location is unavailable. You can look up your delivery address instead.');
+      return;
+    }
+    setLocating(true);
+    setLocationMessage('Finding your location…');
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      setLocation(`${coords.latitude.toFixed(6)},${coords.longitude.toFixed(6)}`);
+      setAddressConfirmed(false);
+      setLocationMessage('Current location selected.');
+      setLocating(false);
+    }, () => {
+      setLocationMessage('Could not get your location. Check your browser permissions or use your delivery address.');
+      setLocating(false);
+    }, { enableHighAccuracy: true, timeout: 10000 });
+  }
+
   async function submit(event) {
     event.preventDefault();
-    if (inFlight.current || !addressConfirmed) return;
+    if (inFlight.current || locating || needsLivePrices) return;
+    if (!addressComplete || !addressConfirmed) {
+      setError('Complete and confirm the delivery address to place your order.');
+      return;
+    }
     const fields = new FormData(event.currentTarget);
     const { first_name, last_name, courier, ...details } =
       Object.fromEntries(Array.from(fields, ([key, value]) => [key, value.trim()]));
     const items = cart.map(({ product, quantity }) => ({
       product_id: product.product_id, unit_price: product.current_price, quantity,
     }));
-    const payload = { ...details, items, delivery: { first_name, last_name, courier } };
+    const [latitude, longitude] = location ? location.split(',').map(Number) : [];
+    const payload = { ...details, items, delivery: { first_name, last_name, courier },
+      ...(location ? { location: { latitude, longitude } } : {}) };
     const fingerprint = JSON.stringify(payload);
     if (submission.current?.fingerprint !== fingerprint) {
       submission.current = { fingerprint, id: crypto.randomUUID() };
@@ -94,7 +280,7 @@ function CustomerCheckout() {
     setError('');
     try {
       const result = await api.placeOrder({ ...payload, request_id: submission.current.id });
-      setReceipt({ ...result, recipient: `${first_name} ${last_name}`, addressLabel });
+      setReceipt({ ...result, recipient: `${first_name} ${last_name}`, addressLabel, mapUrl });
       setCart([]);
     } catch (failure) {
       setError(failure.status === 409
@@ -106,23 +292,38 @@ function CustomerCheckout() {
     }
   }
 
-  if (receipt) return <section className="store-section">
-    <PageHeading title="Order confirmed"/>
+  if (receipt) return <section className={inline ? 'inline-checkout' : 'store-section'}>
+    {inline ? <h2>Order placed</h2> : <PageHeading title="Order placed"/>}
     <section className="panel" role="status">
       <p>Order #{receipt.order_id} · Customer #{receipt.customer_id}</p>
-      <p>{money(receipt.total)} · {receipt.payment_method === 'cash' ? 'Cash' : 'Card'} on delivery</p>
+      <p>Your order was saved. Open the order to see its current status.</p>
+      <p><strong>{money(receipt.total)} due on delivery</strong> · {receipt.payment_method === 'cash' ? 'Cash' : 'Card'}</p>
       <p>{receipt.recipient}<br/>{receipt.addressLabel}</p>
+      {receipt.mapUrl.length <= 2048 && <a className="text-link" href={receipt.mapUrl} target="_blank" rel="noreferrer">
+        <MapPin size={16}/> View delivery location in Google Maps
+      </a>}
       {receipt.courier && <p>Test courier · {couriers[receipt.courier]}</p>}
+      <p><Link to={`/store/orders/${receipt.order_id}`}>View order and status</Link></p>
       <Link to="/store/catalog">Continue shopping</Link>
     </section>
   </section>;
 
-  return <section className="store-section">
-    <PageHeading title="Checkout" description={`Customer #${user.user_id}`}/>
+  const priceCheck = <>
+    {needsLivePrices && !catalogError && <p role="status">Checking availability and live prices…</p>}
+    {catalogError && <>
+      <p role="alert">{catalogError}</p>
+      <button className="button secondary" onClick={() => setCatalogAttempt(value => value + 1)}>Retry price check</button>
+      {!inline && <p><Link to="/store/cart">Back to bag</Link></p>}
+    </>}
+  </>;
+
+  return <section className={inline ? 'inline-checkout' : 'store-section'}>
+    {inline ? <h2>Checkout</h2> : <PageHeading title="Checkout" description={`Customer #${user.user_id}`}/>}
     {!cart.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty>
-      : <div className="checkout-grid">
+      : <div className={inline ? undefined : 'checkout-grid'}>
         <section className="panel">
-          <form onSubmit={submit}>
+          {inline && priceCheck}
+          <form onSubmit={submit} onChange={() => { if (error) setError(''); }}>
             <fieldset disabled={busy}>
               <legend>Delivery details</legend>
               <div className="form-grid">
@@ -130,53 +331,191 @@ function CustomerCheckout() {
                 <label>Last name<input name="last_name" autoComplete="shipping family-name" defaultValue={user.last_name} maxLength={100} required/></label>
               </div>
               <label>Phone number<input name="phone" type="tel" autoComplete="shipping tel" minLength={6} maxLength={31} required/></label>
-              <label>Street address<input name="address" autoComplete="shipping address-line1" maxLength={200} required onChange={updateAddress}/></label>
+              <label>Street address<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
               <div className="form-grid">
-                <label>City<input name="city" autoComplete="shipping address-level2" maxLength={200} required onChange={updateAddress}/></label>
-                <label>Postal code<input name="postal_code" autoComplete="shipping postal-code" maxLength={200} required onChange={updateAddress}/></label>
+                <label>City<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>
+                <label>Postal code<input name="postal_code" autoComplete="shipping postal-code" value={addressFieldsValue.postal_code} maxLength={200} required onChange={updateAddress}/></label>
               </div>
-              <label>Country<input name="country" autoComplete="shipping country-name" maxLength={200} required onChange={updateAddress}/></label>
-              {addressComplete && <div className="notice checkout-address">
-                <p>{addressLabel}</p>
-                {mapUrl.length <= 2048 && <a className="text-link" href={mapUrl} target="_blank" rel="noreferrer">
-                  <MapPin size={16}/> Check address in Google Maps
+              <label>Country<input name="country" autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
+              <div className="notice checkout-address">
+                <button type="button" className="button secondary" disabled={locating} onClick={useCurrentLocation}>Use my current location</button>
+                {locationMessage && <p role="status">{locationMessage}</p>}
+                {location && <button type="button" className="text-link" onClick={() => {
+                  setLocation('');
+                  setLocationMessage('');
+                  setAddressConfirmed(false);
+                }}>Remove location pin</button>}
+                {addressComplete && <p>{addressLabel}</p>}
+                {(location || addressLabel) && mapUrl.length <= 2048 && <a className="text-link" href={mapUrl} target="_blank" rel="noreferrer">
+                  <MapPin size={16}/> {location ? 'View selected location in Google Maps' : 'Check address in Google Maps'}
                 </a>}
-                <label className="checkout-address-confirm">
-                  <input type="checkbox" checked={addressConfirmed} onChange={event => setAddressConfirmed(event.target.checked)} required/>
+                {addressComplete && <label className="checkout-address-confirm">
+                  <input type="checkbox" checked={addressConfirmed} onChange={event => setAddressConfirmed(event.target.checked)}/>
                   Use this delivery address
-                </label>
-              </div>}
+                </label>}
+              </div>
               <label>Delivery courier (test)<select name="courier" defaultValue="" required>
                 <option value="" disabled>Choose a courier</option>
                 {Object.entries(couriers).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select></label>
               <label>Payment on delivery<select name="payment_method" defaultValue="cash">
-                <option value="cash">Cash</option>
-                <option value="card">Card</option>
+                <option value="cash">Cash on delivery</option>
+                <option value="card">Card on delivery</option>
               </select></label>
-              <button className="button primary full" disabled={!addressConfirmed}>{busy ? 'Placing order…' : 'Place order'}</button>
+              <button className="button primary full" disabled={locating || needsLivePrices || !addressConfirmed}>{busy ? 'Placing order…' : 'Place order'}</button>
             </fieldset>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}
         </section>
-        <OrderSummary cart={cart}/>
+        {!inline && <OrderSummary cart={cart}>{priceCheck}</OrderSummary>}
       </div>}
   </section>;
 }
 
-function CheckoutPreview() {
-  const { cart } = useApp();
-  const [step,setStep] = useState(1);
-  return <section className="store-section"><PageHeading eyebrow="REVIEW ONLY · NO ORDER SUBMISSION" title="Checkout preview" description="Checkout is not yet supported by the backend. Do not enter real personal or payment information."/>{!cart.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty> : <div className="checkout-grid"><section className="panel"><div className="stepper"><Badge tone={step===1 ? 'green' : ''}>1 · Details</Badge><span>—</span><Badge tone={step===2 ? 'green' : ''}>2 · Review</Badge></div>{step === 1 ? <form onSubmit={event => { event.preventDefault(); setStep(2); }}><h2>Delivery details preview</h2><fieldset disabled><div className="form-grid"><label>First name<input placeholder="Not collected"/></label><label>Last name<input placeholder="Not collected"/></label></div><label>Email<input type="email" placeholder="Not collected"/></label><label>Delivery address<input placeholder="Not collected"/></label><div className="form-grid"><label>City<input placeholder="Not collected"/></label><label>Postal code<input placeholder="Not collected"/></label></div></fieldset><p className="notice">Fields are disabled: no supported checkout endpoint exists.</p><button className="button secondary">Review unavailable submission</button></form> : <><h2>Order review</h2><p>Your bag contains {cart.reduce((total,row) => total+row.quantity,0)} preview items. No address or payment information was collected.</p><p className="notice">No order-creation or payment endpoint exists. We cannot confirm an order, delivery or payment.</p><button className="text-link" onClick={() => setStep(1)}>Back to details preview</button></>}</section><OrderSummary cart={cart}><button className="button primary full" disabled title="No approved order-creation endpoint exists">Place order — unavailable</button></OrderSummary></div>}</section>;
-}
 export function Account() {
-  const { user,demo } = useApp();
-  return <section className="store-section"><PageHeading eyebrow="YOUR SPACE" title="My account" description={demo ? 'DEMO DATA · Synthetic customer profile' : 'Your authenticated account'}/><div className="chart-grid"><section className="panel"><h2>Profile</h2><dl><dt>Name</dt><dd>{user.first_name} {user.last_name}</dd><dt>Email</dt><dd>{user.email}</dd>{!demo && <><dt>Customer ID</dt><dd>{user.user_id}</dd></>}<dt>Account status</dt><dd>{user.is_active ? 'Active' : 'Inactive'}</dd></dl></section><section className="panel"><h2>Account settings</h2><p className="muted">Enter your delivery address and phone number when you place an order.</p>{!demo && <Link className="button secondary" to="/change-password">Change password</Link>}<p><Link to="/store/orders">View my invoices <ArrowRight size={15}/></Link></p></section></div></section>;
+  const { user, demo, updateProfile } = useApp();
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function save(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setError('');
+    setSaved(false);
+    setBusy(true);
+    try {
+      await updateProfile({
+        first_name: fields.get('first_name').trim(),
+        last_name: fields.get('last_name').trim(),
+      });
+      setSaved(true);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="store-section">
+    <PageHeading title="My Account"/>
+    <div className="chart-grid">
+      <section className="panel">
+        <h2>Profile</h2>
+        <p>{user.email}</p>
+        {demo ? <p>{user.first_name} {user.last_name}</p> : <form onSubmit={save}>
+          <label>First name<input name="first_name" defaultValue={user.first_name} maxLength={100} required/></label>
+          <label>Last name<input name="last_name" defaultValue={user.last_name} maxLength={100} required/></label>
+          <button className="button primary" disabled={busy}>Save profile</button>
+          {saved && <p role="status">Profile saved.</p>}
+          {error && <p role="alert">{error}</p>}
+        </form>}
+      </section>
+      <section className="panel">
+        <h2>Account settings</h2>
+        {!demo && <><p><Link to="/store/orders">My orders</Link></p><p><Link to="/change-password">Change password</Link></p></>}
+        <p><Link to="/store/invoices">My invoices</Link></p>
+      </section>
+    </div>
+  </section>;
 }
-export function Orders() {
+
+export function Invoices() {
   const [page,setPage] = useState(1);
   const state = useResource('my/invoices',{page});
   const [selected,setSelected] = useState(null);
   // Own-invoice API is the only live customer data source. It has no detail route.
   return <section className="store-section"><PageHeading eyebrow="YOUR ACCOUNT" title="My invoices" description="Invoices returned for your authenticated identity. Historical invoices are not newly placed orders."/><ResourceState state={state}>{state.data?.items.length ? <section className="panel">{state.data.items.map(row => <div className="rank-row" key={row.invoice_id}><div><strong>{row.invoice_no}</strong><small>{row.invoice_date.slice(0,10)}</small></div><strong>{money(row.total)}</strong><button className="text-link" onClick={() => setSelected(row)}>View summary</button></div>)}<Pagination page={page} total={state.data.total} onPage={value => {setPage(value);setSelected(null);}}/></section> : <Empty title="No linked invoices">No customer link or historical invoices are available for this account.</Empty>}</ResourceState>{selected && <section className="panel"><h2>Invoice {selected.invoice_no}</h2><p>{selected.invoice_date.slice(0,10)} · {money(selected.total)}</p><p className="muted">The customer API does not expose an invoice-detail endpoint. No staff-only invoice request is made.</p><button onClick={() => setSelected(null)} className="text-link">Close summary</button></section>}</section>;
+}
+
+const nextStatuses = {
+  pending: ['confirmed', 'cancelled'],
+  confirmed: ['processing', 'cancelled'],
+  processing: ['shipped', 'cancelled'],
+  shipped: ['delivered'],
+  delivered: [],
+  cancelled: [],
+};
+const statusLabel = status => status[0].toUpperCase() + status.slice(1);
+const orderDate = value => new Date(value).toLocaleString();
+
+export function Orders({ staff = false }) {
+  const { api } = useApp();
+  const [page, setPage] = useState(1);
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState('');
+  const state = useResource(staff ? 'staff/orders' : 'my/orders', { page });
+
+  async function setStatus(id, status) {
+    if (!status || busy) return;
+    setBusy(id);
+    setError('');
+    try {
+      await api.updateOrderStatus(id, status);
+      state.retry();
+    } catch (failure) {
+      setError(failure.status === 409 ? 'The order status changed. Reload the list before trying again.' : failure.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return <section className="store-section">
+    <PageHeading title={staff ? 'Orders' : 'My orders'}/>
+    {error && <p className="field-error" role="alert">{error}</p>}
+    <ResourceState state={state}>
+      {state.data?.items.length ? <section className="panel">
+        {state.data.items.map(order => <div className="rank-row" key={order.order_id}>
+          <div><strong>Order #{order.order_id}</strong><small>{orderDate(order.created_at)}</small></div>
+          <Badge>{statusLabel(order.status)}</Badge>
+          <strong>{money(order.total)}</strong>
+          {staff ? <div>
+            <small>Customer #{order.user_id}</small>
+            {!!nextStatuses[order.status].length && <form onSubmit={event => {
+              event.preventDefault();
+              setStatus(order.order_id, new FormData(event.currentTarget).get('status'));
+            }}>
+              <select name="status" defaultValue="" required aria-label={`New status for order ${order.order_id}`}>
+                <option value="" disabled>Choose status</option>
+                {nextStatuses[order.status].map(status => <option key={status} value={status}>{statusLabel(status)}</option>)}
+              </select>
+              <button className="button secondary" disabled={busy !== null}>Update</button>
+            </form>}
+          </div> : <Link to={`/store/orders/${order.order_id}`}>View order</Link>}
+        </div>)}
+        <Pagination page={page} total={state.data.total} onPage={setPage}/>
+      </section> : <Empty title="No orders yet"/>}
+    </ResourceState>
+  </section>;
+}
+
+export function StaffOrders() {
+  return <Orders staff/>;
+}
+
+export function OrderDetails() {
+  const { id } = useParams();
+  const state = useResource('my/orders', { id });
+  const order = state.data;
+  const address = order && [order.address, order.city, order.postal_code, order.country].join(', ');
+  const mapQuery = order?.delivery_latitude != null && order?.delivery_longitude != null
+    ? `${order.delivery_latitude},${order.delivery_longitude}` : address;
+  return <section className="store-section">
+    <Link to="/store/orders">Back to my orders</Link>
+    <PageHeading title={`Order #${id}`}/>
+    <ResourceState state={state}>{order && <section className="panel">
+      <p><Badge>{statusLabel(order.status)}</Badge> {orderDate(order.created_at)}</p>
+      <h2>Items</h2>
+      {order.items.map(item => <div className="rank-row" key={item.product_id}>
+        <strong>{item.description || item.stock_code}</strong>
+        <span>{item.quantity} × {money(item.unit_price)}</span>
+      </div>)}
+      <p><strong>Total {money(order.total)}</strong></p>
+      <p>{order.payment_method === 'cash' ? 'Cash' : 'Card'} on delivery</p>
+      <h2>Delivery</h2>
+      {order.recipient_first_name && <p>{order.recipient_first_name} {order.recipient_last_name}</p>}
+      <p>{address}</p>
+      <p>{order.phone}</p>
+      {order.courier && <p>Courier · {couriers[order.courier]}</p>}
+      <a href={googleMapsSearch(mapQuery)} target="_blank" rel="noreferrer">View delivery location in Google Maps</a>
+    </section>}</ResourceState>
+  </section>;
 }

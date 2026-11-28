@@ -23,10 +23,10 @@ class EmailRequest(BaseModel):
         return value
 
 
-class RegisterRequest(EmailRequest):
+class ProfileRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
-    password: SecretStr
 
     @field_validator('first_name', 'last_name')
     @classmethod
@@ -34,6 +34,10 @@ class RegisterRequest(EmailRequest):
         if value != value.strip() or any(ord(c)<32 for c in value):
             raise ValueError('Invalid name.')
         return value
+
+
+class RegisterRequest(EmailRequest, ProfileRequest):
+    password: SecretStr
 
     @field_validator('password')
     @classmethod

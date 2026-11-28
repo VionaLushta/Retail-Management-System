@@ -101,25 +101,53 @@ test('customer lands in storefront without administrative sidebar',async()=>{
   assert.equal(screen.queryByRole('navigation',{name:'Workspace navigation'}),null);
   assert.ok(screen.getByRole('navigation',{name:'Store navigation'}));
 });
-test('demo cart quantities calculate correctly and checkout cannot submit',async()=>{
-  await asRole('Customer');fireEvent.click(await screen.findByRole('link',{name:/85123A/}));
+test('demo bag registers in place before checking live prices',async()=>{
+  let lookups = 0;
+  const apiFactory = () => ({
+    me: async () => { throw new ApiError(401); },
+    list: async (resource, { search }) => {
+      lookups += 1;
+      assert.equal(resource, 'public/products');
+      assert.equal(search, '85123A');
+      return { items: [{ product_id: 999, stock_code: search, description: 'Live product',
+        current_price: '3.75', is_active: true }] };
+    },
+    login: async () => demoUser('customer'),
+    register: async body => {
+      assert.deepEqual(body, { first_name: 'Test', last_name: 'Customer',
+        email: 'guest@example.test', password: 'A-strong-password' });
+    },
+  });
+  mount('/login', true, apiFactory);
+  fireEvent.click(screen.getByRole('button',{name:'Customer'}));
+  fireEvent.click(await screen.findByRole('link',{name:/85123A/}));
   fireEvent.click(await screen.findByRole('button',{name:'Add to preview bag'}));
   fireEvent.click(screen.getByRole('link',{name:'View bag'}));
-  fireEvent.click(screen.getByRole('button',{name:'Increase WHITE HANGING HEART T-LIGHT HOLDER'}));
-  assert.ok(screen.getAllByText('£5.10').length>=1);
-  fireEvent.click(screen.getByRole('link',{name:'Review checkout'}));
-  assert.equal(screen.getByRole('button',{name:'Place order — unavailable'}).disabled,true);
-  assert.equal(screen.getByLabelText('Email').matches(':disabled'),true);
+  fireEvent.click(screen.getByRole('button',{name:'Create account'}));
+  assert.ok(screen.getByRole('heading', { name: 'Your shopping bag' }));
+  fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'guest@example.test' } });
+  assert.equal(lookups, 0);
+  fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Test' } });
+  fireEvent.change(screen.getByLabelText('Last name'), { target: { value: 'Customer' } });
+  assert.equal(screen.queryByRole('button',{name:'Place order'}),null);
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'A-strong-password' } });
+  fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'A-strong-password' } });
+  await waitFor(() => assert.equal(screen.getByRole('button', { name: 'Create account' }).disabled, false));
+  fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+  assert.ok(await screen.findByRole('heading', { name: 'Checkout' }));
+  assert.ok(await screen.findByText('£3.75'));
+  assert.equal(lookups, 1);
 });
 test('real API failure remains an error instead of displaying demo products',async()=>{
   const apiFactory=()=>({me:async()=>demoUser('super_admin'),list:async()=>{throw new ApiError(503);}});
   mount('/app/products',false,apiFactory);
   assert.ok(await screen.findByRole('alert'));assert.equal(screen.queryByText('WHITE HANGING HEART T-LIGHT HOLDER'),null);
 });
-test('live checkout submits delivery details and card choice for the signed-in customer', async () => {
+test('guest sign-in preserves the bag and live checkout submits delivery details and card choice for the signed-in customer', async () => {
   const requests = [];
   const apiFactory = () => ({
-    me: async () => demoUser('customer'),
+    me: async () => { throw new ApiError(401); },
+    login: async () => demoUser('customer'),
     detail: async () => ({ product_id: 444, stock_code: 'TEST', description: 'Test product', current_price: '7.77', is_active: true }),
     placeOrder: async body => {
       requests.push(body);
@@ -129,7 +157,12 @@ test('live checkout submits delivery details and card choice for the signed-in c
   mount('/store/products/444', false, apiFactory);
   fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
   fireEvent.click(screen.getByRole('link', { name: 'View bag' }));
-  fireEvent.click(screen.getByRole('link', { name: 'Review checkout' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Already have an account? Sign in' }));
+  fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'guest@example.test' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'A-strong-password' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in', exact: true }));
+  await screen.findByRole('heading', { name: 'Checkout' });
+  assert.ok(screen.getByRole('heading', { name: 'Your shopping bag' }));
   const fields = {
     'First name': 'Test', 'Last name': 'Recipient', 'Delivery courier (test)': 'mali',
     'Street address': '1 Test Street', City: 'Test City', 'Postal code': '10000',
@@ -148,6 +181,8 @@ test('live checkout submits delivery details and card choice for the signed-in c
   fireEvent.click(screen.getByLabelText('Use this delivery address'));
   fireEvent.click(screen.getByRole('button', { name: 'Place order' }));
   assert.ok(await screen.findByText('Order #42 · Customer #9'));
+  assert.ok(screen.getByRole('heading', { name: 'Your shopping bag' }));
+  assert.ok(screen.getByRole('heading', { name: 'Order placed' }));
   assert.ok(screen.getByText('Test courier · Posta Mali'));
   assert.equal(requests.length, 1);
   const { request_id, ...body } = requests[0];
@@ -159,6 +194,33 @@ test('live checkout submits delivery details and card choice for the signed-in c
     delivery: { first_name: 'Test', last_name: 'Recipient', courier: 'mali' },
   });
 });
+test('my order history shows the saved status and opens the matching order details', async () => {
+  const order = { order_id: '42', user_id: '9', status: 'shipped', total: '5.00',
+    created_at: '2026-11-28T12:00:00Z' };
+  const apiFactory = () => ({
+    me: async () => demoUser('customer'),
+    list: async resource => {
+      assert.equal(resource, 'my/orders');
+      return { items: [order], total: 1 };
+    },
+    detail: async (resource, id) => {
+      assert.equal(resource, 'my/orders');
+      assert.equal(id, '42');
+      return { ...order, address: '1 Test Street', city: 'Pristina', postal_code: '10000',
+        delivery_latitude: 42.66, delivery_longitude: 21.16,
+        country: 'Kosovo', phone: '+383 44123456', payment_method: 'cash',
+        items: [{ product_id: 2, description: 'Test product', quantity: 2, unit_price: '2.50' }] };
+    },
+  });
+  mount('/store/orders', false, apiFactory);
+  assert.ok(await screen.findByText('Shipped'));
+  fireEvent.click(screen.getByRole('link', { name: 'View order' }));
+  assert.ok(await screen.findByText('Test product'));
+  assert.ok(screen.getByText('1 Test Street, Pristina, 10000, Kosovo'));
+  assert.equal(new URL(screen.getByRole('link', { name: 'View delivery location in Google Maps' }).href)
+    .searchParams.get('query'), '42.66,21.16');
+});
+
 test('real customer catalog uses only the dedicated read-only catalog and API prices',async()=>{
   const resources=[];
   const apiFactory=()=>({me:async()=>demoUser('customer'),list:async(resource)=>{
@@ -173,7 +235,7 @@ test('real customer catalog uses only the dedicated read-only catalog and API pr
 test('real customer invoices use own-invoice endpoint only',async()=>{
   const resources=[];
   const apiFactory=()=>({me:async()=>demoUser('customer'),list:async resource=>{resources.push(resource);return {items:[],total:0,page:1,page_size:12};}});
-  mount('/store/orders',false,apiFactory);
+  mount('/store/invoices',false,apiFactory);
   assert.ok(await screen.findByText('No linked invoices'));assert.deepEqual(resources,['my/invoices']);
 });
 test('direct restricted route denies read-only user without requesting users',async()=>{

@@ -16,6 +16,7 @@ def validate_query(request: Request):
 
 
 router = APIRouter(prefix='/api', dependencies=[Depends(get_current_user), Depends(validate_query)])
+public_catalog = APIRouter(prefix='/api/public', dependencies=[Depends(validate_query)])
 PRODUCT_READ = Depends(require_permission('products:read'))
 CATALOG_READ = Depends(require_permission('catalog:read'))
 CUSTOMER_STAFF = Depends(require_permission('customers:read'))
@@ -72,6 +73,16 @@ def catalog_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARC
             description='Read one catalog product. Does not expose customer, invoice or credential data.')
 def catalog_product(product_id: ID, db: DB):
     return product(product_id, db)
+
+
+@public_catalog.get('/products', response_model=Page[Product])
+def public_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
+    return catalog_products(db, page, page_size, search)
+
+
+@public_catalog.get('/products/{product_id}', response_model=Product)
+def public_product(product_id: ID, db: DB):
+    return catalog_product(product_id, db)
 
 
 @router.get('/customers', response_model=Page[Customer], dependencies=[CUSTOMER_STAFF])

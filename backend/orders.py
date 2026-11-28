@@ -1,23 +1,37 @@
 """Checkout for authenticated customer accounts."""
+from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import auth, neon_runtime
 from .account_database import account_connection
 from .database import DatabaseAccessError
-from .order_email import send_order_confirmation
+from .order_email import send_order_confirmation, send_order_status
+from .schemas import Page
 
 router = APIRouter(prefix='/api/my/orders', tags=['orders'],
                    dependencies=[Depends(auth.same_origin)])
 DeliveryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 RecipientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Courier = Literal['lumi', 'mali', 'ylli']
+OrderStatus = Literal['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled']
+OrderID = Annotated[int, Path(ge=1, le=9223372036854775807)]
+staff_router = APIRouter(prefix='/api/staff/orders', tags=['orders'],
+                         dependencies=[Depends(auth.same_origin), Depends(auth.require_roles('super_admin'))])
+TRANSITIONS = {
+    'pending': {'confirmed', 'cancelled'},
+    'confirmed': {'processing', 'cancelled'},
+    'processing': {'shipped', 'cancelled'},
+    'shipped': {'delivered'},
+    'delivered': set(),
+    'cancelled': set(),
+}
 
 
 class DeliveryDetails(BaseModel):
@@ -34,6 +48,12 @@ class OrderItem(BaseModel):
     unit_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
 
 
+class DeliveryLocation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+
+
 class CheckoutRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     request_id: UUID
@@ -45,6 +65,7 @@ class CheckoutRequest(BaseModel):
     payment_method: Literal['cash', 'card']
     items: list[OrderItem] = Field(min_length=1, max_length=100)
     delivery: DeliveryDetails | None = None
+    location: DeliveryLocation | None = None
 
     @model_validator(mode='after')
     def unique_products(self):
@@ -59,6 +80,100 @@ class OrderReceipt(BaseModel):
     payment_method: Literal['cash', 'card']
     total: Decimal
     courier: Courier | None = None
+
+
+class OrderSummary(BaseModel):
+    order_id: str
+    user_id: str
+    total: Decimal
+    status: OrderStatus
+    created_at: datetime
+
+    @model_validator(mode='before')
+    @classmethod
+    def stringify_ids(cls, row):
+        return {**row, 'order_id': str(row['order_id']), 'user_id': str(row['user_id'])}
+
+
+class PurchasedItem(OrderItem):
+    stock_code: str
+    description: str | None
+
+
+class OrderDetail(OrderSummary):
+    payment_method: Literal['cash', 'card']
+    address: str
+    city: str
+    postal_code: str
+    country: str
+    phone: str
+    items: list[PurchasedItem]
+    recipient_first_name: str | None
+    recipient_last_name: str | None
+    courier: Courier | None
+    delivery_latitude: float | None
+    delivery_longitude: float | None
+
+
+class StatusChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    status: OrderStatus
+
+
+SUMMARY_COLUMNS = 'order_id, user_id, total, status, created_at'
+DETAIL_COLUMNS = SUMMARY_COLUMNS + (', payment_method, address, city, postal_code, country, phone, '
+                                    'items, recipient_first_name, recipient_last_name, courier, '
+                                    'delivery_latitude, delivery_longitude')
+
+
+def order_history(page, page_size, user_id=None):
+    where, params = (' WHERE user_id=%s', (user_id,)) if user_id is not None else ('', ())
+    with account_connection() as db:
+        total = db.execute('SELECT count(*) AS total FROM public.customer_orders' + where, params).fetchone()['total']
+        rows = db.execute('SELECT ' + SUMMARY_COLUMNS + ' FROM public.customer_orders' + where +
+                          ' ORDER BY order_id DESC LIMIT %s OFFSET %s',
+                          (*params, page_size, (page - 1) * page_size)).fetchall()
+    return dict(items=rows, total=total, page=page, page_size=page_size)
+
+
+@router.get('', response_model=Page[OrderSummary])
+def my_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100),
+              customer=Depends(auth.require_roles('customer'))):
+    return order_history(page, page_size, customer['user_id'])
+
+
+@router.get('/{order_id}', response_model=OrderDetail)
+def my_order(order_id: OrderID, customer=Depends(auth.require_roles('customer'))):
+    with account_connection() as db:
+        row = db.execute('SELECT ' + DETAIL_COLUMNS +
+                         ' FROM public.customer_orders WHERE order_id=%s AND user_id=%s',
+                         (order_id, customer['user_id'])).fetchone()
+    if row is None:
+        raise HTTPException(404, 'Order not found.')
+    return row
+
+
+@staff_router.get('', response_model=Page[OrderSummary])
+def staff_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100)):
+    return order_history(page, page_size)
+
+
+@staff_router.patch('/{order_id}/status', response_model=OrderSummary)
+def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTasks):
+    with account_connection() as db:
+        row = db.execute('SELECT ' + SUMMARY_COLUMNS +
+                         ' FROM public.customer_orders WHERE order_id=%s FOR UPDATE', (order_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, 'Order not found.')
+        if row['status'] == payload.status:
+            return row
+        if payload.status not in TRANSITIONS[row['status']]:
+            raise HTTPException(409, 'Order status cannot transition to this value.')
+        updated = db.execute('UPDATE public.customer_orders SET status=%s WHERE order_id=%s RETURNING ' +
+                             SUMMARY_COLUMNS, (payload.status, order_id)).fetchone()
+        recipient = db.execute('SELECT email FROM public.users WHERE user_id=%s', (row['user_id'],)).fetchone()
+    tasks.add_task(send_order_status, recipient['email'], order_id, payload.status)
+    return updated
 
 
 def find_order(db, user_id, request_id):
@@ -92,6 +207,10 @@ def save_order(db, user_id, payload):
         extra_values = ', %s, %s, %s' if delivery else ''
         if delivery:
             values += (delivery.first_name, delivery.last_name, delivery.courier)
+        if payload.location:
+            extra_columns += ', delivery_latitude, delivery_longitude'
+            extra_values += ', %s, %s'
+            values += (payload.location.latitude, payload.location.longitude)
         order = db.execute(f'''INSERT INTO public.customer_orders
             (user_id, request_id, request_hash, address, city, postal_code, country, phone,
              payment_method, items, total{extra_columns})

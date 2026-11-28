@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 WRITER_ROLE = 'retail_account_writer'
 ORDER_INSERT_COLUMNS = {'user_id', 'request_id', 'request_hash', 'address', 'city',
                         'postal_code', 'country', 'phone', 'payment_method', 'items', 'total'}
-DELIVERY_INSERT_COLUMNS = {'recipient_first_name', 'recipient_last_name', 'courier'}
+DELIVERY_INSERT_COLUMNS = {'recipient_first_name', 'recipient_last_name', 'courier',
+                           'delivery_latitude', 'delivery_longitude'}
 
 
 def account_settings():
@@ -59,10 +60,14 @@ def verify_writer(db, kwargs):
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
     }
     allowed_update = {'users': {'password_hash','credential_version'}, 'password_reset_tokens': {'consumed_at'}}
+    # Profile grants are introduced by migration 004.
+    profile_columns = {'first_name', 'last_name'}
+    if any(row['relname'] == 'users' and row['attname'] in profile_columns and row['upd'] for row in columns):
+        allowed_update['users'] |= profile_columns
     if any(row['relname'] == 'customer_orders' for row in columns):
         delivery_columns = {row['attname'] for row in columns if row['relname'] == 'customer_orders'}
         allowed_insert['customer_orders'] = ORDER_INSERT_COLUMNS | (DELIVERY_INSERT_COLUMNS & delivery_columns)
-        allowed_update['customer_orders'] = set()
+        allowed_update['customer_orders'] = {'status'} & delivery_columns
     for table in allowed_insert:
         if {r['attname'] for r in columns if r['relname']==table and r['ins']} != allowed_insert[table]:
             raise DatabaseAccessError('Account writer column grants rejected.')

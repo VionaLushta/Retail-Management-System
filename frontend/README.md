@@ -55,11 +55,9 @@ The existing **payment_admin is not an expense role**. It receives only the
 supported staff invoice workspace. Customer information remains withheld by the
 backend; existing permissions are not expanded.
 
-The storefront uses authenticated GET `/api/catalog/products` and
-`/api/catalog/products/{id}`. These new read-only catalog routes return existing
-Product fields only. Existing staff endpoints remain separately protected;
-customers still cannot read staff customer/invoice records. The payment_admin
-role is unchanged and has no standalone catalog permission.
+Guests use `/api/public/products` and `/api/public/products/{id}`. Signed-in
+customers use the authenticated catalog. Both return product fields only.
+Guest checkout redirects to sign-in and preserves the bag during the navigation.
 
 Preview mode includes all 4,070 distinct StockCodes from the supplied Online Retail.xlsx,
 with the first positive historical row price per StockCode and a source-row number.
@@ -77,14 +75,18 @@ of manufacture is unavailable. Source Country is a transaction/customer location
 not product origin. Flags and product descriptions do not prove manufacture origin.
 
 Signed-in customers enter the recipient name, delivery address and phone number.
-They can open the address in Google Maps and confirm the delivery address in
-checkout. Posta Lumi, Posta Mali and Posta Ylli are test couriers. Customers
-choose cash or card on delivery. Checkout requires the protected Neon backend,
+They can look up the address in Google Maps or use browser location permission
+to open their current position as a pin. Orders store the typed delivery address.
+The pin is available in the current checkout and confirmation. Posta Lumi,
+Posta Mali and Posta Ylli are test couriers. Customers choose cash or card on
+delivery. Live checkout requires the protected Neon backend,
 configured account writer and migrations
-[`002_customer_orders.sql`](../database/migrations/002_customer_orders.sql) and
-[`003_order_delivery_details.sql`](../database/migrations/003_order_delivery_details.sql).
-The customer ID in the confirmation is the generated account ID. Demo checkout
-remains a preview. The invoice page continues to show linked historical invoices.
+[`002_customer_orders.sql`](../database/migrations/002_customer_orders.sql)
+through [`004_order_status_and_profile.sql`](../database/migrations/004_order_status_and_profile.sql).
+My Account lets customers edit their names and view their own order history.
+Super Admin manages statuses under Orders. The demo catalog supports browsing
+and preview bags. Placing orders requires real sign-in. SMTP account and order
+notifications use the backend's Gmail configuration in `backend/.env`.
 
 ## Existing API wiring
 

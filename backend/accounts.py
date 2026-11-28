@@ -13,7 +13,7 @@ from psycopg.errors import UniqueViolation
 
 from . import auth
 from .account_database import account_connection, account_settings
-from .account_schemas import (RegisterRequest, StaffAccountRequest, EmailRequest,
+from .account_schemas import (RegisterRequest, StaffAccountRequest, EmailRequest, ProfileRequest,
                               ChangePasswordRequest, ResetPasswordRequest)
 from .email_service import notify_account_event, notify_reset_link
 from .schemas import AuthUser
@@ -154,6 +154,18 @@ def reset_password(raw_token, new):
         invalidate_tokens(db, user['user_id'], now)
     auth.revoke_user_sessions(user['user_id'])
     return user
+
+
+@router.patch('/me', response_model=AuthUser)
+def edit_profile(payload: ProfileRequest, user=Depends(auth.get_current_user)):
+    with account_connection() as db:
+        updated = db.execute('''UPDATE public.users SET first_name=%s, last_name=%s
+            WHERE user_id=%s AND is_active
+            RETURNING user_id,first_name,last_name,email,role,is_active''',
+            (payload.first_name, payload.last_name, user['user_id'])).fetchone()
+    if updated is None:
+        raise HTTPException(401, 'Account unavailable.')
+    return updated
 
 
 @router.post('/register', response_model=AuthUser, status_code=201)

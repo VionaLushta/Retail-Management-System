@@ -37,3 +37,77 @@
   margin: 0;
   accent-color: #2f5a50;
 }
+
+.bag-checkout {
+  min-width: 0;
+}
+
+.bag-checkout:has(.inline-checkout) .order-summary {
+  position: static;
+}
+
+.inline-checkout {
+  margin-top: 18px;
+}
+
+.inline-checkout > h2 {
+  margin: 0 0 12px;
+}
+
+.bag-account {
+  margin-top: 20px;
+  padding-top: 19px;
+  border-top: 1px solid #e0e8df;
+}
+
+.bag-account fieldset,
+.inline-checkout fieldset {
+  min-inline-size: 0;
+}
+
+.bag-account legend {
+  padding: 0;
+  margin-bottom: 16px;
+  color: #294d42;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.bag-account .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.bag-account label {
+  min-width: 0;
+  gap: 6px;
+  margin-bottom: 13px;
+  font-size: 12px;
+}
+
+.bag-account input,
+.inline-checkout input:not([type='checkbox']),
+.inline-checkout select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bag-account-hint {
+  margin: -7px 0 13px;
+  color: #586b61;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.bag-account-switch {
+  display: block;
+  margin: 13px auto 0;
+  text-align: center;
+}
+
+@media (max-width: 380px) {
+  .bag-account .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
