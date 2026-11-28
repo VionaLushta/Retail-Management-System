@@ -154,10 +154,14 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(self.cleanup()['connection_close_confirmed'])
         self.assertFalse(self.cleanup()['forced_termination'])
     def test_timeout_forces_unresponsive_worker_and_preserves_partial_progress(self):
+        deadline = 4
         started = time.monotonic()
         with self.assertRaisesRegex(fp.PreflightError, 'PREFLIGHT_TIMEOUT'):
-            self.execute('hang')
-        self.assertLess(time.monotonic()-started, 9)
+            self.execute('hang', deadline=deadline)
+        # The real subprocess can reach all three bounded cleanup steps.
+        # Allow for Windows scheduling and flushing the diagnostic files.
+        cleanup_budget = fp.CANCEL_SECONDS + fp.TERMINATE_SECONDS + fp.KILL_SECONDS
+        self.assertLess(time.monotonic() - started, deadline + cleanup_budget + 3)
         self.assertTrue(self.cleanup()['worker_stopped'])
         self.assertTrue(self.cleanup()['forced_termination'])
         self.assertFalse(self.cleanup()['connection_close_confirmed'])

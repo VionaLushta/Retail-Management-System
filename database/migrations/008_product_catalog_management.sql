@@ -11,6 +11,5 @@ GRANT SELECT (catalog_revision) ON public.products TO retail_account_writer;
 GRANT INSERT (stock_code, description, unit_price) ON public.products TO retail_account_writer;
 GRANT UPDATE (stock_code, description, unit_price, is_active, catalog_revision)
     ON public.products TO retail_account_writer;
-GRANT USAGE ON SEQUENCE public.products_product_id_seq TO retail_account_writer;
 
 COMMIT;
