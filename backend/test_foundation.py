@@ -196,11 +196,13 @@ class PermissionTests(unittest.TestCase):
                 for role in ('super_admin', 'supervisor'):
                     user['role'] = role
                     self.assertEqual(client.get('/api/invoices/1').json()['customer']['customer_id'], 1)
-                # Capability definitions must not create any business write endpoints.
-                for resource in ('products', 'customers', 'invoices'):
+                # Customer and invoice routes remain read-only.
+                for resource in ('customers', 'invoices'):
                     self.assertEqual(client.post('/api/' + resource).status_code, 405)
                     for method in ('POST', 'PUT', 'PATCH', 'DELETE'):
                         self.assertEqual(client.request(method, '/api/' + resource + '/1').status_code, 405)
+                self.assertEqual(client.post('/api/products', json={}).status_code, 403)
+                self.assertEqual(client.patch('/api/products/1', json={}).status_code, 403)
                 self.assertEqual(client.patch('/api/inventory/1', json={
                     'expected_quantity': 0, 'stock_quantity': 1,
                 }).status_code, 403)

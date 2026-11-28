@@ -1,8 +1,8 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Generic, TypeVar
+from typing import Annotated, Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 
 class Product(BaseModel):
@@ -11,6 +11,38 @@ class Product(BaseModel):
     description: str | None
     current_price: Decimal
     is_active: bool
+
+
+class ProductDetail(Product):
+    catalog_revision: str | None = None
+
+
+class ProductInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    stock_code: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60,
+                                                 pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]*$')]
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    current_price: Decimal = Field(ge=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
+
+    @field_validator('description')
+    @classmethod
+    def valid_description(cls, value):
+        if '\x00' in value:
+            raise ValueError('Description contains a NUL character.')
+        return value
+
+
+class ProductRevision(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    expected_revision: Annotated[str, StringConstraints(pattern=r'^(0|[1-9][0-9]{0,18})$')]
+
+
+class ProductEdit(ProductInput, ProductRevision):
+    pass
+
+
+class ProductStatus(ProductRevision):
+    is_active: bool = Field(strict=True)
 
 
 class StockProduct(Product):

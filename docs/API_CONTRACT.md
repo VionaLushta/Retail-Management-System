@@ -28,7 +28,10 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/auth/forgot-password` | POST | 202 generic message | Background one-use reset-link request |
 | `/api/auth/reset-password` | POST | 200 message | Consume unexpired token once; sessions revoked |
 | `/api/products` | GET | 200 Page<Product> | Product listing |
-| `/api/products/{product_id}` | GET | 200 Product | One product |
+| `/api/products/{product_id}` | GET | 200 ProductDetail | One product, including the catalog revision when installed |
+| `/api/products` | POST | 201 ProductDetail | Super Admin creates an inactive product with zero stock |
+| `/api/products/{product_id}` | PATCH | 200 ProductDetail | Super Admin updates stock code, description and current price |
+| `/api/products/{product_id}/status` | PATCH | 200 ProductDetail | Super Admin deactivates or reactivates a product without deleting it |
 | `/api/catalog/products` | GET | 200 Page<StockProduct> | Authenticated customer/staff read-only catalog |
 | `/api/catalog/products/{product_id}` | GET | 200 StockProduct | One catalog product; product fields only |
 | `/api/customers` | GET | 200 Page<Customer> | Customer listing |
@@ -72,6 +75,14 @@ details and does not confirm payment. Catalog availability checks active status,
 a positive price, and tracked quantity when the inventory migration is present.
 Codes D and POST are excluded from checkout. Staff order lists accept
 `status`, `sort`, `direction` and pagination.
+
+Catalog writes require [008_product_catalog_management.sql](../database/migrations/008_product_catalog_management.sql).
+Stock codes keep the existing case-sensitive uniqueness rule. A duplicate returns
+`409`. Edit and status requests require the string `expected_revision` from the
+latest staff detail response. A stale revision returns `412`. Catalog mutations do
+not change stock or historical line prices. The products table has no category
+field. Public and authenticated storefront catalogs only return available
+products. The legacy `available_only` query parameter remains accepted.
 
 Inventory writes and order stock reservations require
 [007_product_inventory.sql](../database/migrations/007_product_inventory.sql).

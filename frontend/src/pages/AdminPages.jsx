@@ -4,11 +4,12 @@ import { ArrowUpRight, Package, Users, Receipt, PoundSterling, Plus, Search, Dow
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, Bars, DataTable, Empty, Modal, PageHeading, Pagination, ProductArt, ResourceState, Stat } from '../components/UI';
-import { allowed, money, pence, roles, unavailable } from '../services/policy';
+import { money, pence, roles, unavailable } from '../services/policy';
 import { provenance } from '../services/product-images';
 import { products, customers, invoices, expenses } from '../demo/fixtures';
 import TeamAccountDialog, { teamRoles } from './TeamAccountDialog';
 import LiveFinance from './LiveFinance';
+import ProductDialog from './ProductDialog';
 
 const names = row => [row.first_name, row.last_name].filter(Boolean).join(' ') || 'Name not provided';
 function sum(rows, key) { return rows.reduce((total, row) => total + pence(row[key]), 0) / 100; }
@@ -91,7 +92,10 @@ export function TeamAccounts() {
 }
 
 export function RecordList({ resource, selectedId }) {
-  const { user } = useApp();
+  const { user, demo } = useApp();
+  const manageProducts = resource === 'products' && user.role === 'super_admin' && !demo;
+  const [creatingProduct, setCreatingProduct] = useState(false);
+  const [createdProduct, setCreatedProduct] = useState(null);
   const explorer = user.role === 'supervisor';
   const detailPanel = useRef(null);
   useEffect(() => {
@@ -137,7 +141,15 @@ export function RecordList({ resource, selectedId }) {
     { key:'total', label:'Total', sortable:true, render:row => money(row.total) },
   ];
   return <>
-    <PageHeading title={title}/>
+    <PageHeading title={title} action={manageProducts &&
+      <button className="button primary" onClick={() => setCreatingProduct(true)}><Plus size={17}/> Create product</button>}/>
+    {createdProduct && <p className="success-box" role="status">Product created as inactive.{' '}
+      <Link to={`/app/products/${createdProduct.product_id}`}>View created product</Link></p>}
+    {creatingProduct && <ProductDialog mode="create" onClose={() => setCreatingProduct(false)} onSaved={row => {
+      setCreatingProduct(false);
+      setCreatedProduct(row);
+      state.retry();
+    }}/>}
     <div className={explorer ? 'records-explorer-grid' : undefined}>
     <section className="panel records-panel">
       <div className="table-toolbar">
@@ -237,12 +249,30 @@ export function RecordDetail({ resource }) {
   const { user, demo } = useApp();
   const state = useResource(resource, { id });
   const row = state.data;
+  const manageProduct = resource === 'products' && user.role === 'super_admin' && !demo;
+  const [dialog, setDialog] = useState(null);
+  const [notice, setNotice] = useState('');
   return <>
     <Link className="back-link" to={`/app/${resource}`}><ArrowLeft size={16}/> Back to {resource}</Link>
+    {notice && <p className="success-box" role="status">{notice}</p>}
     <ResourceState state={state}>{row && <>
       <PageHeading title={recordTitle(resource, row)}
-        action={resource === 'products' && allowed(user.role, 'inventory') &&
-          <Link className="button secondary" to="/app/inventory">Manage stock</Link>}/>
+        action={manageProduct && <div className="button-group">
+          <Link className="button secondary" to="/app/inventory">Manage stock</Link>
+          <button className="button secondary" disabled={row.catalog_revision == null}
+            onClick={() => setDialog('edit')}>Edit product</button>
+          <button className="button secondary" disabled={row.catalog_revision == null}
+            onClick={() => setDialog('status')}>{row.is_active ? 'Deactivate' : 'Reactivate'} product</button>
+        </div>}/>
+      {manageProduct && row.catalog_revision == null && <p className="notice">Product editing requires the catalog migration.</p>}
+      {dialog && <ProductDialog mode={dialog} product={row} onClose={() => {
+        setDialog(null);
+        state.retry();
+      }} onSaved={(_, message) => {
+        setDialog(null);
+        setNotice(message);
+        state.retry();
+      }}/>}
       <section className="panel detail-panel"><RecordFields resource={resource} row={row}/></section>
     </>}</ResourceState>
   </>;

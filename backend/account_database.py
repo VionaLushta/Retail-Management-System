@@ -56,7 +56,9 @@ def verify_writer(db, kwargs):
             AND c.relkind IN ('r','p','v','m','f') AND
             (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
-             OR has_any_column_privilege(current_user,c.oid,'INSERT,REFERENCES')
+             OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
+             OR (NOT (n.nspname='public' AND c.relname='products') AND
+                 has_any_column_privilege(current_user,c.oid,'INSERT'))
              OR (NOT (n.nspname='public' AND c.relname='products') AND
                  has_any_column_privilege(current_user,c.oid,'UPDATE')))) AS unrelated_writes
         , EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -73,10 +75,6 @@ def verify_writer(db, kwargs):
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
         WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','expenses')''').fetchall()
-    product_updates = {row['attname'] for row in columns if row['relname'] == 'products' and row['upd']}
-    stock_columns = {row['attname'] for row in columns if row['relname'] == 'products'}
-    if product_updates != ({'stock_quantity'} & stock_columns):
-        raise DatabaseAccessError('Inventory writer column grants rejected.')
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
@@ -93,6 +91,13 @@ def verify_writer(db, kwargs):
     if any(row['relname'] == 'expenses' for row in columns):
         allowed_insert['expenses'] = EXPENSE_INSERT_COLUMNS
         allowed_update['expenses'] = EXPENSE_INSERT_COLUMNS | {'cancelled_at'}
+    product_columns = {row['attname'] for row in columns if row['relname'] == 'products'}
+    if product_columns:
+        catalog_writes = 'catalog_revision' in product_columns
+        allowed_insert['products'] = {'stock_code', 'description', 'unit_price'} if catalog_writes else set()
+        allowed_update['products'] = {'stock_quantity'} & product_columns
+        if catalog_writes:
+            allowed_update['products'] |= allowed_insert['products'] | {'is_active', 'catalog_revision'}
     for table in allowed_insert:
         if {r['attname'] for r in columns if r['relname']==table and r['ins']} != allowed_insert[table]:
             raise DatabaseAccessError('Account writer column grants rejected.')

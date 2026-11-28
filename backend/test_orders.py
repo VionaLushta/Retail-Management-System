@@ -25,13 +25,14 @@ class OrderTests(TestCase):
 
     def test_saves_catalog_prices_and_replays_original_receipt(self):
         stored = {}
+        catalog_price = Decimal('2.50')
 
         def execute(sql, params):
             if 'SELECT order_id' in sql:
                 return Mock(fetchone=lambda: stored or None)
             if 'FROM public.products' in sql:
                 return Mock(fetchall=lambda: [
-                    dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50')),
+                    dict(product_id=2, stock_code='T2', description='Fixture', unit_price=catalog_price),
                 ])
             stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
             self.assertEqual(params[9].obj[0]['unit_price'], '2.50')
@@ -43,7 +44,9 @@ class OrderTests(TestCase):
         self.assertEqual((receipt.order_id, receipt.customer_id, receipt.total), ('9', '12', Decimal('7.50')))
         self.assertEqual(receipt.courier, 'ylli')
         self.assertEqual(len(items), 1)
+        catalog_price = Decimal('3.25')
         self.assertEqual(save_order(self.db, 12, self.payload), (receipt, None))
+        self.assertEqual(items[0]['unit_price'], '2.50')
         self.assertEqual(self.db.execute.call_count, 4)
         with self.assertRaises(HTTPException) as failure:
             save_order(self.db, 12, self.payload.model_copy(update={'payment_method': 'cash'}))

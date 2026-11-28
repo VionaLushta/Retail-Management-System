@@ -35,6 +35,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       throw new ApiError(0);
     } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort); }
   }
+  function productPath(id) {
+    if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+    return `/products/${id}`;
+  }
   function teamPath(id) {
     if (!/^\d+$/.test(String(id))) throw new ApiError(404);
     return `/auth/accounts/${id}`;
@@ -73,6 +77,9 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
     changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
     logout: () => request('/auth/logout', { method: 'POST' }),
+    createProduct: body => request('/products', { method: 'POST', body }),
+    updateProduct: (id, body) => request(productPath(id), { method: 'PATCH', body }),
+    setProductStatus: (id, body) => request(productPath(id) + '/status', { method: 'PATCH', body }),
     updateStock: (id, expectedQuantity, stockQuantity) => request(`/inventory/${id}`, {
       method: 'PATCH', body: { expected_quantity: expectedQuantity, stock_quantity: stockQuantity },
     }),

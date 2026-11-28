@@ -15,7 +15,7 @@ class Rows:
 
 
 class FixtureDB:
-    def __init__(self, *, include_invoices=True):
+    def __init__(self, *, include_invoices=True, writable_catalog=False):
         self.connection = sqlite3.connect(':memory:', check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self.connection.create_function(
@@ -26,7 +26,7 @@ class FixtureDB:
             ),
         )
         self.connection.executescript("""
-            CREATE TABLE products(product_id INTEGER,stock_code TEXT,description TEXT,unit_price NUMERIC,is_active BOOLEAN);
+            CREATE TABLE products(product_id INTEGER PRIMARY KEY,stock_code TEXT,description TEXT,unit_price NUMERIC,is_active BOOLEAN DEFAULT FALSE);
             CREATE TABLE customers(customer_id INTEGER,source_customer_id TEXT,first_name TEXT,last_name TEXT,email TEXT,phone TEXT,country TEXT,user_id INTEGER);
             CREATE TABLE invoices(invoice_id INTEGER,invoice_no TEXT,invoice_date TEXT,customer_id INTEGER);
             CREATE TABLE invoice_items(invoice_item_id INTEGER,invoice_id INTEGER,product_id INTEGER,quantity INTEGER,unit_price NUMERIC);
@@ -51,18 +51,33 @@ class FixtureDB:
         for i, product in enumerate(list(range(4,58)) + list(range(4,8)), start=4):
             lines.append((i,4,product,1,'15.28' if i==57 else '4.00'))
         self.connection.executemany('INSERT INTO invoice_items VALUES (?,?,?,?,?)', lines if include_invoices else [])
+        self.writable_catalog = writable_catalog
+        if writable_catalog:
+            self.connection.executescript('''
+                CREATE UNIQUE INDEX products_stock_code_key ON products(stock_code);
+                ALTER TABLE products ADD COLUMN catalog_revision INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE products ADD COLUMN stock_quantity INTEGER NOT NULL DEFAULT 0;
+                UPDATE products SET stock_quantity=6 WHERE product_id=3;
+            ''')
         self.connection.commit()
-        self.connection.execute('PRAGMA query_only=ON')
+        if not writable_catalog:
+            self.connection.execute('PRAGMA query_only=ON')
 
     def snapshot(self): return self.connection.serialize()
     def close(self): self.connection.close()
 
     def execute(self, query, params=()):
         query = query if isinstance(query, str) else query.as_string()
-        if not query.lstrip().upper().startswith('SELECT '):
-            raise AssertionError('Fixture accepts SELECT only')
+        command = query.lstrip().upper()
+        if not (command.startswith('SELECT ') or self.writable_catalog and
+                command.startswith(('INSERT INTO PUBLIC.PRODUCTS ', 'UPDATE PUBLIC.PRODUCTS '))):
+            raise AssertionError('Fixture accepts SELECT and explicitly enabled catalog mutations only')
         query = query.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
-        query = query.replace("(to_jsonb(products)->>'stock_quantity')::bigint", 'NULL')
+        stock = 'stock_quantity' if self.writable_catalog else 'NULL'
+        revision = 'CAST(catalog_revision AS TEXT)' if self.writable_catalog else 'NULL'
+        query = query.replace("(to_jsonb(products)->>'stock_quantity')::bigint", stock)
+        query = query.replace("to_jsonb(products)->>'catalog_revision'", revision)
+        query = query.replace('catalog_revision::text', revision)
         values = []
         # Expand PostgreSQL array parameters only in test SQL.
         parts = re.split(r'(=ANY\(%s\)|%s)', query)
@@ -75,7 +90,7 @@ class FixtureDB:
             elif part == '%s':
                 parts[i] = '?'
                 values.append(next(parameters))
-        cursor = self.connection.execute(''.join(parts), values)
+        cursor = self.connection.execute(''.join(parts), [str(v) if isinstance(v, Decimal) else v for v in values])
         result = []
         for raw in cursor.fetchall():
             row = dict(raw)

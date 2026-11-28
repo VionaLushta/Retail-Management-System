@@ -430,16 +430,93 @@ test('login error clears password and keeps sign-in usable',async()=>{
   fireEvent.click(await screen.findByRole('button',{name:'Sign in securely'}));
   assert.ok(await screen.findByRole('alert'));assert.equal(screen.getByLabelText('Password').value,'');
 });
-test('super admin product list omits unsupported record creation',async()=>{
+test('product creation is available to live Super Admin only',async()=>{
   mount('/app/products');
   await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');
-  assert.equal(screen.queryByRole('button',{name:'Add record'}),null);
+  assert.equal(screen.queryByRole('button',{name:'Create product'}),null);
   assert.equal(screen.queryByRole('link',{name:'Inventory'}),null);
   cleanup();
   mount('/app/products',false,()=>({
     me:async()=>demoUser('super_admin'), list:async()=>({items:[],total:0}),
   }));
   assert.ok(await screen.findByRole('link',{name:'Inventory'}));
+  assert.ok(screen.getByRole('button',{name:'Create product'}));
+  cleanup();
+  mount('/app/products',false,()=>({
+    me:async()=>demoUser('supervisor'), list:async()=>({items:[],total:0}),
+  }));
+  await screen.findByRole('navigation',{name:'Records navigation'});
+  assert.equal(screen.queryByRole('button',{name:'Create product'}),null);
+});
+
+test('live products can be created, edited and toggled with revision checks', async () => {
+  let product;
+  let duplicate = true;
+  let stale = true;
+  const apiFactory = () => ({
+    me: async () => demoUser('super_admin'),
+    list: async resource => {
+      assert.equal(resource, 'products');
+      return { items: product ? [product] : [], total: Number(Boolean(product)) };
+    },
+    detail: async (resource, id) => {
+      assert.equal(resource, 'products');
+      assert.equal(String(id), '700');
+      return product;
+    },
+    createProduct: async body => {
+      assert.deepEqual(body, {stock_code:'TEST-CATALOG', description:'Synthetic product', current_price:'5.50'});
+      if (duplicate) {
+        duplicate = false;
+        throw new ApiError(409);
+      }
+      return product = {...body, product_id:700, is_active:false, catalog_revision:'0'};
+    },
+    updateProduct: async (id, body) => {
+      assert.equal(id, 700);
+      assert.equal(body.expected_revision, product.catalog_revision);
+      if (stale) {
+        stale = false;
+        product = {...product, catalog_revision:'1'};
+        throw new ApiError(412);
+      }
+      const {expected_revision, ...values} = body;
+      return product = {...product, ...values, catalog_revision:'2'};
+    },
+    setProductStatus: async (id, body) => {
+      assert.equal(id, 700);
+      assert.equal(body.expected_revision, product.catalog_revision);
+      return product = {...product, is_active:body.is_active,
+        catalog_revision:String(Number(product.catalog_revision)+1)};
+    },
+  });
+  mount('/app/products',false,apiFactory);
+  fireEvent.click(await screen.findByRole('button',{name:'Create product'}));
+  for (const [label,value] of [['Stock code','TEST-CATALOG'],['Description','Synthetic product'],['Current price (GBP)','5.50']])
+    fireEvent.change(screen.getByLabelText(label),{target:{value}});
+  fireEvent.click(screen.getByRole('button',{name:'Save product'}));
+  await screen.findByText('This stock code is already in use.');
+  fireEvent.click(screen.getByRole('button',{name:'Save product'}));
+  fireEvent.click(await screen.findByRole('link',{name:'View created product'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit product'}));
+  fireEvent.change(screen.getByLabelText('Description'),{target:{value:'Edited fixture'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save product'}));
+  await screen.findByText(/Another update changed this product/);
+  fireEvent.click(screen.getByRole('button',{name:'Close',exact:true}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit product'}));
+  fireEvent.change(screen.getByLabelText('Description'),{target:{value:'Edited fixture'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save product'}));
+  await screen.findByRole('heading',{name:'Edited fixture'});
+  fireEvent.click(screen.getByRole('button',{name:'Reactivate product'}));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm reactivate'}));
+  await screen.findByText('Product reactivated.');
+  fireEvent.click(await screen.findByRole('button',{name:'Deactivate product'}));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm deactivate'}));
+  await screen.findByText('Product deactivated.');
+  cleanup();
+  mount('/app/products/700',false,apiFactory);
+  await screen.findByRole('heading',{name:'Edited fixture'});
+  assert.ok(screen.getByRole('button',{name:'Reactivate product'}));
 });
 test('responsive navigation exposes an accessible mobile control',()=>{
   mount();assert.ok(screen.getByRole('button',{name:'Open navigation'}));
