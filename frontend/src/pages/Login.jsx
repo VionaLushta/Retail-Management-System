@@ -64,7 +64,7 @@ function RoleSignIn({ choice, loading }) {
 }
 
 export default function Login() {
-  const { user, notice, loading } = useApp();
+  const { user, notice, loading, enterDemo } = useApp();
   const { role } = useParams();
   const choice = choices.find(item => item.slug === role);
   if (user) return <Navigate to={roles[user.role].home} replace/>;
@@ -86,6 +86,14 @@ export default function Login() {
             </Link>)}
           </div>
           <Link className="text-link" to="/forgot-password">Forgot password?</Link>
+          <details className="demo-preview">
+            <summary>Explore the isolated demo</summary>
+            <p>Source products and synthetic records. No database changes.</p>
+            <div className="demo-roles">
+              {['super_admin','supervisor','expense_demo','customer'].map(role => <button key={role}
+                type="button" onClick={() => enterDemo(role)}>{roles[role].title}</button>)}
+            </div>
+          </details>
         </>}
   </AuthLayout>;
 }

@@ -13,11 +13,15 @@ no role supplied in headers, query parameters or request JSON is trusted.
 
 | Endpoint | Method | Success | Meaning |
 | --- | --- | --- | --- |
+| `/api/ready` | GET | 200 `{"status":"ready"}` | Verify the restricted database connection and read schema without a session |
 | `/api/auth/login` | POST | 200 AuthUser + session cookie | Verify an existing active user |
 | `/api/auth/me` | GET | 200 AuthUser | Current active user |
 | `/api/auth/logout` | POST | 204, no body | Invalidate session; safe to repeat |
 | `/api/auth/register` | POST | 201 AuthUser | Public customer creation; separate opt-in writer |
 | `/api/auth/accounts` | POST | 201 AuthUser | Staff/customer creation; requires users:create |
+| `/api/auth/accounts` | GET | 200 Page<AuthUser> | Team listing, requires users:read |
+| `/api/auth/accounts/{user_id}` | PATCH | 200 AuthUser | Update or reactivate another account, requires users:update |
+| `/api/auth/accounts/{user_id}` | DELETE | 204 | Deactivate another account, requires users:delete |
 | `/api/auth/accounts/role` | PATCH | 200 AuthUser | Super Admin changes another account's role by email. An effective change revokes sessions and pending reset links. |
 | `/api/auth/change-password` | POST | 200 message | Authenticated self; current password required; sessions revoked |
 | `/api/auth/forgot-password` | POST | 202 generic message | Background one-use reset-link request |
@@ -39,6 +43,40 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/my/orders/{order_id}` | GET | 200 OrderDetail | Customer's own order detail |
 | `/api/staff/orders` | GET | 200 Page<OrderSummary> | Order list for Super Admin |
 | `/api/staff/orders/{order_id}/status` | PATCH | 200 OrderSummary | Advance or cancel an order as Super Admin |
+| `/api/my/orders/requests/{request_id}` | GET | 200 RecoveredOrder | Recover a receipt after an uncertain submission |
+| `/api/my/orders/quote` | POST | 200 list of quote items | Refresh current prices and availability without placing an order |
+| `/api/finance/report` | GET | 200 FinanceReport | Recorded orders and expenses, requires reports:read |
+| `/api/finance/expenses` | GET | 200 Page<Expense> | Expense listing for Super Admin |
+| `/api/finance/expenses` | POST | 201 Expense | Record an expense as Super Admin |
+| `/api/finance/expenses/{expense_id}` | PATCH | 200 Expense | Replace editable fields of an active expense |
+| `/api/finance/expenses/{expense_id}` | DELETE | 200 Expense | Cancel an active expense and retain its audit history |
+
+`GET /api/ready` returns `503 database_unavailable` if the read profile cannot
+connect or its required read schema or privileges are unavailable. It does
+not validate the optional account/order writer or SMTP.
+
+Team reads support `search`, `role`, `status`, `sort`, `direction` and
+pagination. Administrative products, customers and invoices support allowlisted
+sorts before pagination, and products support a catalog-status filter. Team
+updates require migration `004_team_management.sql`. Deactivation preserves
+linked records and invalidates sessions and outstanding reset tokens.
+
+Order history and recovery require [migration 005](../database/migrations/005_order_history.sql).
+Order details display the current fulfilment status, the saved line-price snapshot and
+the selected payment-on-delivery method. A recovered receipt omits delivery
+details and does not confirm payment. Catalog availability checks active status
+and a positive price. The schema has no stock quantity to reserve.
+
+Finance reports accept inclusive dates `start` and `end`, interpreted in UTC,
+and `group=day|month|year`. Without dates the range is the latest 30 UTC days.
+Reported order value is the total of recorded orders in the range, irrespective
+of payment. Customer and product counts are all-time counts. The report does not
+infer realized revenue or profit from orders. Expense-only totals exclude
+cancelled records, and are unavailable until
+[migration 006](../database/migrations/006_finance_expenses.sql) is applied.
+Expense updates and cancellation are audited in the same transaction, and
+cancelled records cannot be changed. Super Admin can include them with
+`status=cancelled` or `status=all` on the expense list route.
 
 Account lifecycle routes are documented in [Account security](ACCOUNT_SECURITY.md):
 registration, restricted staff creation, password change and one-use reset. They

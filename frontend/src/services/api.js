@@ -35,7 +35,12 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       throw new ApiError(0);
     } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort); }
   }
+  function teamPath(id) {
+    if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+    return `/auth/accounts/${id}`;
+  }
   return {
+    readiness: () => request('/ready'),
     me: () => request('/auth/me', { notifyOnUnauthorized: false }),
     async login(email, password) {
       try {
@@ -52,17 +57,36 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
       return request(`/staff/orders/${id}/status`, { method: 'PATCH', body: { status } });
     },
+    quoteOrder: items => request('/my/orders/quote', { method: 'POST', body: { items } }),
+    orderByRequest(id, { signal } = {}) {
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new ApiError(404);
+      return request(`/my/orders/requests/${id}`, { signal });
+    },
     createAccount: body => request('/auth/accounts', { method: 'POST', body }),
     changeAccountRole: body => request('/auth/accounts/role', { method: 'PATCH', body }),
+    updateTeamAccount: (id, body) => request(teamPath(id), { method: 'PATCH', body }),
+    deactivateTeamAccount: id => request(teamPath(id), { method: 'DELETE' }),
+    createExpense: body => request('/finance/expenses', { method: 'POST', body }),
+    updateExpense: (id, body) => request(`/finance/expenses/${id}`, { method: 'PATCH', body }),
+    cancelExpense: id => request(`/finance/expenses/${id}`, { method: 'DELETE' }),
     forgotPassword: email => request('/auth/forgot-password', { method: 'POST', body: { email } }),
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
     changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
     logout: () => request('/auth/logout', { method: 'POST' }),
-    list(resource, { page = 1, search = '', signal } = {}) {
-      if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','staff/orders'].includes(resource)) throw new ApiError(404);
+    list(resource, { page = 1, search = '', sort, direction, status, role, start, end, group, signal } = {}) {
+      if (resource === 'finance/report') {
+        const dates = new URLSearchParams();
+        for (const [key, value] of Object.entries({start, end, group})) if (value) dates.set(key, value);
+        return request(`/finance/report?${dates}`, { signal });
+      }
+      if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','staff/orders','users','finance/expenses'].includes(resource)) throw new ApiError(404);
       const params = new URLSearchParams({ page: String(page), page_size: '12' });
       if (search) params.set('search', search);
-      return request(`/${resource}?${params}`, { signal });
+      if (sort) { params.set('sort', sort); params.set('direction', direction || 'asc'); }
+      if (status && (status !== 'all' || resource === 'finance/expenses')) params.set('status', status);
+      if (role && role !== 'all') params.set('role', role);
+      const path = resource === 'users' ? 'auth/accounts' : resource;
+      return request(`/${path}?${params}`, { signal });
     },
     detail(resource, id, { signal } = {}) {
       if (!['products','catalog/products','public/products','customers','invoices','my/orders'].includes(resource) || !/^\d+$/.test(String(id))) throw new ApiError(404);

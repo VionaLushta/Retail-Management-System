@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../contexts/AppContext';
-export function useResource(resource, { id, page = 1, search = '', enabled = true } = {}) {
-  const { api, user } = useApp();
+export function useResource(resource, { id, page = 1, search = '', enabled = true,
+  sort, direction, status, role, start, end, group } = {}) {
+  const { api, demo, user } = useApp();
   const [state, setState] = useState({ loading: true, data: null, error: null });
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -9,10 +10,11 @@ export function useResource(resource, { id, page = 1, search = '', enabled = tru
     let active = true;
     setState({ loading: enabled, data: null, error: null });
     if (!enabled) return () => controller.abort();
-    const task = Promise.resolve().then(() => id ? api.detail(resource, id, { signal: controller.signal }) : api.list(resource, { page, search, signal: controller.signal }));
+    const task = Promise.resolve().then(() => id ? api.detail(resource, id, { signal: controller.signal }) :
+      api.list(resource, { page, search, sort, direction, status, role, start, end, group, signal: controller.signal }));
     task.then(data => { if (active) setState({ loading: false, data, error: null }); })
       .catch(error => { if (active) setState({ loading: false, data: null, error: error.message }); });
     return () => { active = false; controller.abort(); };
-  }, [api, resource, id, page, search, revision, enabled, user]);
+  }, [api, resource, id, page, search, sort, direction, status, role, start, end, group, revision, enabled, demo, user]);
   return { ...state, retry: () => setRevision(value => value + 1) };
 }

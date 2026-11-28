@@ -24,7 +24,8 @@ class EmailTests(unittest.TestCase):
         connection.login.assert_called_once_with('sender@example.test', 'synthetic-password')
         message = connection.send_message.call_args.args[0]
         self.assertEqual(message['To'], self.user['email'])
-        self.assertIn('regjistrua me sukses', message.get_content())
+        self.assertIn('regjistrua me sukses', message.get_body(preferencelist=('plain',)).get_content())
+        self.assertIn('width=device-width', message.get_body(preferencelist=('html',)).get_content())
         self.assertLess([c[0] for c in connection.method_calls].index('starttls'),
                         [c[0] for c in connection.method_calls].index('login'))
 
@@ -32,7 +33,7 @@ class EmailTests(unittest.TestCase):
         moment = datetime(2026, 11, 15, 12, 30, tzinfo=timezone.utc)
         self.assertTrue(mail.notify_account_event(self.user, 'login', occurred_at=moment))
         message = self.smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
-        self.assertIn('2026-11-15 12:30:00 UTC', message.get_content())
+        self.assertIn('2026-11-15 12:30:00 UTC', message.get_body(preferencelist=('plain',)).get_content())
 
     def test_other_roles_and_events_do_not_send(self):
         for role in ('expense_demo', 'unknown'):
@@ -47,7 +48,7 @@ class EmailTests(unittest.TestCase):
                 self.assertTrue(mail.notify_account_event(dict(self.user, role=role), event))
                 message = self.smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
                 self.assertEqual(message['To'], self.user['email'])
-                self.assertNotIn('synthetic-password', message.get_content())
+                self.assertNotIn('synthetic-password', message.as_string())
         self.assertEqual(self.smtp.call_count, 12)
 
     def test_disabled_and_incomplete_configuration(self):
@@ -104,3 +105,52 @@ class EmailTests(unittest.TestCase):
             self.assertTrue(mail.notify_registration_success(self.user))
         self.smtp.return_value.__enter__.return_value.send_message.assert_called_once()
         self.assertIn('stage=disconnect error_type=OSError', logs.output[0])
+
+    def test_temporary_rejection_reuses_message_id_and_accepts_once(self):
+        connection = self.smtp.return_value.__enter__.return_value
+        connection.send_message.side_effect = [
+            smtplib.SMTPDataError(451, b'private temporary response'), {}]
+        with patch.object(mail, 'sleep') as wait, self.assertLogs(mail.logger, level='INFO') as logs:
+            self.assertTrue(mail.notify_registration_success(self.user))
+        first, second = [call.args[0] for call in connection.send_message.call_args_list]
+        self.assertIs(first, second)
+        self.assertIsNotNone(first['Message-ID'])
+        self.assertEqual(sum('smtp_accepted' in line for line in logs.output), 1)
+        self.assertNotIn('private temporary response', str(logs.output))
+        wait.assert_called_once_with(mail.RETRY_DELAYS[0])
+
+    def test_connect_retries_are_bounded_when_network_stays_unavailable(self):
+        self.smtp.side_effect = TimeoutError('private transport detail')
+        with patch.object(mail, 'sleep') as wait, self.assertLogs(mail.logger, level='INFO') as logs:
+            self.assertFalse(mail.notify_registration_success(self.user))
+        self.assertEqual(self.smtp.call_count, 3)
+        self.assertEqual([call.args[0] for call in wait.call_args_list], list(mail.RETRY_DELAYS))
+        self.assertFalse(any('smtp_accepted' in line for line in logs.output))
+        self.assertNotIn('private transport detail', str(logs.output))
+
+    def test_uncertain_send_does_not_retry_even_when_quit_returns_a_temporary_error(self):
+        connection = self.smtp.return_value.__enter__.return_value
+        connection.send_message.side_effect = TimeoutError('private after DATA')
+        self.smtp.return_value.__exit__.side_effect = smtplib.SMTPResponseException(421, b'private quit')
+        with patch.object(mail, 'sleep') as wait, self.assertLogs(mail.logger, level='INFO') as logs:
+            self.assertFalse(mail.notify_registration_success(self.user))
+        connection.send_message.assert_called_once()
+        wait.assert_not_called()
+        self.assertIn('outcome_unknown stage=send', logs.output[-1])
+        self.assertFalse(any('smtp_accepted' in line for line in logs.output))
+
+    def test_reset_email_contains_one_use_link_in_plain_text_and_html(self):
+        link = 'https://retail.example.test/reset-password#token=' + 'a' * 43
+        self.assertTrue(mail.notify_reset_link(self.user, link))
+        message = self.smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        plain = message.get_body(preferencelist=('plain',)).get_content()
+        html = message.get_body(preferencelist=('html',)).get_content()
+        self.assertIn(link, plain)
+        self.assertIn(f'href="{link}"', html)
+        self.assertIn('15 minutash', plain)
+        self.assertIn('vetëm një herë', plain)
+
+    def test_rejects_multi_recipient_or_injected_header_before_smtp(self):
+        for address in ('a@example.test,b@example.test', 'a@example.test\r\nBcc: b@example.test'):
+            self.assertFalse(mail.send_email(address, 'Test', 'Synthetic'))
+        self.smtp.assert_not_called()

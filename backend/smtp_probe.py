@@ -1,9 +1,11 @@
 """Manual one-message SMTP probe; no FastAPI, database or account lookup."""
 from datetime import datetime, timezone
+from getpass import getpass
 import re
 import sys
 
 from .email_service import configure_notification_logging, send_email
+from .email_templates import render_email
 
 
 def main(argv=None):
@@ -20,7 +22,7 @@ def main(argv=None):
         print('SMTP_TEST_INTERACTIVE_TERMINAL_REQUIRED: no email sent.')
         return 2
     try:
-        recipient = input('Adresa e marresit per VETEM NJE email real testues: ').strip()
+        recipient = getpass('Adresa e marresit per VETEM NJE email real testues: ').strip()
     except (EOFError, KeyboardInterrupt):
         print('\nSMTP_TEST_CANCELLED: no email sent.')
         return 2
@@ -31,11 +33,12 @@ def main(argv=None):
         return 2
     configure_notification_logging()
     moment = datetime.now(timezone.utc)
-    accepted = send_email(
-        recipient, 'Retail Management System - prove SMTP',
-        'Ky eshte nje email testues i sherbimit SMTP, i nisur manualisht.\n'
-        f'Data dhe ora UTC: {moment:%Y-%m-%d %H:%M:%S %Z}\n'
-        'Kjo prove nuk verifikon njoftimin pas login-it dhe nuk perdor databazen.')
+    subject = 'Retail Management System - provë SMTP'
+    lines = ('Ky është një email testues i shërbimit SMTP.',
+             f'Data dhe ora UTC: {moment:%Y-%m-%d %H:%M:%S %Z}',
+             'Ky email nuk përmban të dhëna nga databaza.')
+    accepted = send_email(recipient, subject, '\n'.join(lines),
+                          html=render_email(subject, lines), retry=False)
     if accepted:
         print('SMTP_TEST_ACCEPTED: Gmail accepted the message; check inbox/spam. '
               'Inbox delivery and login notifications are not verified.')

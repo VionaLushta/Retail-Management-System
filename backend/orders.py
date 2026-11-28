@@ -13,10 +13,13 @@ from . import auth, neon_runtime
 from .account_database import account_connection
 from .database import DatabaseAccessError
 from .order_email import send_order_confirmation, send_order_status
+from .routes import DB, validate_query
 from .schemas import Page
 
 router = APIRouter(prefix='/api/my/orders', tags=['orders'],
-                   dependencies=[Depends(auth.same_origin)])
+                   dependencies=[Depends(auth.check_same_origin)])
+CUSTOMER = Depends(auth.require_roles('customer'))
+ORDER_COLUMNS = 'order_id,created_at,payment_method,total'
 DeliveryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 RecipientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Courier = Literal['lumi', 'mali', 'ylli']
@@ -136,7 +139,7 @@ def order_history(page, page_size, user_id=None):
     return dict(items=rows, total=total, page=page, page_size=page_size)
 
 
-@router.get('', response_model=Page[OrderSummary])
+@router.get('', response_model=Page[OrderSummary], dependencies=[Depends(validate_query)])
 def my_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100),
               customer=Depends(auth.require_roles('customer'))):
     return order_history(page, page_size, customer['user_id'])
@@ -176,6 +179,61 @@ def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTas
     return updated
 
 
+class HistoricalOrderItem(BaseModel):
+    stock_code: str
+    description: str | None
+    quantity: int
+    unit_price: Decimal
+
+
+class RecoveredOrder(BaseModel):
+    order_id: str
+    created_at: datetime
+    payment_method: Literal['cash', 'card']
+    total: Decimal
+    status: Literal['recorded'] = 'recorded'
+    items: list[HistoricalOrderItem]
+
+
+class QuoteRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    items: list[OrderItem] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode='after')
+    def unique_products(self):
+        if len({item.product_id for item in self.items}) != len(self.items):
+            raise ValueError('Each product must appear only once.')
+        return self
+
+
+class QuoteItem(BaseModel):
+    product_id: int
+    available: bool
+    unit_price: Decimal | None
+
+
+@router.get('/requests/{request_id}', response_model=RecoveredOrder)
+def order_by_request(request_id: UUID, db: DB, customer=CUSTOMER):
+    row = db.execute('SELECT ' + ORDER_COLUMNS + ', items FROM public.customer_orders'
+                     ' WHERE user_id=%s AND request_id=%s', (customer['user_id'], request_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, 'Order not found.')
+    return {**row, 'order_id': str(row['order_id'])}
+
+
+def available_products(db, items):
+    return db.execute('''SELECT product_id, stock_code, description, unit_price
+        FROM public.products WHERE product_id=ANY(%s) AND is_active AND unit_price>0''',
+        ([item.product_id for item in items],)).fetchall()
+
+
+@router.post('/quote', response_model=list[QuoteItem], dependencies=[Depends(auth.same_origin), CUSTOMER])
+def order_quote(payload: QuoteRequest, db: DB, customer=CUSTOMER):
+    prices = {row['product_id']: row['unit_price'] for row in available_products(db, payload.items)}
+    return [dict(product_id=item.product_id, available=item.product_id in prices,
+                 unit_price=prices.get(item.product_id)) for item in payload.items]
+
+
 def find_order(db, user_id, request_id):
     return db.execute('''SELECT order_id, request_hash, payment_method, total
         FROM public.customer_orders WHERE user_id=%s AND request_id=%s''',
@@ -187,9 +245,7 @@ def save_order(db, user_id, payload):
     order = find_order(db, user_id, payload.request_id)
     new_items = None
     if not order:
-        products = db.execute('''SELECT product_id, stock_code, description, unit_price
-            FROM public.products WHERE product_id=ANY(%s) AND is_active AND unit_price>0''',
-            ([item.product_id for item in payload.items],)).fetchall()
+        products = available_products(db, payload.items)
         by_id = {product['product_id']: product for product in products}
         items = []
         total = Decimal('0.00')
@@ -229,12 +285,15 @@ def save_order(db, user_id, payload):
     return receipt, new_items
 
 
-@router.post('', response_model=OrderReceipt, response_model_exclude_none=True, status_code=201)
-def place_order(payload: CheckoutRequest, tasks: BackgroundTasks, customer=Depends(auth.require_roles('customer'))):
+@router.post('', response_model=OrderReceipt, response_model_exclude_none=True, status_code=201,
+             dependencies=[Depends(auth.same_origin)])
+def place_order(payload: CheckoutRequest, tasks: BackgroundTasks, customer=CUSTOMER):
     if not neon_runtime.required():
         raise DatabaseAccessError('Checkout requires the protected Neon profile.')
     with account_connection() as db:
+        db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+                   (f"retail-order:{customer['user_id']}:{payload.request_id}",))
         receipt, new_items = save_order(db, customer['user_id'], payload)
     if new_items is not None:
-        tasks.add_task(send_order_confirmation, customer, receipt, payload, new_items)
+        tasks.add_task(send_order_confirmation, {'email': customer['email']}, receipt, new_items)
     return receipt

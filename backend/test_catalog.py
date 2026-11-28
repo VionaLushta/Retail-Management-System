@@ -75,4 +75,16 @@ class CatalogTests(unittest.TestCase):
     def test_literal_search_does_not_become_sql_wildcard(self):
         self.assertEqual(self.client.get('/api/catalog/products',params={'search':"%' OR 1=1 --"}).json()['items'],[])
 
+    def test_admin_filters_and_sorts_the_dataset_before_pagination(self):
+        self.user['role'] = 'supervisor'
+        query = dict(status='inactive', sort='current_price', direction='desc', page_size=1)
+        first = self.client.get('/api/products', params=query).json()
+        second = self.client.get('/api/products', params={**query, 'page':2}).json()
+        self.assertEqual(first['total'], 2)
+        self.assertEqual([first['items'][0]['product_id'], second['items'][0]['product_id']], [2, 1])
+        invoices = self.client.get('/api/invoices', params={'sort':'total','direction':'desc','page_size':1})
+        self.assertEqual(invoices.status_code, 200)
+        self.assertEqual(invoices.json()['items'][0]['invoice_id'], 4)
+        self.assertEqual(self.client.get('/api/products', params={'sort':'password_hash'}).status_code, 422)
+
 if __name__=='__main__':unittest.main()

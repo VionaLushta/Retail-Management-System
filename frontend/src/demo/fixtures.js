@@ -25,12 +25,24 @@ export function demoUser(role) {
   return { user_id: 1, first_name: 'Demo', last_name: 'Operator', email: 'demo@example.invalid', role, is_active: true };
 }
 export function createDemoApi() {
-  const collections = { products, 'catalog/products': products, customers, invoices, 'my/invoices': invoices.filter(row => row.customer.customer_id === 1) };
+  const collections = { products, 'catalog/products': products, customers, invoices, users,
+    'my/invoices': invoices.filter(row => row.customer.customer_id === 1) };
   return {
-    async list(resource, { page = 1, search = '' } = {}) {
+    async list(resource, { page = 1, search = '', sort, direction, status, role } = {}) {
       const data = collections[resource];
       if (!data) throw new Error('Demo resource unavailable');
-      const found = data.filter(row => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()));
+      const found = data.filter(row => JSON.stringify(row).toLowerCase().includes(search.toLowerCase())
+        && (!status || status === 'all' || row.is_active === (status === 'active'))
+        && (!role || role === 'all' || row.role === role));
+      if (sort) {
+        found.sort((left, right) => {
+          const a = left[sort], b = right[sort];
+          if (a == null || b == null) return Number(a == null) - Number(b == null);
+          const order = ['current_price', 'total'].includes(sort) ? Number(a) - Number(b) :
+            String(a).localeCompare(String(b), undefined, { numeric: true });
+          return direction === 'desc' ? -order : order;
+        });
+      }
       return { items: found.slice((page - 1) * 12, page * 12), total: found.length, page, page_size: 12 };
     },
     async detail(resource, id) {

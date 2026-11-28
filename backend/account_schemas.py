@@ -36,7 +36,11 @@ class ProfileRequest(BaseModel):
         return value
 
 
-class RegisterRequest(EmailRequest, ProfileRequest):
+class AccountProfile(EmailRequest, ProfileRequest):
+    pass
+
+
+class RegisterRequest(AccountProfile):
     password: SecretStr
 
     @field_validator('password')
@@ -61,6 +65,11 @@ class StaffAccountRequest(RegisterRequest):
 
 class AccountRoleRequest(EmailRequest):
     role: AccountRole
+
+
+class TeamAccountUpdate(AccountProfile):
+    role: Literal['super_admin', 'supervisor', 'payment_admin', 'customer']
+    is_active: bool = Field(strict=True)
 
 
 class ChangePasswordRequest(BaseModel):

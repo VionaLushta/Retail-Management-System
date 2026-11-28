@@ -1,15 +1,24 @@
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from psycopg import Connection, sql
 
 from .database import get_connection
-from .schemas import Customer, Invoice, InvoiceDetail, Page, Product
-from .auth import get_current_user, require_permission
+from .schemas import AuthUser, Customer, Invoice, InvoiceDetail, Page, Product
+from .auth import check_same_origin, get_current_user, require_permission
 
 def validate_query(request: Request):
-    allowed = set() if request.path_params else {'page', 'page_size', 'search'}
+    allowed = {
+        '/api/products': {'sort', 'direction', 'status'},
+        '/api/customers': {'sort', 'direction'},
+        '/api/invoices': {'sort', 'direction'},
+        '/api/auth/accounts': {'sort', 'direction', 'status', 'role'},
+        '/api/finance/report': {'start', 'end', 'group'},
+        '/api/finance/expenses': {'status'},
+    }.get(request.url.path, set())
+    if not request.path_params:
+        allowed = allowed | {'page', 'page_size', 'search'}
     keys = list(request.query_params.keys())
     if set(keys) - allowed or any(len(request.query_params.getlist(k)) != 1 for k in keys):
         raise HTTPException(422, 'Unexpected or repeated query parameters.')
@@ -25,8 +34,13 @@ ID = Annotated[int, Path(ge=1, le=9223372036854775807)]
 PAGE = Annotated[int, Query(ge=1, le=1000000)]
 SIZE = Annotated[int, Query(ge=1, le=100)]
 SEARCH = Annotated[str | None, Query(max_length=200)]
+DIRECTION = Literal['asc', 'desc']
+STATUS = Literal['all', 'active', 'inactive']
+INVOICE_TOTAL = """COALESCE((SELECT sum(l.quantity*l.unit_price) FROM public.invoice_items l
+    WHERE l.invoice_id=invoices.invoice_id), 0) AS total"""
 PRODUCT_COLUMNS = 'product_id,stock_code,description,unit_price AS current_price,is_active'
 CUSTOMER_COLUMNS = 'customer_id,source_customer_id AS original_customer_id,first_name,last_name,email,phone,country'
+TEAM_COLUMNS = 'user_id,first_name,last_name,email,role,is_active'
 
 
 def pattern(search):
@@ -34,24 +48,51 @@ def pattern(search):
     return '%' + search.strip().replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
 
 
-def listing(db, table, columns, search_columns, search, page, page_size):
-    where, params = sql.SQL(''), []
+def listing(db, table, columns, search_columns, search, page, page_size, *,
+            sort=None, direction='asc', filters=None):
+    conditions, params = [], []
     if search and search.strip():
-        where = sql.SQL(' WHERE ') + sql.SQL(' OR ').join(
-            sql.SQL("CAST({} AS text) ILIKE %s ESCAPE '!'").format(sql.Identifier(c)) for c in search_columns)
+        conditions.append(sql.SQL('({})').format(sql.SQL(' OR ').join(
+            sql.SQL("CAST({} AS text) ILIKE %s ESCAPE '!'").format(sql.Identifier(c)) for c in search_columns)))
         params = [pattern(search)] * len(search_columns)
+    for column, value in (filters or {}).items():
+        conditions.append(sql.SQL('{}=%s').format(sql.Identifier(column)))
+        params.append(value)
+    where = sql.SQL(' WHERE ') + sql.SQL(' AND ').join(conditions) if conditions else sql.SQL('')
     table_sql = sql.Identifier('public', table)
     total = db.execute(sql.SQL('SELECT count(*) AS total FROM {}').format(table_sql) + where, params).fetchone()['total']
     query = sql.SQL('SELECT {} FROM {}').format(sql.SQL(columns), table_sql) + where
-    query += sql.SQL(' ORDER BY {} LIMIT %s OFFSET %s').format(sql.Identifier(table[:-1] + '_id'))
+    primary = sql.Identifier(table[:-1] + '_id')
+    ordering = primary
+    if sort:
+        ordering = sql.SQL('{} {} NULLS LAST, {}').format(
+            sql.Identifier(sort), sql.SQL('DESC' if direction == 'desc' else 'ASC'), primary)
+    query += sql.SQL(' ORDER BY {} LIMIT %s OFFSET %s').format(ordering)
     rows = db.execute(query, [*params, page_size, (page-1)*page_size]).fetchall()
     return dict(items=rows, total=total, page=page, page_size=page_size)
 
 
+@router.get('/auth/accounts', tags=['accounts'], response_model=Page[AuthUser],
+            dependencies=[Depends(check_same_origin), Depends(require_permission('users:read'))])
+def team_accounts(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+                  sort: Literal['first_name', 'email', 'role', 'is_active'] | None = None,
+                  direction: DIRECTION = 'asc', status: STATUS = 'all',
+                  role: Literal['super_admin', 'supervisor', 'payment_admin', 'customer'] | None = None):
+    filters = {} if status == 'all' else {'is_active': status == 'active'}
+    if role:
+        filters['role'] = role
+    return listing(db, 'users', TEAM_COLUMNS, ('first_name', 'last_name', 'email'),
+                   search, page, page_size, sort=sort, direction=direction, filters=filters)
+
+
 @router.get('/products', response_model=Page[Product], dependencies=[PRODUCT_READ],
             description='Read products. Requires super_admin or supervisor; payment_admin is denied.')
-def products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
-    return listing(db, 'products', PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size)
+def products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+             sort: Literal['description', 'stock_code', 'current_price'] | None = None,
+             direction: DIRECTION = 'asc', status: STATUS = 'all'):
+    filters = {} if status == 'all' else {'is_active': status == 'active'}
+    return listing(db, 'products', PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size,
+                   sort=sort, direction=direction, filters=filters)
 
 
 @router.get('/products/{product_id}', response_model=Product, dependencies=[PRODUCT_READ],
@@ -86,8 +127,11 @@ def public_product(product_id: ID, db: DB):
 
 
 @router.get('/customers', response_model=Page[Customer], dependencies=[CUSTOMER_STAFF])
-def customers(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
-    return listing(db, 'customers', CUSTOMER_COLUMNS, ('source_customer_id',), search, page, page_size)
+def customers(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+              sort: Literal['first_name', 'original_customer_id', 'country'] | None = None,
+              direction: DIRECTION = 'asc'):
+    return listing(db, 'customers', CUSTOMER_COLUMNS, ('source_customer_id',), search, page, page_size,
+                   sort=sort, direction=direction)
 
 
 @router.get('/customers/{customer_id}', response_model=Customer, dependencies=[CUSTOMER_STAFF])
@@ -117,9 +161,16 @@ def attach_customers(db, rows, *, restricted=False):
             'Read invoices. Requires super_admin, supervisor or payment_admin. '
             'For payment_admin, customer is always null (withheld); customer personal data is not fetched.')
 def invoices(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+             sort: Literal['invoice_no', 'invoice_date', 'total'] | None = None, direction: DIRECTION = 'asc',
              user=Depends(require_permission('invoices:read'))):
-    result = listing(db, 'invoices', 'invoice_id,invoice_no,invoice_date,customer_id', ('invoice_no',), search, page, page_size)
+    columns = 'invoice_id,invoice_no,invoice_date,customer_id'
+    if sort == 'total':
+        columns += ',' + INVOICE_TOTAL
+    result = listing(db, 'invoices', columns, ('invoice_no',), search, page, page_size,
+                     sort=sort, direction=direction)
     attach_customers(db, result['items'], restricted=user['role'] == 'payment_admin')
+    if sort == 'total':
+        return result
     ids = [row['invoice_id'] for row in result['items']]
     totals = db.execute('''SELECT invoice_id,sum(quantity*unit_price) AS total FROM public.invoice_items
         WHERE invoice_id=ANY(%s) GROUP BY invoice_id''', (ids,)).fetchall() if ids else []

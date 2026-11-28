@@ -6,7 +6,7 @@ import AuthLayout from '../components/AuthLayout';
 
 const titles = { register: 'Create an account', staff: 'Create a team account', forgot: 'Forgot password', reset: 'Reset password', change: 'Change password' };
 export default function AccountForm({ mode }) {
-  const { accountApi, user, loading, setNotice, clearSession } = useApp();
+  const { accountApi, user, loading, demo, exitDemo, setNotice, clearSession } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [token] = useState(() => mode === 'reset' ? new URLSearchParams(location.hash.slice(1)).get('token') || '' : '');
@@ -21,7 +21,7 @@ export default function AccountForm({ mode }) {
   if (mode === 'staff' && user?.role !== 'super_admin') return <Navigate to="/unauthorized" replace/>;
   async function submit(event) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || demo) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     if (mode !== 'forgot' && data.get('password') !== data.get('confirmation')) {
@@ -57,6 +57,7 @@ export default function AccountForm({ mode }) {
   const invalidLink = mode === 'reset' && !/^[A-Za-z0-9_-]{43}$/.test(token);
   const content = <>
     <h1>{titles[mode]}</h1>
+    {demo ? <p className="notice">Account changes require a real connection. <button onClick={exitDemo}>Return to real sign-in</button></p> : <>
       {invalidLink ? <p role="alert" className="field-error">This reset link is missing or invalid. Request a new one.</p> : <form onSubmit={submit}>
         <fieldset disabled={busy}>
           {creation && <div className="form-grid"><label>First name<input name="first_name" autoComplete="given-name" maxLength={100} required/></label><label>Last name<input name="last_name" autoComplete="family-name" maxLength={100} required/></label></div>}
@@ -68,7 +69,9 @@ export default function AccountForm({ mode }) {
         </fieldset>
       </form>}
       {error && <p role="alert" className="field-error">{error}</p>}{message && <p role="status" className="notice">{message}</p>}
+    </>}
     <p><Link className="text-link" to="/login">Back to sign-in</Link>{(mode === 'reset' || mode === 'change') && <> · <Link className="text-link" to="/forgot-password">Request a reset link</Link></>}</p>
+    {mode === 'staff' && <p><Link className="text-link" to="/app/users">Back to Team &amp; access</Link></p>}
   </>;
   if (creation) return <AuthLayout>{content}</AuthLayout>;
   return <main id="main-content" className="standalone"><section className="panel">{content}</section></main>;

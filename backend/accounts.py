@@ -12,10 +12,11 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from psycopg.errors import InsufficientPrivilege, UniqueViolation
 
 from . import auth
-from .account_database import account_connection, account_settings
-from .account_schemas import (AccountRoleRequest, RegisterRequest, StaffAccountRequest, EmailRequest, ProfileRequest,
-                              ChangePasswordRequest, ResetPasswordRequest)
+from .account_database import account_connection, account_settings, require_team_grants
+from .account_schemas import (AccountRoleRequest, RegisterRequest, StaffAccountRequest, EmailRequest,
+                              ChangePasswordRequest, ResetPasswordRequest, ProfileRequest, TeamAccountUpdate)
 from .email_service import notify_account_event, notify_reset_link
+from .routes import ID, TEAM_COLUMNS
 from .schemas import AuthUser
 
 logger = logging.getLogger(__name__)
@@ -102,7 +103,8 @@ def issue_reset(email):
                 (digest,user['user_id'],user['credential_version'],now,now+timedelta(minutes=RESET_MINUTES)))
         stage = 'reset_email'
         # Fragment keeps the token out of HTTP request URLs and access logs.
-        notify_reset_link(user, origin + '/reset-password#token=' + raw_token)
+        if not notify_reset_link(user, origin + '/reset-password#token=' + raw_token):
+            logger.info('account_reset email_not_confirmed')
     except Exception as exc:
         logger.warning('account_reset failed stage=%s error_type=%s', stage, type(exc).__name__)
 
@@ -191,6 +193,7 @@ def change_account_role(payload: AccountRoleRequest, request: Request,
     rate_limit(request, 'staff_role_change', str(admin['user_id']))
     try:
         with account_connection() as db:
+            db.execute('SELECT pg_advisory_xact_lock(188704, 4)')
             # Lock in ID order so two administrators changing each other's roles serialize.
             rows = db.execute('''SELECT user_id,first_name,last_name,email,role,is_active,credential_version
                 FROM public.users WHERE user_id=%s OR email=%s ORDER BY user_id FOR UPDATE''',
@@ -214,6 +217,61 @@ def change_account_role(payload: AccountRoleRequest, request: Request,
         raise HTTPException(503, 'Account role changes are unavailable.') from None
     auth.revoke_user_sessions(target['user_id'])
     return updated
+
+
+def manage_team_account(admin, user_id, payload=None):
+    actor_id = admin['user_id']
+    if actor_id == user_id:
+        raise HTTPException(409, 'Your own account cannot be managed here.')
+    try:
+        with account_connection() as db:
+            require_team_grants(db)
+            # Serialize team changes and recheck administrator authority after taking the lock.
+            db.execute('SELECT pg_advisory_xact_lock(188704, 4)')
+            actor = db.execute('SELECT role,is_active,credential_version FROM public.users WHERE user_id=%s FOR UPDATE',
+                               (actor_id,)).fetchone()
+            if (not actor or not actor['is_active'] or actor['role'] != 'super_admin'
+                    or actor['credential_version'] != admin['credential_version']):
+                raise HTTPException(403, 'Administrator access required.')
+            target = db.execute('SELECT ' + TEAM_COLUMNS + ' FROM public.users WHERE user_id=%s FOR UPDATE',
+                                (user_id,)).fetchone()
+            if not target:
+                raise HTTPException(404, 'Account not found.')
+            fields = payload.model_dump() if payload else {'is_active': False}
+            if all(target[key] == value for key, value in fields.items()):
+                return target
+            if payload:
+                row = db.execute('''UPDATE public.users SET first_name=%s,last_name=%s,email=%s,
+                    role=%s,is_active=%s,credential_version=credential_version+1
+                    WHERE user_id=%s RETURNING ''' + TEAM_COLUMNS,
+                    (payload.first_name, payload.last_name, payload.email,
+                     payload.role, payload.is_active, user_id)).fetchone()
+            else:
+                row = db.execute('''UPDATE public.users SET is_active=false,
+                    credential_version=credential_version+1 WHERE user_id=%s RETURNING ''' + TEAM_COLUMNS,
+                    (user_id,)).fetchone()
+            invalidate_tokens(db, user_id, datetime.now(timezone.utc))
+    except UniqueViolation:
+        raise HTTPException(409, 'That email address is already in use.') from None
+    auth.revoke_user_sessions(user_id)
+    return row
+
+
+@router.patch('/accounts/{user_id}', response_model=AuthUser)
+def update_team_account(user_id: ID, payload: TeamAccountUpdate, request: Request,
+                        admin=Depends(auth.require_permission('users:update'))):
+    if not payload.is_active:
+        raise HTTPException(422, 'Use the account deactivation endpoint.')
+    rate_limit(request, 'staff_update', str(admin['user_id']))
+    return manage_team_account(admin, user_id, payload)
+
+
+@router.delete('/accounts/{user_id}', status_code=204)
+def deactivate_team_account(user_id: ID, request: Request,
+                            admin=Depends(auth.require_permission('users:delete'))):
+    rate_limit(request, 'staff_delete', str(admin['user_id']))
+    manage_team_account(admin, user_id)
+    return Response(status_code=204)
 
 
 @router.post('/forgot-password', status_code=202)

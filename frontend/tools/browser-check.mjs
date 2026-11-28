@@ -14,7 +14,7 @@ const roles = [
   ['Customer', 'customer', '/store'],
 ];
 const account = role => ({
-  role, is_active: true, first_name: 'Test', last_name: 'User', email: 'test@example.invalid',
+  role, user_id: 100, is_active: true, first_name: 'Test', last_name: 'User', email: 'test@example.invalid',
 });
 const product = {
   product_id: 1, stock_code: '85123A', description: 'WHITE HANGING HEART T-LIGHT HOLDER',
@@ -47,12 +47,18 @@ try {
       signedInRole = expectedRole;
       return route.fulfill({ json: account(signedInRole), headers: { 'set-cookie': syntheticCookie } });
     }
+    if (path === '/api/ready') return route.fulfill({ json: { status: 'ready' } });
     const hasSession = signedInRole && (await request.headerValue('cookie'))?.includes('retail_test=session');
     if (path === '/api/public/products' || (hasSession && path === '/api/catalog/products')) {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (!hasSession) return route.fulfill({ status: 401, json: {} });
     if (path === '/api/auth/me') return route.fulfill({ json: account(signedInRole) });
+    if (path === '/api/finance/report') return route.fulfill({ json: {
+      start: '2026-01-01', end: '2026-11-28', group: 'month', order_count: 0,
+      order_value: '0.00', customer_count: 0, product_count: 1, orders: [],
+      expense_total: null, expenses: null, top_products: [],
+    } });
     if (path === '/api/auth/logout') {
       signedInRole = null;
       return route.fulfill({ status: 204, headers: { 'set-cookie': `${syntheticCookie}; Max-Age=0` } });
@@ -113,7 +119,9 @@ try {
     await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
     await page.getByRole('button', { name: 'Sign in securely' }).click();
     await page.waitForURL(base + home);
+    const restored = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/me' && response.ok());
     await page.reload();
+    await restored;
     const signOut = page.getByRole('button', { name: 'Sign out' });
     await signOut.click();
     await page.waitForURL(base + '/login');

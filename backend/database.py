@@ -45,7 +45,7 @@ def read_only_connection(*, verify_privileges=True):
             role = connection.execute('''SELECT rolsuper,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls
                 FROM pg_roles WHERE rolname=current_user''').fetchone()
             schema_create = connection.execute("SELECT has_schema_privilege(current_user,'public','CREATE') AS allowed").fetchone()['allowed']
-            access = connection.execute('''SELECT bool_and(
+            access = connection.execute('''SELECT count(*) = 5 AND bool_and(
                 has_table_privilege(current_user,t.oid,'SELECT') AND NOT
                 has_table_privilege(current_user,t.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')) AS allowed
                 FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
@@ -61,3 +61,19 @@ def read_only_connection(*, verify_privileges=True):
 
 def get_connection():
     yield from read_only_connection()
+
+
+def check_database_readiness(connection):
+    # Validate the read schema without returning any application records.
+    connection.execute('''
+        SELECT u.user_id, u.first_name, u.last_name, u.email, u.password_hash,
+               u.role, u.is_active, u.credential_version,
+               c.customer_id, c.user_id, c.source_customer_id, c.first_name,
+               c.last_name, c.email, c.phone, c.country,
+               p.product_id, p.stock_code, p.description, p.unit_price, p.is_active,
+               i.invoice_id, i.invoice_no, i.invoice_date, i.customer_id,
+               l.invoice_item_id, l.invoice_id, l.product_id, l.quantity, l.unit_price
+        FROM public.users u, public.customers c, public.products p,
+             public.invoices i, public.invoice_items l
+        LIMIT 0
+    ''')

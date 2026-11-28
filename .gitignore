@@ -5,7 +5,10 @@
 .envrc
 .direnv/
 .pgpass
+*.pgpass
 pgpass.conf
+retail-neon-test-target.json
+retail-neon-test-runtime.json
 .pypirc
 *.dpapi
 *.dpapi.json

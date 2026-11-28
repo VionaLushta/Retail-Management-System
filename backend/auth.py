@@ -132,6 +132,10 @@ def require_roles(*allowed):
 def same_origin(request: Request):
     if request.query_params:
         raise HTTPException(422, 'Query parameters are not accepted here.')
+    check_same_origin(request)
+
+
+def check_same_origin(request: Request):
     origin = request.headers.get('origin')
     if origin is not None and origin != str(request.base_url).rstrip('/'):
         raise HTTPException(403, 'Cross-origin authentication request denied.')

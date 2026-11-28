@@ -28,7 +28,12 @@ export function Pagination({ page, total, onPage, size = 12 }) {
   return <div className="pagination"><span>{total.toLocaleString()} records · Page {page} of {pages}</span><div><button aria-label="Previous page" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={17}/></button><button aria-label="Next page" disabled={page >= pages} onClick={() => onPage(page + 1)}><ChevronRight size={17}/></button></div></div>;
 }
 export function DataTable({ columns, rows, rowKey, sort, setSort }) {
-  return <div className="table-scroll"><table><thead><tr>{columns.map(col => <th key={col.key} scope="col">{col.sortable ? <button className="sort-button" onClick={() => setSort({ key: col.key, reverse: sort.key === col.key ? !sort.reverse : false })}>{col.label}<ArrowUpDown size={13}/></button> : col.label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row[rowKey]}>{columns.map(col => <td key={col.key}>{col.render ? col.render(row) : row[col.key] ?? 'Not provided'}</td>)}</tr>)}</tbody></table>{!rows.length && <Empty title="No matching records"/>}</div>;
+  return <div className="table-scroll"><table><thead><tr>{columns.map(col =>
+    <th key={col.key} scope="col" aria-sort={sort.key === col.key ? (sort.reverse ? 'descending' : 'ascending') : undefined}>
+      {col.sortable ? <button className="sort-button" onClick={() => setSort({
+        key: col.key, reverse: sort.key === col.key && !sort.reverse,
+      })}>{col.label}<ArrowUpDown size={13}/></button> : col.label}
+    </th>)}</tr></thead><tbody>{rows.map(row => <tr key={row[rowKey]}>{columns.map(col => <td key={col.key}>{col.render ? col.render(row) : row[col.key] ?? 'Not provided'}</td>)}</tr>)}</tbody></table>{!rows.length && <Empty title="No matching records"/>}</div>;
 }
 export function Modal({ title, onClose, children }) {
   const ref = useRef(null);
@@ -41,7 +46,19 @@ export function Modal({ title, onClose, children }) {
   return <dialog ref={ref} className="modal" onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="modal-title"><header><h2 id="modal-title">{title}</h2><button aria-label="Close dialog" onClick={onClose}><X/></button></header>{children}</dialog>;
 }
 // Accessible SVG plus a text equivalent; no chart requests or third-party assets.
-export function Bars({ title, values, currency = true, color = 'blue' }) {
+export function Bars({ title, values, currency = true, color = 'blue', source = 'Demo analytics', scroll = false }) {
   const max = Math.max(1, ...values.map(row => Number(row.value)));
-  return <section className="panel chart"><div className="panel-heading"><h2>{title}</h2><Badge>Demo analytics</Badge></div><div className="bar-chart" role="img" aria-label={values.map(row => `${row.label}: ${currency ? money(row.value) : row.value}`).join('; ')}>{values.map(row => <div className="bar-column" key={row.label}><span>{currency ? money(row.value) : row.value}</span><div className={`bar ${color}`} style={{ height: `${Math.max(3, Number(row.value) / max * 145)}px` }}/><small>{row.label}</small></div>)}</div></section>;
+  return <section className="panel chart" style={scroll ? {minWidth:0} : undefined}>
+    <div className="panel-heading"><h2>{title}</h2><Badge>{source}</Badge></div>
+    <div className={scroll ? 'table-scroll' : undefined}>
+      <div className="bar-chart" role="img" style={scroll ? {minWidth:values.length * 86} : undefined}
+        aria-label={values.map(row => `${row.label}: ${currency ? money(row.value) : row.value}`).join('; ')}>
+        {values.map(row => <div className="bar-column" key={row.label}>
+          <span>{currency ? money(row.value) : row.value}</span>
+          <div className={`bar ${color}`} style={{ height: `${Math.max(3, Number(row.value) / max * 145)}px` }}/>
+          <small>{row.label}</small>
+        </div>)}
+      </div>
+    </div>
+  </section>;
 }

@@ -92,6 +92,63 @@ class OrderTests(TestCase):
             finally:
                 del app.dependency_overrides[auth.get_current_user]
 
+    def test_history_reads_only_owner_snapshots_and_quote_uses_current_prices(self):
+        from datetime import datetime, timezone
+        from .database import get_connection
+        owner = {'user_id': 12, 'role': 'customer'}
+        snapshot = dict(order_id=9, user_id=12, status='pending', created_at=datetime.now(timezone.utc),
+                        payment_method='card', total='7.50', address='Test street', city='Test city',
+                        postal_code='10000', country='Test', phone='+383 44123456',
+                        recipient_first_name=None, recipient_last_name=None, courier=None,
+                        delivery_latitude=None, delivery_longitude=None)
+        item = dict(product_id=2, stock_code='T2', description='Historical name', quantity=3, unit_price='2.50')
+
+        def execute(query, params):
+            if 'FROM public.products' in query:
+                return Mock(fetchall=lambda: [dict(product_id=2, unit_price=Decimal('3.25'))])
+            self.assertIn('user_id=%s', query)
+            owner_id = params[1] if 'WHERE order_id=' in query else params[0]
+            if 'count(' in query:
+                return Mock(fetchone=lambda: {'total': int(owner_id == 12)})
+            if 'ORDER BY' in query:
+                return Mock(fetchall=lambda: [snapshot] if owner_id == 12 else [])
+            result = dict(snapshot, items=[item])
+            if 'AND request_id=%s' in query:
+                result.pop('status')
+            return Mock(fetchone=lambda: result if owner_id == 12 else None)
+
+        @contextmanager
+        def connection():
+            yield self.db
+
+        self.db.execute.side_effect = execute
+        with patch.object(orders, 'account_connection', connection), patch.dict(app.dependency_overrides, {
+            auth.get_current_user: lambda: owner, get_connection: lambda: self.db,
+        }), TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            history = client.get('/api/my/orders', params={'page': 1, 'page_size': 1})
+            self.assertEqual(history.status_code, 200)
+            self.assertEqual(history.json()['items'][0]['status'], 'pending')
+            quote = client.post('/api/my/orders/quote', json={'items': [
+                {'product_id':2, 'quantity':3, 'unit_price':'2.50'},
+                {'product_id':3, 'quantity':1, 'unit_price':'1.00'}]})
+            self.assertEqual(quote.status_code, 200)
+            self.assertEqual(quote.json(), [
+                {'product_id':2, 'unit_price':'3.25', 'available':True},
+                {'product_id':3, 'unit_price':None, 'available':False},
+            ])
+            detail = client.get('/api/my/orders/9').json()
+            self.assertEqual(detail['items'], [item])
+            recovered = client.get(f'/api/my/orders/requests/{self.payload.request_id}').json()
+            self.assertEqual(recovered['status'], 'recorded')
+            self.assertNotIn('user_id', recovered)
+            self.assertNotIn('address', recovered)
+            owner['user_id'] = 15
+            self.assertEqual(client.get('/api/my/orders').json()['total'], 0)
+            self.assertEqual(client.get('/api/my/orders/9').status_code, 404)
+            self.assertEqual(client.get(f'/api/my/orders/requests/{self.payload.request_id}').status_code, 404)
+            owner['role'] = 'supervisor'
+            self.assertEqual(client.get('/api/my/orders').status_code, 403)
+
     def test_email_is_scheduled_after_commit_only_for_new_orders(self):
         events = []
 
@@ -111,14 +168,14 @@ class OrderTests(TestCase):
             self.assertEqual(orders.place_order(self.payload, tasks, customer), receipt)
             self.assertEqual(orders.place_order(self.payload, tasks, customer), receipt)
         self.assertEqual(events, ['commit', 'email', 'commit'])
-        tasks.add_task.assert_called_once_with(orders.send_order_confirmation, customer, receipt, self.payload, items)
+        tasks.add_task.assert_called_once_with(orders.send_order_confirmation, {'email': customer['email']}, receipt, items)
 
-    def test_email_has_escaped_product_text_and_a_map_link(self):
+    def test_email_uses_saved_amount_and_excludes_delivery_details(self):
         receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card',
                                       total='7.50', courier='ylli')
         items = [{'description': '<Test>', 'stock_code': 'T2', 'quantity': 3, 'unit_price': '2.50'}]
         with patch.object(order_email, 'send_email') as send:
-            order_email.send_order_confirmation({'email': 'customer@example.test'}, receipt, self.payload, items)
+            order_email.send_order_confirmation({'email': 'customer@example.test'}, receipt, items)
         email, subject, body = send.call_args.args
         html = send.call_args.kwargs['html']
         self.assertEqual(email, 'customer@example.test')
@@ -127,11 +184,12 @@ class OrderTests(TestCase):
         self.assertIn('Për t’u paguar në dorëzim: £7.50 me kartë.', body)
         with patch.object(order_email, 'send_email') as send:
             cash_receipt = receipt.model_copy(update={'payment_method': 'cash'})
-            order_email.send_order_confirmation({'email': 'customer@example.test'}, cash_receipt, self.payload, items)
+            order_email.send_order_confirmation({'email': 'customer@example.test'}, cash_receipt, items)
         self.assertIn('Për t’u paguar në dorëzim: £7.50 me para në dorë.', send.call_args.args[2])
         self.assertIn('£7.50', body)
-        self.assertIn('Test Recipient', body)
-        self.assertIn('href="https://www.google.com/maps/search/?api=1&amp;query=1+Test+Street', html)
+        self.assertIn('Pagesa ende nuk është konfirmuar.', body)
+        for private in (self.payload.address, self.payload.phone, 'Test Recipient', 'google.com'):
+            self.assertNotIn(private, body + html)
         self.assertIn('&lt;Test&gt;', html)
         self.assertNotIn('<Test>', html)
 

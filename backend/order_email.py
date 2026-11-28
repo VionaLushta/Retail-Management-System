@@ -1,9 +1,7 @@
 """Order confirmations sent through the existing Gmail transport."""
 from decimal import Decimal
-from html import escape
-from urllib.parse import urlencode
-
 from .email_service import send_email
+from .email_templates import render_email
 
 COURIER_NAMES = {'lumi': 'Posta Lumi', 'mali': 'Posta Mali', 'ylli': 'Posta Ylli'}
 
@@ -15,26 +13,17 @@ def send_order_status(email, order_id, status):
     return send_email(email, subject, f'Statusi i porosisë #{order_id}: {labels[status]}.')
 
 
-def send_order_confirmation(customer, receipt, checkout, items):
-    delivery = checkout.delivery
-    recipient = f'{delivery.first_name} {delivery.last_name}' if delivery else (
-        f"{customer['first_name']} {customer['last_name']}"
-    )
-    address = ', '.join((checkout.address, checkout.city, checkout.postal_code, checkout.country))
-    location = checkout.location
-    query = f'{location.latitude},{location.longitude}' if location else address
-    map_url = 'https://www.google.com/maps/search/?' + urlencode({'api': '1', 'query': query})
+
+def send_order_confirmation(customer, receipt, items):
     payment = 'me para në dorë' if receipt.payment_method == 'cash' else 'me kartë'
     summary = [
         f'Numri i porosisë: #{receipt.order_id}',
-        f'ID e klientit: {receipt.customer_id}',
-        f'Marrësi: {recipient}',
-        f'Telefoni: {checkout.phone}',
-        f'Adresa: {address}',
+        'Porosia juaj është regjistruar.',
     ]
     if receipt.courier:
         summary.append(f'Posta e testimit: {COURIER_NAMES[receipt.courier]}')
     summary.append(f'Për t’u paguar në dorëzim: £{receipt.total:.2f} {payment}.')
+    summary.append('Ky email konfirmon porosinë. Pagesa ende nuk është konfirmuar.')
 
     products = []
     for item in items:
@@ -46,12 +35,5 @@ def send_order_confirmation(customer, receipt, checkout, items):
     total = f'Totali: £{receipt.total:.2f}'
     subject = f'Konfirmimi i porosisë #{receipt.order_id}'
     body = '\n'.join([subject, '', *summary, '', 'Produktet', *products, '', total])
-    html = f'<h1>{escape(subject)}</h1>'
-    html += ''.join(f'<p>{escape(line)}</p>' for line in summary)
-    if len(map_url) <= 2048:
-        body += f'\n\nHape adresën në Google Maps: {map_url}'
-        html += f'<p><a href="{escape(map_url)}">Hape adresën në Google Maps</a></p>'
-    html += '<h2>Produktet</h2><ul>'
-    html += ''.join(f'<li>{escape(product)}</li>' for product in products)
-    html += f'</ul><p><strong>{escape(total)}</strong></p>'
+    html = render_email(subject, summary, items=products, total=total)
     return send_email(customer['email'], subject, body, html=html)
