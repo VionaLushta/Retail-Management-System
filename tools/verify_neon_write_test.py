@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from psycopg.errors import CheckViolation
+from psycopg.types.json import Jsonb
 
 from backend import account_database, accounts, auth, database, email_service, neon_runtime
 from backend.account_schemas import RegisterRequest
@@ -110,6 +111,13 @@ def test_profile(confirmed_branch=None):
     config = dict(host=host, port=5432, dbname='neondb', user=neon_runtime.ROLE,
                   password=passwords[neon_runtime.ROLE], sslmode='verify-full', sslrootcert=str(ca))
     captured = []
+    verify_writer = account_database.verify_writer
+
+    def verify_isolated_writer(db, kwargs):
+        verify_writer(db, kwargs)
+        actual = db.execute("SELECT current_setting('neon.branch_id', true) AS branch").fetchone()
+        if actual['branch'] != branch:
+            raise RuntimeError('Writer is connected to an unexpected branch.')
 
     def capture_email(recipient, subject, body, **kwargs):
         captured.append((recipient, subject, body))
@@ -130,6 +138,7 @@ def test_profile(confirmed_branch=None):
         stack.enter_context(patch.object(neon_runtime, 'clear_credentials'))
         stack.enter_context(patch.object(neon_runtime, '_required', True))
         stack.enter_context(patch.object(account_database, 'account_settings', return_value=settings))
+        stack.enter_context(patch.object(account_database, 'verify_writer', side_effect=verify_isolated_writer))
         stack.enter_context(patch.object(accounts, 'account_settings', return_value=settings))
         stack.enter_context(patch.object(email_service, 'send_email', side_effect=capture_email))
         stack.enter_context(patch('backend.order_email.send_email', side_effect=capture_email))
@@ -434,6 +443,7 @@ def exercise_inventory(product):
                        (legacy['order_id'],))
             assert stock(db) == before
         assert stock(db) == before
+    print('PASS: negative stock and legacy cancellation.', flush=True)
 
     suffix, password = uuid4().hex, uuid4().hex
     identities = {role: f'codex-stock-{role}-{suffix}@example.test'
@@ -476,6 +486,55 @@ def exercise_inventory(product):
                                                            quantity=quantity, unit_price='2.50')])
 
         orders = '/api/my/orders'
+        payload = order(2)
+        simple = expect(buyer.post(orders, json=payload), 201)
+        assert available() == 4
+        assert expect(buyer.post(orders, json=payload), 201) == simple
+        assert available() == 4
+        simple_status = f"/api/staff/orders/{simple['order_id']}/status"
+        for _ in range(2):
+            expect(admin.patch(simple_status, json={'status': 'cancelled'}), 200)
+            assert available() == 6
+        expect(buyer.post(orders, json=order(7)), 409)
+        assert available() == 6
+        print('PASS: 6 to 4 to 6, idempotent replay, repeated cancellation and insufficient stock.', flush=True)
+
+        # The valid first line is processed before the missing product fails.
+        request_id = uuid4()
+        lines = [{'product_id': product_id, 'quantity': 2},
+                 {'product_id': 9223372036854775807, 'quantity': 1}]
+        buyer_id = int(expect(buyer.get('/api/auth/me'), 200)['user_id'])
+        with account_database.account_connection() as db:
+            try:
+                with db.transaction():
+                    db.execute("""INSERT INTO public.customer_orders
+                        (user_id,request_id,request_hash,address,city,postal_code,country,phone,payment_method,items,total)
+                        VALUES (%s,%s,%s,'1 Test Street','Test City','10000','Test Country',
+                                '+383 44 123456','cash',%s,7.50)""",
+                        (buyer_id, request_id, 'synthetic-partial-rollback', Jsonb(lines)))
+            except CheckViolation as exc:
+                assert exc.diag.constraint_name == 'customer_orders_stock_available'
+            else:
+                raise AssertionError('The invalid second order line was accepted.')
+            assert stock(db) == 6
+            assert db.execute('SELECT count(order_id) AS total FROM public.customer_orders WHERE request_id=%s',
+                              (request_id,)).fetchone()['total'] == 0
+        print('PASS: failing second line leaves neither an order nor a partial reservation.', flush=True)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            adjustment = pool.submit(admin.patch, path, json={'expected_quantity': 6, 'stock_quantity': 5})
+            checkout = pool.submit(buyer.post, orders, json=order(2))
+            adjusted = adjustment.result()
+            competing = expect(checkout.result(), 201)
+        assert adjusted.status_code in (200, 409)
+        quantity_after_race = 3 if adjusted.status_code == 200 else 4
+        assert available() == quantity_after_race
+        expect(admin.patch(f"/api/staff/orders/{competing['order_id']}/status", json={'status': 'cancelled'}), 200)
+        restored = quantity_after_race + 2
+        assert available() == restored
+        expect(admin.patch(path, json={'expected_quantity': restored, 'stock_quantity': 6}), 200)
+        print('PASS: manual adjustment versus checkout, without a lost stock update.', flush=True)
+
         payloads = [order(5), order(5)]
         with ThreadPoolExecutor(max_workers=2) as pool:
             writes = [pool.submit(instance.post, orders, json=payload)
