@@ -44,7 +44,9 @@ def verify_writer(db, kwargs):
             AND c.relkind IN ('r','p','v','m','f') AND
             (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
-             OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES'))) AS unrelated_writes
+             OR has_any_column_privilege(current_user,c.oid,'INSERT,REFERENCES')
+             OR (NOT (n.nspname='public' AND c.relname='products') AND
+                 has_any_column_privilege(current_user,c.oid,'UPDATE')))) AS unrelated_writes
         ''').fetchone()
     if not forbidden or any(forbidden.values()):
         raise DatabaseAccessError('Account writer privileges rejected.')
@@ -54,7 +56,11 @@ def verify_writer(db, kwargs):
         has_column_privilege(current_user,c.oid,a.attnum,'UPDATE') AS upd
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders')''').fetchall()
+        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products')''').fetchall()
+    product_updates = {row['attname'] for row in columns if row['relname'] == 'products' and row['upd']}
+    stock_columns = {row['attname'] for row in columns if row['relname'] == 'products'}
+    if product_updates != ({'stock_quantity'} & stock_columns):
+        raise DatabaseAccessError('Inventory writer column grants rejected.')
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},

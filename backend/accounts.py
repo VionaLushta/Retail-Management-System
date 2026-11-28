@@ -185,6 +185,29 @@ def staff_account(payload: StaffAccountRequest, request: Request, tasks: Backgro
     return user
 
 
+def persist_account_role(db, target, role):
+    """Update a locked account and invalidate its prior credentials on commit."""
+    if target['role'] == role:
+        return target
+    updated = db.execute('''UPDATE public.users SET role=%s,credential_version=credential_version+1
+        WHERE user_id=%s RETURNING user_id,first_name,last_name,email,role,is_active''',
+        (role, target['user_id'])).fetchone()
+    invalidate_tokens(db, target['user_id'], datetime.now(timezone.utc))
+    return updated
+
+
+@router.post('/accounts/lookup', response_model=AuthUser)
+def lookup_account(payload: EmailRequest, request: Request,
+                   admin=Depends(auth.require_permission('users:read'))):
+    rate_limit(request, 'staff_account_lookup', str(admin['user_id']))
+    with account_connection() as db:
+        row = db.execute('''SELECT user_id,first_name,last_name,email,role,is_active
+            FROM public.users WHERE email=%s''', (payload.email,)).fetchone()
+    if row is None:
+        raise HTTPException(404, 'Account not found.')
+    return row
+
+
 @router.patch('/accounts/role', response_model=AuthUser)
 def change_account_role(payload: AccountRoleRequest, request: Request,
                         admin=Depends(auth.require_permission('users:update'))):
@@ -206,10 +229,7 @@ def change_account_role(payload: AccountRoleRequest, request: Request,
                 raise HTTPException(403, 'You cannot change your own role.')
             if target['role'] == payload.role:
                 return target
-            updated = db.execute('''UPDATE public.users SET role=%s,credential_version=credential_version+1
-                WHERE user_id=%s RETURNING user_id,first_name,last_name,email,role,is_active''',
-                (payload.role, target['user_id'])).fetchone()
-            invalidate_tokens(db, target['user_id'], datetime.now(timezone.utc))
+            updated = persist_account_role(db, target, payload.role)
     except InsufficientPrivilege:
         raise HTTPException(503, 'Account role changes are unavailable.') from None
     auth.revoke_user_sessions(target['user_id'])

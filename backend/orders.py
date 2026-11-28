@@ -5,7 +5,8 @@ from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
+from psycopg.errors import CheckViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -15,15 +16,24 @@ from .database import DatabaseAccessError
 from .order_email import send_order_confirmation, send_order_status
 from .schemas import Page
 
-router = APIRouter(prefix='/api/my/orders', tags=['orders'],
-                   dependencies=[Depends(auth.same_origin)])
+def order_list_request(request: Request):
+    auth.check_origin(request)
+    params = request.query_params
+    allowed = {'page', 'page_size'}
+    if request.url.path == '/api/staff/orders':
+        allowed |= {'status', 'sort', 'direction'}
+    if set(params) - allowed or any(len(params.getlist(key)) != 1 for key in params):
+        raise HTTPException(422, 'Unexpected or repeated query parameters.')
+
+
+router = APIRouter(prefix='/api/my/orders', tags=['orders'])
 DeliveryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 RecipientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Courier = Literal['lumi', 'mali', 'ylli']
 OrderStatus = Literal['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled']
 OrderID = Annotated[int, Path(ge=1, le=9223372036854775807)]
 staff_router = APIRouter(prefix='/api/staff/orders', tags=['orders'],
-                         dependencies=[Depends(auth.same_origin), Depends(auth.require_roles('super_admin'))])
+                         dependencies=[Depends(auth.require_roles('super_admin'))])
 TRANSITIONS = {
     'pending': {'confirmed', 'cancelled'},
     'confirmed': {'processing', 'cancelled'},
@@ -102,11 +112,11 @@ class PurchasedItem(OrderItem):
 
 class OrderDetail(OrderSummary):
     payment_method: Literal['cash', 'card']
-    address: str
-    city: str
-    postal_code: str
-    country: str
-    phone: str
+    address: str | None
+    city: str | None
+    postal_code: str | None
+    country: str | None
+    phone: str | None
     items: list[PurchasedItem]
     recipient_first_name: str | None
     recipient_last_name: str | None
@@ -126,39 +136,62 @@ DETAIL_COLUMNS = SUMMARY_COLUMNS + (', payment_method, address, city, postal_cod
                                     'delivery_latitude, delivery_longitude')
 
 
-def order_history(page, page_size, user_id=None):
-    where, params = (' WHERE user_id=%s', (user_id,)) if user_id is not None else ('', ())
+def order_history(page, page_size, user_id=None, *, status=None, sort='order_id', direction='desc'):
+    conditions, params = [], []
+    if user_id is not None:
+        conditions.append('user_id=%s')
+        params.append(user_id)
+    if status is not None:
+        conditions.append('status=%s')
+        params.append(status)
+    where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
+    order_by = {
+        'order_id': 'order_id', 'created_at': 'created_at', 'total': 'total', 'status': 'status',
+    }[sort] + {'asc': ' ASC', 'desc': ' DESC'}[direction]
     with account_connection() as db:
         total = db.execute('SELECT count(*) AS total FROM public.customer_orders' + where, params).fetchone()['total']
         rows = db.execute('SELECT ' + SUMMARY_COLUMNS + ' FROM public.customer_orders' + where +
-                          ' ORDER BY order_id DESC LIMIT %s OFFSET %s',
+                          f' ORDER BY {order_by}, order_id DESC LIMIT %s OFFSET %s',
                           (*params, page_size, (page - 1) * page_size)).fetchall()
     return dict(items=rows, total=total, page=page, page_size=page_size)
 
 
-@router.get('', response_model=Page[OrderSummary])
+@router.get('', response_model=Page[OrderSummary], dependencies=[Depends(order_list_request)])
 def my_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100),
               customer=Depends(auth.require_roles('customer'))):
     return order_history(page, page_size, customer['user_id'])
 
 
-@router.get('/{order_id}', response_model=OrderDetail)
+@router.get('/{order_id}', response_model=OrderDetail, dependencies=[Depends(auth.same_origin)])
 def my_order(order_id: OrderID, customer=Depends(auth.require_roles('customer'))):
+    return read_order(order_id, user_id=customer['user_id'])
+
+
+def read_order(order_id, *, user_id=None):
+    owner_filter, params = (' AND user_id=%s', (user_id,)) if user_id is not None else ('', ())
     with account_connection() as db:
         row = db.execute('SELECT ' + DETAIL_COLUMNS +
-                         ' FROM public.customer_orders WHERE order_id=%s AND user_id=%s',
-                         (order_id, customer['user_id'])).fetchone()
+                         ' FROM public.customer_orders WHERE order_id=%s' + owner_filter,
+                         (order_id, *params)).fetchone()
     if row is None:
         raise HTTPException(404, 'Order not found.')
     return row
 
 
-@staff_router.get('', response_model=Page[OrderSummary])
-def staff_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100)):
-    return order_history(page, page_size)
+@staff_router.get('', response_model=Page[OrderSummary], dependencies=[Depends(order_list_request)])
+def staff_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100),
+                 status: OrderStatus | None = None,
+                 sort: Literal['order_id', 'created_at', 'total', 'status'] = 'order_id',
+                 direction: Literal['asc', 'desc'] = 'desc'):
+    return order_history(page, page_size, status=status, sort=sort, direction=direction)
 
 
-@staff_router.patch('/{order_id}/status', response_model=OrderSummary)
+@staff_router.get('/{order_id}', response_model=OrderDetail, dependencies=[Depends(auth.same_origin)])
+def staff_order(order_id: OrderID):
+    return read_order(order_id)
+
+
+@staff_router.patch('/{order_id}/status', response_model=OrderSummary, dependencies=[Depends(auth.same_origin)])
 def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTasks):
     with account_connection() as db:
         row = db.execute('SELECT ' + SUMMARY_COLUMNS +
@@ -188,7 +221,8 @@ def save_order(db, user_id, payload):
     new_items = None
     if not order:
         products = db.execute('''SELECT product_id, stock_code, description, unit_price
-            FROM public.products WHERE product_id=ANY(%s) AND is_active AND unit_price>0''',
+            FROM public.products WHERE product_id=ANY(%s) AND is_active AND unit_price>0
+                AND stock_code NOT IN ('D', 'POST')''',
             ([item.product_id for item in payload.items],)).fetchall()
         by_id = {product['product_id']: product for product in products}
         items = []
@@ -229,12 +263,18 @@ def save_order(db, user_id, payload):
     return receipt, new_items
 
 
-@router.post('', response_model=OrderReceipt, response_model_exclude_none=True, status_code=201)
+@router.post('', response_model=OrderReceipt, response_model_exclude_none=True, status_code=201,
+             dependencies=[Depends(auth.same_origin)])
 def place_order(payload: CheckoutRequest, tasks: BackgroundTasks, customer=Depends(auth.require_roles('customer'))):
     if not neon_runtime.required():
         raise DatabaseAccessError('Checkout requires the protected Neon profile.')
-    with account_connection() as db:
-        receipt, new_items = save_order(db, customer['user_id'], payload)
+    try:
+        with account_connection() as db:
+            receipt, new_items = save_order(db, customer['user_id'], payload)
+    except CheckViolation as exc:
+        if exc.diag.constraint_name == 'customer_orders_stock_available':
+            raise HTTPException(409, 'Product availability or stock changed.') from exc
+        raise
     if new_items is not None:
         tasks.add_task(send_order_confirmation, customer, receipt, payload, new_items)
     return receipt

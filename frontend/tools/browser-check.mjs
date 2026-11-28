@@ -10,7 +10,7 @@ const server = await createServer({
 });
 const roles = [
   ['Super Admin', 'super_admin', '/app/overview'],
-  ['Read-Only Admin', 'supervisor', '/app/overview'],
+  ['Read-Only Admin', 'supervisor', '/app/products'],
   ['Customer', 'customer', '/store'],
 ];
 const account = role => ({
@@ -52,6 +52,22 @@ try {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (!hasSession) return route.fulfill({ status: 401, json: {} });
+    if (path === '/api/products') {
+      return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
+    }
+    if (path === '/api/products/1') return route.fulfill({ json: product });
+    if (path === '/api/auth/accounts/lookup' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { ...account('supervisor'), email: request.postDataJSON().email } });
+    }
+    if (path === '/api/staff/orders' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { items: [{ order_id: '9', user_id: '12', status: 'pending',
+        total: '5.10', created_at: '2026-11-28T12:00:00Z' }], total: 1 } });
+    }
+    if (path === '/api/staff/orders/9' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { order_id: '9', status: 'pending', total: '5.10',
+        created_at: '2026-11-28T12:00:00Z', payment_method: 'cash',
+        address: '1 Test Street', items: [{ ...product, quantity: 2, unit_price: '2.55' }] } });
+    }
     if (path === '/api/auth/me') return route.fulfill({ json: account(signedInRole) });
     if (path === '/api/auth/logout') {
       signedInRole = null;
@@ -113,7 +129,65 @@ try {
     await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
     await page.getByRole('button', { name: 'Sign in securely' }).click();
     await page.waitForURL(base + home);
+    if (selected !== title) {
+      await page.getByRole('status').filter({ hasText: `You're signed in as ${title}.` }).waitFor();
+    }
     await page.reload();
+    await page.getByRole('heading', { name: {
+      super_admin: 'Business overview', supervisor: 'Products', customer: /Little things.*Lasting impressions/,
+    }[role] }).waitFor();
+    if (role === 'supervisor') {
+      await page.getByText('Records Explorer', { exact: true }).waitFor();
+      const tabs = page.getByRole('navigation', { name: 'Records navigation' });
+      assert.deepEqual(await tabs.getByRole('link').allTextContents(), ['Products', 'Customers', 'Invoices']);
+      assert.equal(await page.locator('.sidebar').count(), 0);
+      await page.getByRole('row').filter({ hasText: product.stock_code }).waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      const displayName = page.getByRole('link', { name: /View record WHITE HANGING HEART/ });
+      await displayName.click();
+      await page.waitForURL(base + '/app/products/1');
+      const detail = page.getByRole('complementary', { name: 'Record details' });
+      await detail.getByRole('heading', { name: product.description }).waitFor();
+      await page.reload();
+      await detail.getByRole('heading', { name: product.description }).waitFor();
+      assert.equal(await detail.getByRole('link', { name: 'Manage stock' }).count(), 0);
+      await detail.getByRole('link', { name: 'Close record details' }).click();
+      await page.waitForURL(base + home);
+    }
+    if (role === 'super_admin') {
+      await page.getByRole('button', { name: 'Open navigation' }).click();
+      const sidebar = page.getByRole('navigation', { name: 'Workspace navigation' });
+      await sidebar.getByText('Business Records', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Close navigation' }).click();
+      const quick = page.getByRole('region', { name: 'Quick Actions' });
+      assert.equal(await quick.getByRole('link', { name: 'Manage team accounts' }).getAttribute('href'), '/app/users');
+      assert.equal(await quick.getByRole('link', { name: 'View inventory' }).getAttribute('href'), '/app/inventory');
+      assert.equal(await quick.getByRole('link', { name: 'Manage orders' }).getAttribute('href'), '/app/orders');
+      await quick.getByRole('link', { name: 'Manage team accounts' }).click();
+      await page.getByLabel('Account email').fill('team@example.test');
+      await page.getByRole('button', { name: 'Find account' }).click();
+      await page.getByRole('link', { name: 'Change role for this account' }).click();
+      assert.equal(await page.getByLabel('Account email').inputValue(), 'team@example.test');
+      await page.goto(base + '/app/orders');
+      await page.getByRole('link', { name: 'View order 9' }).click();
+      await page.getByText('1 Test Street', { exact: true }).waitFor();
+      await page.reload();
+      await page.getByText('1 Test Street', { exact: true }).waitFor();
+    }
+    const forbidden = {
+      super_admin: ['/store/catalog'],
+      supervisor: ['/app/overview', '/app/users/create', '/app/users/change-role', '/app/inventory', '/app/orders/9', '/store/catalog'],
+      customer: ['/app/overview', '/app/products', '/app/orders/9'],
+    }[role];
+    for (const path of forbidden) {
+      await page.goto(base + path);
+      await page.waitForURL(base + '/unauthorized');
+    }
+    await page.goto(base + home);
+    if (role === 'supervisor') {
+      await page.locator('.records-profile summary').click();
+      await page.getByRole('link', { name: 'Change password' }).waitFor();
+    }
     const signOut = page.getByRole('button', { name: 'Sign out' });
     await signOut.click();
     await page.waitForURL(base + '/login');

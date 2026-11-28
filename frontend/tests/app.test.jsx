@@ -76,12 +76,13 @@ test('demo API pagination and customer scope stay synthetic',async()=>{
 });
 test('super admin overview renders synthetic metrics without network',async()=>{
   mount();assert.ok(await screen.findByRole('heading',{name:'Business overview'}));
-  assert.ok(screen.getByRole('link',{name:'Team & access'}));
+  await screen.findByText('Total invoices');
+  assert.ok(screen.getByRole('link',{name:'Team Accounts'}));
 });
 test('read-only admin navigation excludes users and modifications',async()=>{
-  mount('/app/overview', sampleApi('supervisor'));fireEvent.click(await screen.findByRole('link',{name:'Products'}));
+  mount('/app/products', sampleApi('supervisor'));
   assert.ok(await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER'));
-  assert.equal(screen.queryByRole('link',{name:'Team & access'}),null);
+  assert.equal(screen.queryByRole('link',{name:'Team Accounts'}),null);
   assert.equal(screen.queryByRole('button',{name:'Add record'}),null);
 });
 test('expense manager interface is distinct and cannot navigate business records',async()=>{
@@ -242,13 +243,15 @@ test('login error clears password and keeps sign-in usable',async()=>{
   fireEvent.click(screen.getByRole('button',{name:'Sign in securely'}));
   assert.ok(await screen.findByRole('alert'));assert.equal(screen.getByLabelText('Password').value,'');
 });
-test('super admin write interfaces never enable persistence',async()=>{
-  mount('/app/products');await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');fireEvent.click(screen.getByRole('button',{name:'Add record'}));
-  assert.equal(screen.getByRole('button',{name:'Save unavailable'}).disabled,true);
-  assert.ok(screen.getByText(/No database changes will be made/));
+test('super admin product list omits unsupported record creation',async()=>{
+  mount('/app/products');
+  await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');
+  assert.equal(screen.queryByRole('button',{name:'Add record'}),null);
+  assert.ok(screen.getByRole('link',{name:'Inventory'}));
 });
 test('responsive navigation exposes an accessible mobile control',async()=>{
   mount();assert.ok(await screen.findByRole('button',{name:'Open navigation'}));
+  await screen.findByText('Total invoices');
   fireEvent.click(screen.getByRole('button',{name:'Open navigation'}));
   assert.ok(screen.getByRole('button',{name:'Close navigation'}));
 });
@@ -277,7 +280,8 @@ test('a live 401 during record loading revokes the frontend session',async()=>{
 test('product search and numeric sorting work with fixture API data',async()=>{
   mount('/app/products');await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');
   fireEvent.click(screen.getByRole('button',{name:'Price'}));
-  let rows=screen.getAllByRole('row');
+  const rows=await screen.findAllByRole('row');
+  assert.equal(screen.getByRole('columnheader',{name:'Price'}).getAttribute('aria-sort'),'ascending');
   const prices=rows.slice(1).map(row=>Number(row.cells[2].textContent.replace(/[^0-9.]/g,'')));
   assert.deepEqual(prices,[...prices].sort((a,b)=>a-b));
   fireEvent.change(screen.getByRole('textbox',{name:'Search products'}),{target:{value:'lantern'}});

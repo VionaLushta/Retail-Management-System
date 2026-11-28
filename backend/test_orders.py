@@ -92,6 +92,43 @@ class OrderTests(TestCase):
             finally:
                 del app.dependency_overrides[auth.get_current_user]
 
+    def test_order_history_accepts_pagination_and_checks_origin(self):
+        with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            for role, path, owner in [('customer', '/api/my/orders', (12,)),
+                                      ('super_admin', '/api/staff/orders', ())]:
+                with self.subTest(role=role), patch.dict(app.dependency_overrides, {
+                    auth.get_current_user: lambda: {'role': role, 'user_id': 12},
+                }), patch.object(orders, 'order_history', return_value={
+                    'items': [], 'total': 0, 'page': 2, 'page_size': 12,
+                }) as history:
+                    url = path + '?page=2&page_size=12'
+                    self.assertEqual(client.get(url).status_code, 200)
+                    if role == 'customer':
+                        history.assert_called_once_with(2, 12, *owner)
+                    else:
+                        history.assert_called_once_with(2, 12, status=None, sort='order_id', direction='desc')
+                    self.assertEqual(client.get(url + '&page=3').status_code, 422)
+                    self.assertEqual(client.get(url, headers={'Origin': 'https://example.com'}).status_code, 403)
+
+    def test_only_super_admin_can_fetch_staff_order_detail(self):
+        item = dict(product_id=2, stock_code='T2', description='Fixture', quantity=3, unit_price='2.50')
+        detail = dict(order_id=9, user_id=12, total='7.50', status='pending', created_at=datetime.now(timezone.utc),
+                      payment_method='card', address=None, city=None, postal_code=None, country=None,
+                      phone=None, items=[item], recipient_first_name=None, recipient_last_name=None,
+                      courier=None, delivery_latitude=None, delivery_longitude=None)
+        with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            for role, status in [('customer', 403), ('supervisor', 403), ('super_admin', 200)]:
+                with self.subTest(role=role), patch.dict(app.dependency_overrides, {
+                    auth.get_current_user: lambda: {'role': role, 'user_id': 12},
+                }), patch.object(orders, 'read_order', return_value=detail) as read:
+                    response = client.get('/api/staff/orders/9')
+                    self.assertEqual(response.status_code, status)
+                    if status == 200:
+                        self.assertEqual(response.json()['items'], [item])
+                        read.assert_called_once_with(9)
+                    else:
+                        read.assert_not_called()
+
     def test_email_is_scheduled_after_commit_only_for_new_orders(self):
         events = []
 

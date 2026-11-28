@@ -38,7 +38,7 @@ export function AppProvider({ children, apiFactory = createApi }) {
   }
   function clearSession() { setUser(null); setCart([]); }
   async function logout() {
-    try { await api.logout(); clearSession(); }
+    try { await api.logout(); clearSession(); setNotice(''); }
     catch (error) { setNotice('Sign-out was not confirmed by the server. Please retry.'); throw error; }
   }
   async function updateProfile(details) {

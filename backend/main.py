@@ -2,7 +2,7 @@
 import logging
 import os
 from contextlib import asynccontextmanager, contextmanager
-from ipaddress import ip_address
+from ipaddress import IPv4Address, ip_address, ip_network
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -63,7 +63,14 @@ app.include_router(auth_router)
 app.include_router(accounts_router)
 app.include_router(orders_router)
 app.include_router(staff_orders_router)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '::1'])
+trusted_hosts = ['127.0.0.1', 'localhost', '::1']
+if lan_host := os.getenv('RETAIL_LAN_HOST'):
+    address = IPv4Address(lan_host)
+    if not any(address in ip_network(network)
+               for network in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')):
+        raise RuntimeError('RETAIL_LAN_HOST must be a private IPv4 address.')
+    trusted_hosts.append(str(address))
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
 
 
 @app.middleware('http')
