@@ -9,8 +9,19 @@ import { provenance } from '../services/product-images';
 export function StoreHome() {
   return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Transparent catalog experience</span><span><ShoppingBag size={20}/> Your bag, in your browser memory</span></section><Catalog featured/></>;
 }
+function addToBag(setCart, product, quantity) {
+  setCart(current => {
+    const existing = current.find(row => row.product.product_id === product.product_id);
+    if (!existing) return [...current, { product, quantity }];
+    return current.map(row => row === existing
+      ? { ...row, product, quantity: Math.min(99, row.quantity + quantity) }
+      : row);
+  });
+}
+
 export function Catalog({ featured = false }) {
-  const { user, loading } = useApp();
+  const { user, loading, setCart } = useApp();
+  const [added, setAdded] = useState('');
   const [page,setPage] = useState(1);
   const [search,setSearch] = useState('');
   const [query,setQuery] = useState('');
@@ -19,7 +30,20 @@ export function Catalog({ featured = false }) {
   let rows = [...(state.data?.items || [])];
   if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (a.description || '').localeCompare(b.description || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
   if (featured) rows = rows.slice(0,4);
-  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description="Database catalog - API prices in GBP - AI illustrations where available" action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Source catalog order</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select></div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <div className="product-grid">{rows.map(row => <Link className="product-card" key={row.product_id} to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{row.description || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span></Link>)}</div> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
+  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description="Database catalog - API prices in GBP - AI illustrations where available" action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Source catalog order</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select></div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <>
+    <p className="muted" role="status">{added && <>{added} added to your bag. <Link to="/store/cart">View bag</Link></>}</p>
+    <div className="product-grid">{rows.map(row => <article className="product-card" key={row.product_id}>
+      <Link to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{row.description || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span>
+      </Link>
+      <button type="button" className="button primary full" style={{ marginTop: 8 }}
+        disabled={!cartCompatiblePrice(row.current_price)}
+        aria-label={`Add ${row.description || row.stock_code} to bag`}
+        onClick={() => {
+          addToBag(setCart, row, 1);
+          setAdded(row.description || row.stock_code);
+        }}>Add to bag</button>
+      {!row.is_active && <small>Unavailable for checkout</small>}
+    </article>)}</div></> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
 }
 function ArrowUpRightIcon() { return <ArrowRight size={15} className="diagonal-arrow"/>; }
 export function StoreProduct() {
@@ -29,19 +53,17 @@ export function StoreProduct() {
   const [quantity,setQuantity] = useState(1);
   const [notice,setNotice] = useState('');
   function add(product) {
-    setCart(current => {
-      const existing = current.find(row => row.product.product_id === product.product_id);
-      return existing ? current.map(row => row === existing ? {...row,quantity:Math.min(99,row.quantity+quantity)} : row) : [...current,{product,quantity}];
-    });
+    addToBag(setCart, product, quantity);
     setNotice('Added to your shopping bag.');
   }
-  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><Badge>DATABASE PRODUCT</Badge><h1>{state.data.description || state.data.stock_code}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. No inventory count is available. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p><label>Quantity<input aria-label="Quantity" type="number" min="1" max="99" value={quantity} onChange={e => setQuantity(Math.min(99,Math.max(1,Number(e.target.value)||1)))}/></label><button className="button primary full" disabled={!state.data.is_active || !cartCompatiblePrice(state.data.current_price)} onClick={() => add(state.data)}><ShoppingBag size={18}/> Add to bag</button>{!state.data.is_active && <p className="notice">This product is inactive and cannot be ordered.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
+  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><Badge>DATABASE PRODUCT</Badge><h1>{state.data.description || state.data.stock_code}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. No inventory count is available. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p><label>Quantity<input aria-label="Quantity" type="number" min="1" max="99" value={quantity} onChange={e => setQuantity(Math.min(99,Math.max(1,Number(e.target.value)||1)))}/></label><button className="button primary full" disabled={!cartCompatiblePrice(state.data.current_price)} onClick={() => add(state.data)}><ShoppingBag size={18}/> Add to bag</button>{!state.data.is_active && <p className="notice">You can add this product to your bag. It is unavailable for checkout.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
 }
 export function Cart() {
   const { cart, setCart, user } = useApp();
   const { state } = useLocation();
   const [reviewing, setReviewing] = useState(state?.reviewCheckout === true);
   const [accountMode, setAccountMode] = useState(null);
+  const hasInactiveItems = cart.some(({ product }) => product.is_active === false);
   const showCheckout = reviewing && user?.role === 'customer';
 
   function update(id, quantity) {
@@ -66,6 +88,7 @@ export function Cart() {
           <div>
             <Link to={`/store/products/${product.product_id}`}>{product.description || product.stock_code}</Link>
             <small>{money(product.current_price)} each</small>
+            {product.is_active === false && <small>Unavailable for checkout</small>}
             <div className="quantity-control">
               <button aria-label={`Decrease ${product.description}`} disabled={quantity === 1} onClick={() => update(product.product_id, quantity - 1)}><Minus size={14}/></button>
               <span>{quantity}</span>
@@ -79,6 +102,7 @@ export function Cart() {
       </section>}
       <div className="bag-checkout">
       {!!cart.length && <OrderSummary cart={cart}>
+        {hasInactiveItems && <p>You can review delivery details now. Remove unavailable products before placing your order.</p>}
         {!showCheckout && (user?.role === 'customer'
           ? <button className="button primary full" onClick={() => setReviewing(true)}>
             Review checkout <ArrowRight size={17}/>
@@ -123,7 +147,7 @@ function BagAccount({ mode, setMode }) {
         });
         registered = true;
       }
-      const account = await login(email, password);
+      const account = await login(email, password, fields.has('remember_me'));
       if (account.role !== 'customer') setError('Sign in with a customer account to place an order.');
     } catch (failure) {
       if (registered) {
@@ -153,6 +177,9 @@ function BagAccount({ mode, setMode }) {
       {creating && <p className="bag-account-hint" id="bag-password-hint">Use at least 12 characters.</p>}
       {creating && <label>Confirm password<input name="confirmation" type="password" autoComplete="new-password"
         minLength={12} maxLength={128} required/></label>}
+      <label className="checkout-address-confirm">
+        <input name="remember_me" type="checkbox"/> Keep me signed in for 7 days
+      </label>
       {error && <p className="field-error" role="alert">{error}</p>}
       <button className="button primary full">{busy ? 'Please wait…' : creating ? 'Create account' : 'Sign in'}</button>
       <button type="button" className="text-link bag-account-switch" onClick={() => {
@@ -174,6 +201,7 @@ export function OrderSummary({ cart, children }) {
 }
 
 const couriers = { lumi: 'Posta Lumi', mali: 'Posta Mali', ylli: 'Posta Ylli' };
+const courierEstimates = { lumi: '1?2', mali: '2?3', ylli: '3?5' };
 const addressFields = { address: '', city: '', postal_code: '', country: '' };
 function googleMapsSearch(query) {
   return `https://www.google.com/maps/search/?${new URLSearchParams({ api: '1', query })}`;
@@ -185,6 +213,11 @@ export function Checkout({ inline = false }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [addressFieldsValue, setAddressFieldsValue] = useState(addressFields);
+  const [phone, setPhone] = useState('');
+  const [courier, setCourier] = useState('');
+  const history = useResource('my/orders');
+  const lastOrderId = history.data?.items?.[0]?.order_id;
+  const { data: lastOrder } = useResource('my/orders', { id: lastOrderId, enabled: Boolean(lastOrderId) });
   const [addressConfirmed, setAddressConfirmed] = useState(false);
   const [location, setLocation] = useState('');
   const [locationMessage, setLocationMessage] = useState('');
@@ -198,6 +231,7 @@ export function Checkout({ inline = false }) {
   const mapUrl = googleMapsSearch(location || addressLabel);
   const addressComplete = addressParts.every(Boolean);
   const needsLivePrices = cart.some(row => row.preview);
+  const hasInactiveItems = cart.some(row => !row.preview && row.product.is_active === false);
 
   useEffect(() => {
     if (!needsLivePrices) return;
@@ -226,6 +260,15 @@ export function Checkout({ inline = false }) {
     return () => controller.abort();
   }, [api, cart, catalogAttempt, needsLivePrices, setCart]);
 
+  function useLastDeliveryAddress() {
+    const { address, city, postal_code, country, phone: savedPhone } = lastOrder;
+    setAddressFieldsValue({ address, city, postal_code, country });
+    setPhone(savedPhone);
+    setLocation('');
+    setLocationMessage('');
+    setAddressConfirmed(false);
+  }
+
   function updateAddress(event) {
     const { name, value } = event.currentTarget;
     setAddressFieldsValue(current => ({ ...current, [name]: value }));
@@ -252,7 +295,7 @@ export function Checkout({ inline = false }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (inFlight.current || locating || needsLivePrices) return;
+    if (inFlight.current || locating || needsLivePrices || hasInactiveItems) return;
     if (!addressComplete || !addressConfirmed) {
       setError('Complete and confirm the delivery address to place your order.');
       return;
@@ -304,6 +347,7 @@ export function Checkout({ inline = false }) {
   </section>;
 
   const priceCheck = <>
+    {hasInactiveItems && <p role="alert">Remove unavailable products from your bag to place an order.</p>}
     {needsLivePrices && !catalogError && <p role="status">Checking availability and live prices…</p>}
     {catalogError && <>
       <p role="alert">{catalogError}</p>
@@ -321,11 +365,14 @@ export function Checkout({ inline = false }) {
           <form onSubmit={submit} onChange={() => { if (error) setError(''); }}>
             <fieldset disabled={busy}>
               <legend>Delivery details</legend>
+              {lastOrder && <button type="button" className="button secondary" onClick={useLastDeliveryAddress}>
+                Use address from my last order
+              </button>}
               <div className="form-grid">
                 <label>First name<input name="first_name" autoComplete="shipping given-name" defaultValue={user.first_name} maxLength={100} required/></label>
                 <label>Last name<input name="last_name" autoComplete="shipping family-name" defaultValue={user.last_name} maxLength={100} required/></label>
               </div>
-              <label>Phone number<input name="phone" type="tel" autoComplete="shipping tel" minLength={6} maxLength={31} required/></label>
+              <label>Phone number<input name="phone" type="tel" autoComplete="shipping tel" value={phone} onChange={event => setPhone(event.target.value)} minLength={6} maxLength={31} required/></label>
               <label>Street address<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
               <div className="form-grid">
                 <label>City<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>
@@ -349,15 +396,16 @@ export function Checkout({ inline = false }) {
                   Use this delivery address
                 </label>}
               </div>
-              <label>Delivery courier (test)<select name="courier" defaultValue="" required>
+              <label>Delivery courier (test)<select name="courier" value={courier} onChange={event => setCourier(event.target.value)} required>
                 <option value="" disabled>Choose a courier</option>
                 {Object.entries(couriers).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select></label>
+              {courier && <p role="status">Estimated delivery (demo): {courierEstimates[courier]} business days.</p>}
               <label>Payment on delivery<select name="payment_method" defaultValue="cash">
                 <option value="cash">Cash on delivery</option>
                 <option value="card">Card on delivery</option>
               </select></label>
-              <button className="button primary full" disabled={locating || needsLivePrices || !addressConfirmed}>{busy ? 'Placing order…' : 'Place order'}</button>
+              <button className="button primary full" disabled={locating || needsLivePrices || hasInactiveItems || !addressConfirmed}>{busy ? 'Placing order…' : 'Place order'}</button>
             </fieldset>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}

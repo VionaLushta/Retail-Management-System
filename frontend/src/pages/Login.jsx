@@ -28,7 +28,7 @@ function RoleSignIn({ choice, loading }) {
     setBusy(true);
     setError('');
     try {
-      const user = await login(data.get('email'), data.get('password'));
+      const user = await login(data.get('email'), data.get('password'), data.has('remember_me'));
       navigate(user.role === "customer" && state?.checkout ? "/store/cart" : roles[user.role].home,
         { replace: true, state: state?.checkout ? { reviewCheckout: true } : undefined });
     } catch (failure) {
@@ -45,6 +45,9 @@ function RoleSignIn({ choice, loading }) {
     <form onSubmit={submit}>
       <label>Email address<input name="email" type="email" autoComplete="username" maxLength={255} required/></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" maxLength={128} required/></label>
+      {choice.role === 'customer' && <label className="checkout-address-confirm">
+        <input name="remember_me" type="checkbox"/> Keep me signed in for 7 days
+      </label>}
       <Link className="text-link auth-forgot" to="/forgot-password">Forgot password?</Link>
       {error && <p role="alert" className="field-error">{error}</p>}
       <button className="button primary full" disabled={busy || loading}>

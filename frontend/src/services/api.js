@@ -37,9 +37,9 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
   }
   return {
     me: () => request('/auth/me', { notifyOnUnauthorized: false }),
-    async login(email, password) {
+    async login(email, password, rememberMe = false) {
       try {
-        return await request('/auth/login', { method: 'POST', body: { email, password }, notifyOnUnauthorized: false });
+        return await request('/auth/login', { method: 'POST', body: { email, password, ...(rememberMe ? { remember_me: true } : {}) }, notifyOnUnauthorized: false });
       } catch (error) {
         if (error.status === 401) error.message = 'Invalid email or password.';
         throw error;

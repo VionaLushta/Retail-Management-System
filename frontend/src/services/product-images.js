@@ -1,6 +1,40 @@
 // Local, AI-generated interpretations. Matching requires both source stock code
 // and description; never assign an image by database ID or invent a source photo.
 const descriptions = {
+  '23210': 'WHITE ROCKING HORSE HAND PAINTED',
+  '48111': 'DOORMAT 3 SMILEY CATS',
+  '35598D': 'PINK/WHITE CHRISTMAS TREE 60CM',
+  '84031A': 'CHARLIE+LOLA RED HOT WATER BOTTLE',
+  '90180A': 'BLACK+WHITE NECKLACE W TASSEL',
+  '85036B': 'CHOCOLATE 1 WICK MORRIS BOX CANDLE',
+  '35607B': 'BLACK FEATHER CHRISTMAS DECORATION',
+  '35610A': 'PINK CHRISTMAS FLOCK DROPLET',
+  '23065': 'LARGE DECO JEWELLERY STAND',
+  '85096': 'HILDA CANDY SPOT RABBIT',
+  '85152': 'HAND OVER THE CHOCOLATE SIGN',
+  '22292': 'HANGING CHICK YELLOW DECORATION',
+  '20677': 'PINK POLKADOT BOWL',
+  '21251': 'DINOSAUR HEIGHT CHART STICKER SET',
+  '21716': 'BOYS VINTAGE TIN SEASIDE BUCKET',
+  '23506': 'MINI PLAYING CARDS SPACEBOY',
+  '90202A': 'PURPLE ENAMEL FLOWER HAIR TIE',
+  '84507C': 'BLUE CIRCLES DESIGN MONKEY DOLL',
+  '23275': 'SET OF 3 HANGING OWLS OLLIE BEAK',
+  '84658': 'WHITE STITCHED CUSHION COVER',
+  '17109D': 'FLOWER FAIRY INCENSE BOUQUET',
+  '22899': 'CHILDREN\'S APRON DOLLY GIRL',
+  '90043': 'COPPER AND BRASS BAG CHARM',
+  '90024B': 'NEW BAROQUE B\'FLY NECKLACE RED',
+  '22345': 'PARTY PIZZA DISH BLUE POLKADOT',
+  '22734': 'SET OF 6 RIBBONS VINTAGE CHRISTMAS',
+  '22874': 'NUMBER TILE COTTAGE GARDEN 6',
+  '84715': 'SET OF 6 ICE CREAM SKITTLES',
+  '21976': 'PACK OF 60 MUSHROOM CAKE CASES',
+  '21991': 'BOHEMIAN COLLAGE STATIONERY SET',
+  '22182': 'CAKE STAND VICTORIAN FILIGREE SMALL',
+  '22449': 'SILK PURSE BABUSHKA PINK',
+  '21930': 'JUMBO STORAGE BAG SKULLS',
+  '21874': 'GIN AND TONIC MUG',
   '85123A': 'WHITE HANGING HEART T-LIGHT HOLDER',
   '71053': 'WHITE METAL LANTERN',
   '84406B': 'CREAM CUPID HEARTS COAT HANGER',
@@ -145,12 +179,35 @@ const descriptions = {
   '22224': 'WHITE LOVEBIRD LANTERN',
   '21340': 'CLASSIC METAL BIRDCAGE PLANT HOLDER',
   '22189': 'CREAM HEART CARD HOLDER',
+  '16052': 'TEATIME PUSH DOWN RUBBER',
+  '20828': 'GLITTER BUTTERFLY CLIPS',
+  '20941': 'FROG CANDLE',
+  '21096': 'SET/6 FRUIT SALAD PAPER PLATES',
+  '21499': 'BLUE POLKADOT WRAP',
+  '21703': 'BAG 125g SWIRLY MARBLES',
+  '21722': 'SWEET PUDDING STICKER SHEET',
+  '21839': 'MUMMY MOUSE RED GINGHAM RIBBON',
+  '21849': 'SILVER DIAMANTE PEN IN GIFT BOX',
+};
+// Specific live descriptions reconciled against the product name in the source catalog.
+const alternateDescriptions = {
+  '90180A': 'stock check',
+  '85036B': 'damages wax',
+  '35607B': 'thrown away',
+  '35610A': 'thrown away',
+  '23065': 'LARGE JEWELLERY STAND',
+  '85096': 'label mix up',
+  '84406B': 'incorrectly made-thrown away.',
 };
 const normalize = value => String(value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
 export function imageFor(product) {
-  const code = String(product?.stock_code ?? '');
-  if (!descriptions[code] || normalize(product.description) !== normalize(descriptions[code])) return null;
-  return { src: `/images/products/${code}.png`, alt: `AI-generated illustration of ${product.description}. Not a verified original product photograph.` };
+  const stockCode = String(product?.stock_code ?? '');
+  const code = stockCode === '84031a' ? '84031A' : stockCode;
+  const name = descriptions[code];
+  const description = normalize(product?.description);
+  if (!name || !description) return null;
+  if (description !== normalize(name) && description !== normalize(alternateDescriptions[code])) return null;
+  return { src: `/images/products/${code}.png`, alt: `AI-generated illustration of ${name}. Not a verified original product photograph.` };
 }
 export const provenance = {
   origin: 'Not provided by the dataset',

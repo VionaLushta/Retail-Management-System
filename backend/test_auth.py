@@ -69,6 +69,21 @@ class AuthTests(unittest.TestCase):
         self.assertNotIn('synthetic-private-value', response.text + str(logs.output))
         self.notification_mock.assert_not_called()
 
+    def test_customer_can_choose_a_browser_session_or_remember_me(self):
+        normal = self.login(101)
+        self.assertEqual(normal.status_code, 200)
+        self.assertNotIn('Max-Age', normal.headers['set-cookie'])
+
+        remembered = self.login(101, remember_me=True)
+        self.assertEqual(remembered.status_code, 200)
+        self.assertIn('Max-Age=604800', remembered.headers['set-cookie'])
+        token = self.client.cookies.get(auth.COOKIE)
+        self.assertEqual(self.client.post('/api/auth/logout').status_code, 204)
+        self.assertNotIn(auth.key_for(token), auth.sessions)
+
+        staff = self.login(100, remember_me=True)
+        self.assertIn('Max-Age=1800', staff.headers['set-cookie'])
+
     def test_login_notification_only_on_successful_credentials(self):
         self.assertEqual(self.login(101).status_code, 200)
         self.notification_mock.assert_called_once()

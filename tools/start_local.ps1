@@ -4,12 +4,6 @@ param()
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $frontend = Join-Path $project 'frontend'
-$chrome = @(
-    "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
-    "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
-    "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
-) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-if (!$chrome) { throw 'Google Chrome was not found.' }
 $curl = (Get-Command curl.exe -CommandType Application).Source
 $null = Get-Command npm.cmd -CommandType Application
 
@@ -54,5 +48,9 @@ $vite = Start-Process -FilePath $env:ComSpec -ArgumentList '/d /c npm.cmd run de
 $login = 'http://127.0.0.1:5173/login'
 Wait-ForLocalService $vite 'Frontend' $login '200' $frontendErrors
 Wait-ForLocalService $vite 'Frontend API proxy' 'http://127.0.0.1:5173/api/products' '401' $frontendErrors
-Start-Process -FilePath $chrome -ArgumentList '--new-window', $login
-Write-Host "Frontend ready. Opened $login in Chrome."
+Write-Host "Frontend ready at $login"
+try {
+    Start-Process -FilePath $login
+} catch {
+    Write-Warning "Could not open the default browser. Open $login manually."
+}

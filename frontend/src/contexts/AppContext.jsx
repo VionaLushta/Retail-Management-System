@@ -29,8 +29,8 @@ export function AppProvider({ children, apiFactory = createApi }) {
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [api]);
-  async function login(email, password) {
-    const value = await api.login(email, password);
+  async function login(email, password, rememberMe) {
+    const value = await api.login(email, password, rememberMe);
     if (!acceptedUser(value)) throw new Error('This account is not supported.');
     setUser(value);
     setNotice('');

@@ -19,6 +19,7 @@ from .email_service import notify_account_event, ENABLED_ROLES, logger as notifi
 ROLES = frozenset(PERMISSIONS)
 COOKIE = 'retail_session'
 SESSION_SECONDS = 1800
+REMEMBERED_CUSTOMER_SESSION_SECONDS = 7 * 24 * 60 * 60
 hasher = PasswordHasher(type=Type.ID, time_cost=3, memory_cost=65536, parallelism=4)
 # Random dummy hash equalizes unknown-email and inactive-user password work.
 dummy_hash = hasher.hash(secrets.token_urlsafe(32))
@@ -66,7 +67,7 @@ def revoke(token):
             session_versions.pop(key_for(token), None)
 
 
-def create_session(user_id, previous=None, *, credential_version=0):
+def create_session(user_id, previous=None, *, credential_version=0, lifetime=SESSION_SECONDS):
     now = time.monotonic()
     revoke(previous)
     token = secrets.token_urlsafe(32)
@@ -77,7 +78,7 @@ def create_session(user_id, previous=None, *, credential_version=0):
                 session_versions.pop(key, None)
         if len(sessions) >= 10000:
             raise HTTPException(503, 'Authentication temporarily unavailable.')
-        sessions[key_for(token)] = (user_id, now + SESSION_SECONDS)
+        sessions[key_for(token)] = (user_id, now + lifetime)
         session_versions[key_for(token)] = credential_version
     return token
 
@@ -173,9 +174,13 @@ def login(payload: LoginRequest, request: Request, response: Response, backgroun
         valid = verify_password(encoded, payload.password.get_secret_value())
         if not valid or not user or not user['is_active'] or user['role'] not in ROLES:
             raise HTTPException(401, 'Invalid email or password.')
+        customer = user['role'] == 'customer'
+        remember = customer and payload.remember_me
+        lifetime = REMEMBERED_CUSTOMER_SESSION_SECONDS if remember else SESSION_SECONDS
         token = create_session(user['user_id'], request.cookies.get(COOKIE),
-                               credential_version=user.get('credential_version', 0))
-        response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
+                               credential_version=user.get('credential_version', 0), lifetime=lifetime)
+        max_age = None if customer and not remember else lifetime
+        response.set_cookie(COOKIE, token, max_age=max_age, httponly=True,
                             secure=False, samesite='strict', path='/api')
         if user['role'] in ENABLED_ROLES:
             background_tasks.add_task(

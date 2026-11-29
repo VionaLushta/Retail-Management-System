@@ -5,12 +5,59 @@ verified photographs of the original products. Each is visibly labelled
 "AI illustration" in the UI and has a descriptive alternative text. Exact colors,
 shape, materials and styling are not verified product specifications.
 
+Some rows in the live catalog show inventory notes in the description field.
+For explicitly matched stock codes and notes, the illustration uses the product
+description from the source catalog.
+
 The source is the user's Online Retail.xlsx, the public Online Retail dataset:
 Chen, D. (2015), UCI Machine Learning Repository, DOI 10.24432/C5BW33, CC BY 4.0.
 https://archive.ics.uci.edu/dataset/352/online+retail
 
 | File / StockCode | Description |
 | --- | --- |
+| 23210.png | WHITE ROCKING HORSE HAND PAINTED |
+| 48111.png | DOORMAT 3 SMILEY CATS |
+| 35598D.png | PINK/WHITE CHRISTMAS TREE 60CM |
+| 84031A.png | CHARLIE+LOLA RED HOT WATER BOTTLE |
+| 90180A.png | BLACK+WHITE NECKLACE W TASSEL |
+| 85036B.png | CHOCOLATE 1 WICK MORRIS BOX CANDLE |
+| 35607B.png | BLACK FEATHER CHRISTMAS DECORATION |
+| 35610A.png | PINK CHRISTMAS FLOCK DROPLET |
+| 23065.png | LARGE DECO JEWELLERY STAND |
+| 85096.png | HILDA CANDY SPOT RABBIT |
+| 85152.png | HAND OVER THE CHOCOLATE SIGN |
+| 22292.png | HANGING CHICK YELLOW DECORATION |
+| 20677.png | PINK POLKADOT BOWL |
+| 21251.png | DINOSAUR HEIGHT CHART STICKER SET |
+| 21716.png | BOYS VINTAGE TIN SEASIDE BUCKET |
+| 23506.png | MINI PLAYING CARDS SPACEBOY |
+| 90202A.png | PURPLE ENAMEL FLOWER HAIR TIE |
+| 84507C.png | BLUE CIRCLES DESIGN MONKEY DOLL |
+| 23275.png | SET OF 3 HANGING OWLS OLLIE BEAK |
+| 84658.png | WHITE STITCHED CUSHION COVER |
+| 17109D.png | FLOWER FAIRY INCENSE BOUQUET |
+| 22899.png | CHILDREN'S APRON DOLLY GIRL |
+| 90043.png | COPPER AND BRASS BAG CHARM |
+| 90024B.png | NEW BAROQUE B'FLY NECKLACE RED |
+| 22345.png | PARTY PIZZA DISH BLUE POLKADOT |
+| 22734.png | SET OF 6 RIBBONS VINTAGE CHRISTMAS |
+| 22874.png | NUMBER TILE COTTAGE GARDEN 6 |
+| 84715.png | SET OF 6 ICE CREAM SKITTLES |
+| 21976.png | PACK OF 60 MUSHROOM CAKE CASES |
+| 21991.png | BOHEMIAN COLLAGE STATIONERY SET |
+| 22182.png | CAKE STAND VICTORIAN FILIGREE SMALL |
+| 22449.png | SILK PURSE BABUSHKA PINK |
+| 21930.png | JUMBO STORAGE BAG SKULLS |
+| 21874.png | GIN AND TONIC MUG |
+| 16052.png | TEATIME PUSH DOWN RUBBER |
+| 20828.png | GLITTER BUTTERFLY CLIPS |
+| 20941.png | FROG CANDLE |
+| 21096.png | SET/6 FRUIT SALAD PAPER PLATES |
+| 21499.png | BLUE POLKADOT WRAP |
+| 21703.png | BAG 125g SWIRLY MARBLES |
+| 21722.png | SWEET PUDDING STICKER SHEET |
+| 21839.png | MUMMY MOUSE RED GINGHAM RIBBON |
+| 21849.png | SILVER DIAMANTE PEN IN GIFT BOX |
 | 85123A.png | WHITE HANGING HEART T-LIGHT HOLDER |
 | 71053.png | WHITE METAL LANTERN |
 | 84406B.png | CREAM CUPID HEARTS COAT HANGER |

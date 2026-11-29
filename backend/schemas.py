@@ -66,6 +66,7 @@ class LoginRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     email: str = Field(min_length=3, max_length=255)
     password: SecretStr
+    remember_me: bool = False
 
     @field_validator('email')
     @classmethod

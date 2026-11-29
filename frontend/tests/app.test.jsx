@@ -106,6 +106,30 @@ test('cart quantities calculate correctly',async()=>{
   fireEvent.click(screen.getByRole('button',{name:'Increase WHITE HANGING HEART T-LIGHT HOLDER'}));
   assert.ok(screen.getAllByText('£5.10').length>=1);
 });
+test('customer can add an available product directly from the catalog', async () => {
+  const apiFactory = () => {
+    const api = sampleApi('customer')();
+    return { ...api, list: async (...args) => {
+      const result = await api.list(...args);
+      return { ...result, items: [{ ...result.items[0], is_active: true }, { ...result.items[1], is_active: false }] };
+    } };
+  };
+  mount('/store/catalog', apiFactory);
+  const add = await screen.findByRole('button', { name: 'Add WHITE HANGING HEART T-LIGHT HOLDER to bag' });
+  const addInactive = screen.getByRole('button', { name: 'Add WHITE METAL LANTERN to bag' });
+  assert.equal(addInactive.disabled, false);
+  fireEvent.click(add);
+  fireEvent.click(addInactive);
+  fireEvent.click(screen.getByRole('link', { name: 'View bag' }));
+  assert.ok(await screen.findByRole('button', { name: 'Increase WHITE HANGING HEART T-LIGHT HOLDER' }));
+  assert.ok(screen.getByRole('button', { name: 'Remove WHITE METAL LANTERN' }));
+  assert.ok(screen.getByText('You can review delivery details now. Remove unavailable products before placing your order.'));
+  fireEvent.click(screen.getByRole('button', { name: 'Review checkout' }));
+  assert.ok(screen.getByLabelText('First name'));
+  assert.equal(screen.getByRole('button', { name: 'Place order' }).disabled, true);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove WHITE METAL LANTERN' }));
+  assert.equal(screen.queryByText('Remove unavailable products from your bag to place an order.'), null);
+});
 test('real API failure remains an error instead of displaying demo products',async()=>{
   const apiFactory=()=>({me:async()=>demoUser('super_admin'),list:async()=>{throw new ApiError(503);}});
   mount('/app/products',apiFactory);
@@ -356,12 +380,18 @@ test('images match source stock code AND description, never database IDs or coun
   assert.match(image.alt,/AI-generated illustration/);
   assert.equal(imageFor({...product,description:'Unrelated item'}),null);
   assert.equal(imageFor({...product,stock_code:'UNKNOWN'}),null);
+  const inventoryNote = {stock_code:'85096',description:'label mix up'};
+  assert.equal(imageFor(inventoryNote).src,'/images/products/85096.png');
+  assert.match(imageFor(inventoryNote).alt,/HILDA CANDY SPOT RABBIT/);
+  assert.equal(imageFor({...inventoryNote,stock_code:'20677'}),null);
+  assert.equal(imageFor({stock_code:'84031a',description:'CHARLIE+LOLA RED HOT WATER BOTTLE'}).src,
+    '/images/products/84031A.png');
   assert.equal(provenance.origin,'Not provided by the dataset');
   assert.match(provenance.countryNote,/not where the product was made/);
 });
 test('all local illustrations exist and preview products have matching mappings',()=>{
   const illustrated=products.filter(row=>imageFor(row));
-  assert.equal(illustrated.length,144);
+  assert.equal(illustrated.length,188);
   for(const row of illustrated){const image=imageFor(row);assert.ok(existsSync('public'+image.src));}
 });
 test('failed image loading shows an honest placeholder',()=>{

@@ -2546,6 +2546,11 @@
             "format": "password",
             "title": "Password",
             "writeOnly": true
+          },
+          "remember_me": {
+            "type": "boolean",
+            "title": "Remember Me",
+            "default": false
           }
         },
         "additionalProperties": false,
