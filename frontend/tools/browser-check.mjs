@@ -10,11 +10,11 @@ const server = await createServer({
 });
 const roles = [
   ['Super Admin', 'super_admin', '/app/overview'],
-  ['Read-Only Admin', 'supervisor', '/app/overview'],
+  ['Read-Only Admin', 'supervisor', '/app/products'],
   ['Customer', 'customer', '/store'],
 ];
 const account = role => ({
-  role, is_active: true, first_name: 'Test', last_name: 'User', email: 'test@example.invalid',
+  role, user_id: 100, is_active: true, first_name: 'Test', last_name: 'User', email: 'test@example.invalid',
 });
 const product = {
   product_id: 1, stock_code: '85123A', description: 'WHITE HANGING HEART T-LIGHT HOLDER',
@@ -47,12 +47,34 @@ try {
       signedInRole = expectedRole;
       return route.fulfill({ json: account(signedInRole), headers: { 'set-cookie': syntheticCookie } });
     }
+    if (path === '/api/ready') return route.fulfill({ json: { status: 'ready' } });
     const hasSession = signedInRole && (await request.headerValue('cookie'))?.includes('retail_test=session');
     if (path === '/api/public/products' || (hasSession && path === '/api/catalog/products')) {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (!hasSession) return route.fulfill({ status: 401, json: {} });
+    if (path === '/api/products') {
+      return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
+    }
+    if (path === '/api/products/1') return route.fulfill({ json: product });
+    if (path === '/api/auth/accounts/lookup' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { ...account('supervisor'), email: request.postDataJSON().email } });
+    }
+    if (path === '/api/staff/orders' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { items: [{ order_id: '9', user_id: '12', status: 'pending',
+        total: '5.10', created_at: '2026-11-28T12:00:00Z' }], total: 1 } });
+    }
+    if (path === '/api/staff/orders/9' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { order_id: '9', status: 'pending', total: '5.10',
+        created_at: '2026-11-28T12:00:00Z', payment_method: 'cash',
+        address: '1 Test Street', items: [{ ...product, quantity: 2, unit_price: '2.55' }] } });
+    }
     if (path === '/api/auth/me') return route.fulfill({ json: account(signedInRole) });
+    if (path === '/api/finance/report') return route.fulfill({ json: {
+      start: '2026-01-01', end: '2026-11-28', group: 'month', order_count: 0,
+      order_value: '0.00', customer_count: 0, product_count: 1, orders: [],
+      expense_total: null, expenses: null, top_products: [],
+    } });
     if (path === '/api/auth/logout') {
       signedInRole = null;
       return route.fulfill({ status: 204, headers: { 'set-cookie': `${syntheticCookie}; Max-Age=0` } });
@@ -113,7 +135,16 @@ try {
     await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
     await page.getByRole('button', { name: 'Sign in securely' }).click();
     await page.waitForURL(base + home);
+    const restored = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/me' && response.ok());
+    if (selected !== title) {
+      await page.getByRole('status').filter({ hasText: `You're signed in as ${title}.` }).waitFor();
+    }
     await page.reload();
+    await restored;
+    if (role === 'supervisor') {
+      await page.getByText('Records Explorer', { exact: true }).waitFor();
+      await page.locator('.records-profile summary').click();
+    }
     const signOut = page.getByRole('button', { name: 'Sign out' });
     await signOut.click();
     await page.waitForURL(base + '/login');

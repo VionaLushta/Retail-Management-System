@@ -4,70 +4,84 @@ import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, M
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, Empty, PageHeading, Pagination, ProductArt, ResourceState } from '../components/UI';
-import { money, cartTotal, cartCompatiblePrice } from '../services/policy';
-import { provenance } from '../services/product-images';
+import { money, cartTotal, cartCompatiblePrice, productCanBeOrdered, orderQuantityLimit } from '../services/policy';
+import { provenance, productName } from '../services/product-images';
+import { applyQuote, checkoutFingerprint, forgetCheckout, pendingCheckout, rememberCheckout } from '../services/checkout';
 export function StoreHome() {
   return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Transparent catalog experience</span><span><ShoppingBag size={20}/> Your bag, in your browser memory</span></section><Catalog featured/></>;
 }
-function addToBag(setCart, product, quantity) {
+function canAddToBag(product, cart, demo) {
+  return productCanBeOrdered(demo ? { ...product, is_active: true } : product) &&
+    (cart.length < 100 || cart.some(row => row.product.product_id === product.product_id));
+}
+
+function addToBag(setCart, product, quantity, demo, guest) {
   setCart(current => {
+    if (!canAddToBag(product, current, demo)) return current;
     const existing = current.find(row => row.product.product_id === product.product_id);
-    if (!existing) return [...current, { product, quantity }];
+    const limit = orderQuantityLimit(product);
+    if (!existing) return [...current, { product, quantity: Math.min(limit, Math.trunc(quantity)),
+      ...(guest && !demo ? { preview: true } : {}) }];
     return current.map(row => row === existing
-      ? { ...row, product, quantity: Math.min(99, row.quantity + quantity) }
+      ? { ...row, product, quantity: Math.min(limit, row.quantity + Math.trunc(quantity)) }
       : row);
   });
 }
 
 export function Catalog({ featured = false }) {
-  const { user, loading, setCart } = useApp();
+  const { user, loading, setCart, cart, demo } = useApp();
   const [added, setAdded] = useState('');
   const [page,setPage] = useState(1);
   const [search,setSearch] = useState('');
   const [query,setQuery] = useState('');
+  const [availableOnly, setAvailableOnly] = useState(false);
   const [sort,setSort] = useState('default');
-  const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{ page,search,enabled: !loading });
+  const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{ page,search,availableOnly,enabled: !loading });
   let rows = [...(state.data?.items || [])];
-  if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (a.description || '').localeCompare(b.description || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
+  if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (productName(a) || '').localeCompare(productName(b) || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
   if (featured) rows = rows.slice(0,4);
-  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description="Database catalog - API prices in GBP - AI illustrations where available" action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Source catalog order</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select></div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <>
+  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description={demo ? 'Complete Online Retail source catalog - historical prices - GBP' : 'Database catalog - API prices in GBP - AI illustrations where available'} action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Illustrated products first</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select>{demo && <label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> Available to order</label>}</div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <>
     <p className="muted" role="status">{added && <>{added} added to your bag. <Link to="/store/cart">View bag</Link></>}</p>
     <div className="product-grid">{rows.map(row => <article className="product-card" key={row.product_id}>
-      <Link to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{row.description || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span>
+      <Link to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{productName(row) || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span>
       </Link>
       <button type="button" className="button primary full" style={{ marginTop: 8 }}
-        disabled={!cartCompatiblePrice(row.current_price)}
-        aria-label={`Add ${row.description || row.stock_code} to bag`}
+        disabled={!canAddToBag(row, cart, demo)}
+        aria-label={`Add ${productName(row)} to bag`}
         onClick={() => {
-          addToBag(setCart, row, 1);
-          setAdded(row.description || row.stock_code);
+          addToBag(setCart, row, 1, demo, !user || user.role !== 'customer');
+          setAdded(productName(row));
         }}>Add to bag</button>
-      {!row.is_active && <small>Unavailable for checkout</small>}
     </article>)}</div></> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
 }
 function ArrowUpRightIcon() { return <ArrowRight size={15} className="diagonal-arrow"/>; }
 export function StoreProduct() {
   const { id } = useParams();
-  const { setCart, user, loading } = useApp();
+  const { cart, demo, setCart, user, loading } = useApp();
   const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{id,enabled: !loading});
   const [quantity,setQuantity] = useState(1);
   const [notice,setNotice] = useState('');
+  const canAdd = product => canAddToBag(product, cart, demo);
   function add(product) {
-    addToBag(setCart, product, quantity);
-    setNotice('Added to your shopping bag.');
+    if (!canAddToBag(product, cart, demo)) {
+      setNotice('This product cannot be added to the bag.');
+      return;
+    }
+    addToBag(setCart, product, quantity, demo, user?.role !== 'customer');
+    setNotice(demo ? 'Added to the preview bag.' : 'Added to your shopping bag.');
   }
-  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><Badge>DATABASE PRODUCT</Badge><h1>{state.data.description || state.data.stock_code}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. No inventory count is available. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p><label>Quantity<input aria-label="Quantity" type="number" min="1" max="99" value={quantity} onChange={e => setQuantity(Math.min(99,Math.max(1,Number(e.target.value)||1)))}/></label><button className="button primary full" disabled={!cartCompatiblePrice(state.data.current_price)} onClick={() => add(state.data)}><ShoppingBag size={18}/> Add to bag</button>{!state.data.is_active && <p className="notice">You can add this product to your bag. It is unavailable for checkout.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
+  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><Badge>{demo ? 'SOURCE CATALOG - PREVIEW' : 'DATABASE PRODUCT'}</Badge><h1>{productName(state.data)}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}<label>Quantity<input aria-label="Quantity" type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!canAdd(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!canAdd(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {demo ? 'Add to preview bag' : 'Add to bag'}</button>{!canAdd(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
 }
 export function Cart() {
-  const { cart, setCart, user } = useApp();
+  const { cart, demo, setCart, user } = useApp();
   const { state } = useLocation();
   const [reviewing, setReviewing] = useState(state?.reviewCheckout === true);
   const [accountMode, setAccountMode] = useState(null);
-  const hasInactiveItems = cart.some(({ product }) => product.is_active === false);
+  const hasInactiveItems = !demo && cart.some(({ product }) => product.is_active === false);
   const showCheckout = reviewing && user?.role === 'customer';
 
   function update(id, quantity) {
-    setCart(items => items.map(row => row.product.product_id === id ? { ...row, quantity } : row));
+    setCart(items => items.map(row => row.product.product_id === id ? { ...row, quantity: Math.min(quantity, orderQuantityLimit(row.product)) } : row));
   }
 
   function openAccount(mode) {
@@ -86,13 +100,13 @@ export function Cart() {
         {cart.map(({ product, quantity }) => <div className="cart-row" key={product.product_id}>
           <ProductArt product={product} small index={product.product_id}/>
           <div>
-            <Link to={`/store/products/${product.product_id}`}>{product.description || product.stock_code}</Link>
+            <Link to={`/store/products/${product.product_id}`}>{productName(product)}</Link>
             <small>{money(product.current_price)} each</small>
             {product.is_active === false && <small>Unavailable for checkout</small>}
             <div className="quantity-control">
               <button aria-label={`Decrease ${product.description}`} disabled={quantity === 1} onClick={() => update(product.product_id, quantity - 1)}><Minus size={14}/></button>
               <span>{quantity}</span>
-              <button aria-label={`Increase ${product.description}`} disabled={quantity === 99} onClick={() => update(product.product_id, quantity + 1)}><Plus size={14}/></button>
+              <button aria-label={`Increase ${product.description}`} disabled={quantity >= orderQuantityLimit(product)} onClick={() => update(product.product_id, quantity + 1)}><Plus size={14}/></button>
             </div>
           </div>
           <button aria-label={`Remove ${product.description}`} onClick={() => {
@@ -103,7 +117,7 @@ export function Cart() {
       <div className="bag-checkout">
       {!!cart.length && <OrderSummary cart={cart}>
         {hasInactiveItems && <p>You can review delivery details now. Remove unavailable products before placing your order.</p>}
-        {!showCheckout && (user?.role === 'customer'
+        {!showCheckout && (demo ? <Link className="button primary full" to="/store/checkout">Review checkout <ArrowRight size={17}/></Link> : user?.role === 'customer'
           ? <button className="button primary full" onClick={() => setReviewing(true)}>
             Review checkout <ArrowRight size={17}/>
           </button>
@@ -200,6 +214,11 @@ export function OrderSummary({ cart, children }) {
   </aside>;
 }
 
+export function Checkout({ inline = false }) {
+  const { demo } = useApp();
+  return demo ? <CheckoutPreview/> : <CustomerCheckout inline={inline}/>;
+}
+
 const couriers = { lumi: 'Posta Lumi', mali: 'Posta Mali', ylli: 'Posta Ylli' };
 const courierEstimates = { lumi: '1?2', mali: '2?3', ylli: '3?5' };
 const addressFields = { address: '', city: '', postal_code: '', country: '' };
@@ -207,7 +226,7 @@ function googleMapsSearch(query) {
   return `https://www.google.com/maps/search/?${new URLSearchParams({ api: '1', query })}`;
 }
 
-export function Checkout({ inline = false }) {
+function CustomerCheckout({ inline }) {
   const { api, cart, setCart, user } = useApp();
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');
@@ -224,7 +243,8 @@ export function Checkout({ inline = false }) {
   const [locating, setLocating] = useState(false);
   const [catalogError, setCatalogError] = useState('');
   const [catalogAttempt, setCatalogAttempt] = useState(0);
-  const submission = useRef(null);
+  const [changes, setChanges] = useState([]);
+  const [pending, setPending] = useState(() => pendingCheckout(user.user_id));
   const inFlight = useRef(false);
   const addressParts = Object.values(addressFieldsValue).map(value => value.trim());
   const addressLabel = addressParts.filter(Boolean).join(', ');
@@ -241,7 +261,7 @@ export function Checkout({ inline = false }) {
     Promise.all(previewRows.map(async ({ product, quantity }) => {
       const { items } = await api.list('public/products', { search: product.stock_code, signal: controller.signal });
       const match = items.find(item => item.stock_code === product.stock_code);
-      if (!match?.is_active || !cartCompatiblePrice(match.current_price)) {
+      if (!productCanBeOrdered(match) || quantity > orderQuantityLimit(match)) {
         throw new Error(`${product.description || product.stock_code} is unavailable. Remove it from the bag and try again.`);
       }
       return { product: match, quantity };
@@ -269,6 +289,20 @@ export function Checkout({ inline = false }) {
     setAddressConfirmed(false);
   }
 
+  useEffect(() => {
+    if (!pending) return;
+    const controller = new AbortController();
+    setCart(current => current.length ? current : pending.cart);
+    api.orderByRequest(pending.id, { signal: controller.signal }).then(order => {
+      if (controller.signal.aborted) return;
+      forgetCheckout(user.user_id);
+      setPending(null);
+      setReceipt(order);
+      setCart([]);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [api, pending, setCart, user.user_id]);
+
   function updateAddress(event) {
     const { name, value } = event.currentTarget;
     setAddressFieldsValue(current => ({ ...current, [name]: value }));
@@ -295,9 +329,13 @@ export function Checkout({ inline = false }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (inFlight.current || locating || needsLivePrices || hasInactiveItems) return;
+    if (inFlight.current || locating || needsLivePrices || hasInactiveItems || !cart.length) return;
     if (!addressComplete || !addressConfirmed) {
       setError('Complete and confirm the delivery address to place your order.');
+      return;
+    }
+    if (cart.length > 100) {
+      setError('An order can contain up to 100 different products. Remove items from your bag.');
       return;
     }
     const fields = new FormData(event.currentTarget);
@@ -309,21 +347,48 @@ export function Checkout({ inline = false }) {
     const [latitude, longitude] = location ? location.split(',').map(Number) : [];
     const payload = { ...details, items, delivery: { first_name, last_name, courier },
       ...(location ? { location: { latitude, longitude } } : {}) };
-    const fingerprint = JSON.stringify(payload);
-    if (submission.current?.fingerprint !== fingerprint) {
-      submission.current = { fingerprint, id: crypto.randomUUID() };
-    }
     inFlight.current = true;
     setBusy(true);
     setError('');
+    let attempt;
+    let submitted = false;
     try {
-      const result = await api.placeOrder({ ...payload, request_id: submission.current.id });
+      const fingerprint = await checkoutFingerprint(payload);
+      const existing = pendingCheckout(user.user_id);
+      if (existing && existing.fingerprint !== fingerprint) {
+        setError('A previous submission is still pending. Check order history, or retry with the same bag and delivery details.');
+        return;
+      }
+      attempt = existing || { fingerprint, id: crypto.randomUUID(), cart };
+      rememberCheckout(user.user_id, attempt);
+      submitted = true;
+      const result = await api.placeOrder({ ...payload, request_id: attempt.id });
+      forgetCheckout(user.user_id);
+      setPending(null);
       setReceipt({ ...result, recipient: `${first_name} ${last_name}`, addressLabel, mapUrl });
       setCart([]);
     } catch (failure) {
-      setError(failure.status === 409
-        ? 'The price or availability may have changed. Review the items in your bag.'
-        : failure.message);
+      if (submitted && [400, 409, 422].includes(failure.status)) {
+        forgetCheckout(user.user_id);
+        setPending(null);
+        if (failure.status === 409) {
+          try {
+            const quote = applyQuote(cart, await api.quoteOrder(items));
+            setCart(quote.updated);
+            setChanges(quote.changes);
+            setError('Review the updated bag and total before placing your order again.');
+          } catch {
+            setError('Prices or availability changed. The bag could not be refreshed. Try again to refresh it.');
+          }
+        } else {
+          setError(failure.message);
+        }
+      } else if (submitted) {
+        setPending(attempt);
+        setError('We could not confirm the submission. Retry with the same details or check order history before ordering again.');
+      } else {
+        setError('Checkout could not save a retry reference in this browser. No order was sent.');
+      }
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -331,17 +396,17 @@ export function Checkout({ inline = false }) {
   }
 
   if (receipt) return <section className={inline ? 'inline-checkout' : 'store-section'}>
-    {inline ? <h2>Order placed</h2> : <PageHeading title="Order placed"/>}
+    {inline ? <h2>Order placed</h2> : <PageHeading title={receipt.mapUrl ? "Order placed" : "Order confirmed"}/>}
     <section className="panel" role="status">
-      <p>Order #{receipt.order_id} · Customer #{receipt.customer_id}</p>
+      <p>Order #{receipt.order_id}{receipt.customer_id && ` · Customer #${receipt.customer_id}`}</p>
       <p>Your order was saved. Open the order to see its current status.</p>
       <p><strong>{money(receipt.total)} due on delivery</strong> · {receipt.payment_method === 'cash' ? 'Cash' : 'Card'}</p>
-      <p>{receipt.recipient}<br/>{receipt.addressLabel}</p>
-      {receipt.mapUrl.length <= 2048 && <a className="text-link" href={receipt.mapUrl} target="_blank" rel="noreferrer">
+      {receipt.recipient && <p>{receipt.recipient}<br/>{receipt.addressLabel}</p>}
+      {receipt.mapUrl && receipt.mapUrl.length <= 2048 && <a className="text-link" href={receipt.mapUrl} target="_blank" rel="noreferrer">
         <MapPin size={16}/> View delivery location in Google Maps
       </a>}
       {receipt.courier && <p>Test courier · {couriers[receipt.courier]}</p>}
-      <p><Link to={`/store/orders/${receipt.order_id}`}>View order and status</Link></p>
+      <p><Link to={receipt.mapUrl ? `/store/orders/${receipt.order_id}` : `/store/order-history/${receipt.order_id}`}>{receipt.mapUrl ? "View order and status" : "View order receipt"}</Link></p>
       <Link to="/store/catalog">Continue shopping</Link>
     </section>
   </section>;
@@ -358,7 +423,8 @@ export function Checkout({ inline = false }) {
 
   return <section className={inline ? 'inline-checkout' : 'store-section'}>
     {inline ? <h2>Checkout</h2> : <PageHeading title="Checkout" description={`Customer #${user.user_id}`}/>}
-    {!cart.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty>
+    {pending && <p className="notice" role="status">An order submission is pending. <Link to="/store/order-history">Check order history</Link> or retry with the same details. <button type="button" onClick={() => setCart(pending.cart)}>Restore submitted bag</button></p>}
+    {!cart.length && !changes.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty>
       : <div className={inline ? undefined : 'checkout-grid'}>
         <section className="panel">
           {inline && priceCheck}
@@ -372,7 +438,7 @@ export function Checkout({ inline = false }) {
                 <label>First name<input name="first_name" autoComplete="shipping given-name" defaultValue={user.first_name} maxLength={100} required/></label>
                 <label>Last name<input name="last_name" autoComplete="shipping family-name" defaultValue={user.last_name} maxLength={100} required/></label>
               </div>
-              <label>Phone number<input name="phone" type="tel" autoComplete="shipping tel" value={phone} onChange={event => setPhone(event.target.value)} minLength={6} maxLength={31} required/></label>
+              <label>Phone number<input name="phone" type="tel" autoComplete="shipping tel" value={phone} onChange={event => setPhone(event.target.value)} minLength={6} maxLength={31} pattern="\+?[0-9][0-9 .\(\)\-]{5,29}" required/></label>
               <label>Street address<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
               <div className="form-grid">
                 <label>City<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>
@@ -405,18 +471,28 @@ export function Checkout({ inline = false }) {
                 <option value="cash">Cash on delivery</option>
                 <option value="card">Card on delivery</option>
               </select></label>
-              <button className="button primary full" disabled={locating || needsLivePrices || hasInactiveItems || !addressConfirmed}>{busy ? 'Placing order…' : 'Place order'}</button>
+              <button className="button primary full" disabled={locating || needsLivePrices || hasInactiveItems || !addressConfirmed || !cart.length}>{busy ? 'Placing order…' : 'Place order'}</button>
             </fieldset>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}
+          {!!changes.length && <ul aria-label="Changes in your bag">
+            {changes.map((change, index) => <li key={index}>{change.title} {change.removed
+              ? 'was removed because it is unavailable.' : `changed from ${money(change.before)} to ${money(change.after)}.`}</li>)}
+          </ul>}
+          {!cart.length && <Link to="/store/catalog">Browse the collection</Link>}
         </section>
-        {!inline && <OrderSummary cart={cart}>{priceCheck}</OrderSummary>}
+        {inline ? priceCheck : <OrderSummary cart={cart}>{priceCheck}</OrderSummary>}
       </div>}
   </section>;
 }
 
+function CheckoutPreview() {
+  const { cart } = useApp();
+  const [step,setStep] = useState(1);
+  return <section className="store-section"><PageHeading eyebrow="REVIEW ONLY · NO ORDER SUBMISSION" title="Checkout preview" description="Checkout is not yet supported by the backend. Do not enter real personal or payment information."/>{!cart.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty> : <div className="checkout-grid"><section className="panel"><div className="stepper"><Badge tone={step===1 ? 'green' : ''}>1 · Details</Badge><span>—</span><Badge tone={step===2 ? 'green' : ''}>2 · Review</Badge></div>{step === 1 ? <form onSubmit={event => { event.preventDefault(); setStep(2); }}><h2>Delivery details preview</h2><fieldset disabled><div className="form-grid"><label>First name<input placeholder="Not collected"/></label><label>Last name<input placeholder="Not collected"/></label></div><label>Email<input type="email" placeholder="Not collected"/></label><label>Delivery address<input placeholder="Not collected"/></label><div className="form-grid"><label>City<input placeholder="Not collected"/></label><label>Postal code<input placeholder="Not collected"/></label></div></fieldset><p className="notice">Fields are disabled: no supported checkout endpoint exists.</p><button className="button secondary">Review unavailable submission</button></form> : <><h2>Order review</h2><p>Your bag contains {cart.reduce((total,row) => total+row.quantity,0)} preview items. No address or payment information was collected.</p><p className="notice">No order-creation or payment endpoint exists. We cannot confirm an order, delivery or payment.</p><button className="text-link" onClick={() => setStep(1)}>Back to details preview</button></>}</section><OrderSummary cart={cart}><button className="button primary full" disabled title="No approved order-creation endpoint exists">Place order — unavailable</button></OrderSummary></div>}</section>;
+}
 export function Account() {
-  const { user, updateProfile } = useApp();
+  const { user, demo, updateProfile } = useApp();
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -444,17 +520,18 @@ export function Account() {
       <section className="panel">
         <h2>Profile</h2>
         <p>{user.email}</p>
-        <form onSubmit={save}>
+        {demo && <p>{user.first_name} {user.last_name} (Demo profile)</p>}
+        {!demo && <form onSubmit={save}>
           <label>First name<input name="first_name" defaultValue={user.first_name} maxLength={100} required/></label>
           <label>Last name<input name="last_name" defaultValue={user.last_name} maxLength={100} required/></label>
           <button className="button primary" disabled={busy}>Save profile</button>
           {saved && <p role="status">Profile saved.</p>}
           {error && <p role="alert">{error}</p>}
-        </form>
+        </form>}
       </section>
       <section className="panel">
         <h2>Account settings</h2>
-        <p><Link to="/store/orders">My orders</Link></p><p><Link to="/change-password">Change password</Link></p>
+        <p><Link to="/store/orders">My orders</Link></p>{!demo && <p><Link to="/change-password">Change password</Link></p>}
         <p><Link to="/store/invoices">My invoices</Link></p>
       </section>
     </div>
@@ -485,7 +562,12 @@ export function Orders({ staff = false }) {
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
-  const state = useResource(staff ? 'staff/orders' : 'my/orders', { page });
+  const [orderStatus, setOrderStatus] = useState('');
+  const [ordering, setOrdering] = useState('order_id:desc');
+  const [sort, direction] = ordering.split(':');
+  const state = useResource(staff ? 'staff/orders' : 'my/orders', {
+    page, ...(staff ? { orderStatus, sort, direction } : {}),
+  });
 
   async function setStatus(id, status) {
     if (!status || busy) return;
@@ -493,7 +575,11 @@ export function Orders({ staff = false }) {
     setError('');
     try {
       await api.updateOrderStatus(id, status);
-      state.retry();
+      if (orderStatus && status !== orderStatus && page > 1 && state.data?.items.length === 1) {
+        setPage(page - 1);
+      } else {
+        state.retry();
+      }
     } catch (failure) {
       setError(failure.status === 409 ? 'The order status changed. Reload the list before trying again.' : failure.message);
     } finally {
@@ -503,15 +589,34 @@ export function Orders({ staff = false }) {
 
   return <section className="store-section">
     <PageHeading title={staff ? 'Orders' : 'My orders'}/>
+    {staff && <div className="catalog-toolbar">
+      <select aria-label="Order status" value={orderStatus} onChange={event => {
+        setOrderStatus(event.target.value);
+        setPage(1);
+      }}>
+        <option value="">All order statuses</option>
+        {Object.keys(nextStatuses).map(status => <option key={status} value={status}>{statusLabel(status)}</option>)}
+      </select>
+      <select aria-label="Sort all orders" value={ordering} onChange={event => {
+        setOrdering(event.target.value);
+        setPage(1);
+      }}>
+        <option value="order_id:desc">Newest orders first</option>
+        <option value="created_at:asc">Oldest orders first</option>
+        <option value="total:desc">Highest total first</option>
+        <option value="total:asc">Lowest total first</option>
+      </select>
+    </div>}
     {error && <p className="field-error" role="alert">{error}</p>}
     <ResourceState state={state}>
       {state.data?.items.length ? <section className="panel">
-        {state.data.items.map(order => <div className="rank-row" key={order.order_id}>
+        {state.data.items.map(order => <div className="rank-row order-history-row" key={order.order_id}>
           <div><strong>Order #{order.order_id}</strong><small>{orderDate(order.created_at)}</small></div>
           <Badge>{statusLabel(order.status)}</Badge>
           <strong>{money(order.total)}</strong>
           {staff ? <div>
             <small>Customer #{order.user_id}</small>
+            <Link to={`/app/orders/${order.order_id}`} aria-label={`View order ${order.order_id}`}>View order</Link>
             {!!nextStatuses[order.status].length && <form onSubmit={event => {
               event.preventDefault();
               setStatus(order.order_id, new FormData(event.currentTarget).get('status'));
@@ -525,7 +630,7 @@ export function Orders({ staff = false }) {
           </div> : <Link to={`/store/orders/${order.order_id}`}>View order</Link>}
         </div>)}
         <Pagination page={page} total={state.data.total} onPage={setPage}/>
-      </section> : <Empty title="No orders yet"/>}
+      </section> : <Empty title={orderStatus ? 'No orders match this status' : 'No orders yet'}/>}
     </ResourceState>
   </section>;
 }
@@ -534,31 +639,31 @@ export function StaffOrders() {
   return <Orders staff/>;
 }
 
-export function OrderDetails() {
+export function OrderDetails({ staff = false }) {
   const { id } = useParams();
-  const state = useResource('my/orders', { id });
+  const state = useResource(staff ? 'staff/orders' : 'my/orders', { id });
   const order = state.data;
-  const address = order && [order.address, order.city, order.postal_code, order.country].join(', ');
+  const address = order && [order.address, order.city, order.postal_code, order.country].filter(Boolean).join(', ');
   const mapQuery = order?.delivery_latitude != null && order?.delivery_longitude != null
     ? `${order.delivery_latitude},${order.delivery_longitude}` : address;
   return <section className="store-section">
-    <Link to="/store/orders">Back to my orders</Link>
+    <Link to={staff ? '/app/orders' : '/store/orders'}>{staff ? 'Back to orders' : 'Back to my orders'}</Link>
     <PageHeading title={`Order #${id}`}/>
     <ResourceState state={state}>{order && <section className="panel">
       <p><Badge>{statusLabel(order.status)}</Badge> {orderDate(order.created_at)}</p>
       <h2>Items</h2>
       {order.items.map(item => <div className="rank-row" key={item.product_id}>
-        <strong>{item.description || item.stock_code}</strong>
+        <strong>{productName(item)}</strong>
         <span>{item.quantity} × {money(item.unit_price)}</span>
       </div>)}
       <p><strong>Total {money(order.total)}</strong></p>
       <p>{order.payment_method === 'cash' ? 'Cash' : 'Card'} on delivery</p>
       <h2>Delivery</h2>
       {order.recipient_first_name && <p>{order.recipient_first_name} {order.recipient_last_name}</p>}
-      <p>{address}</p>
-      <p>{order.phone}</p>
+      <p>{address || 'Delivery address unavailable'}</p>
+      {order.phone && <p>{order.phone}</p>}
       {order.courier && <p>Courier · {couriers[order.courier]}</p>}
-      <a href={googleMapsSearch(mapQuery)} target="_blank" rel="noreferrer">View delivery location in Google Maps</a>
+      {mapQuery && <a href={googleMapsSearch(mapQuery)} target="_blank" rel="noreferrer">View delivery location in Google Maps</a>}
     </section>}</ResourceState>
   </section>;
 }

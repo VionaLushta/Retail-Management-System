@@ -1,18 +1,21 @@
 """Best-effort account notifications. SMTP secrets live only in backend/.env."""
 from datetime import datetime, timezone
 from email.message import EmailMessage
+from email.utils import format_datetime, make_msgid
 import logging
 from pathlib import Path
 import smtplib
 import ssl
+from time import sleep
 
 from dotenv import dotenv_values
-
-logger = logging.getLogger(__name__)
+from .email_templates import render_email
 from .permissions import PERMISSIONS
 
+logger = logging.getLogger(__name__)
 ENABLED_ROLES = frozenset(PERMISSIONS)
 CONFIG_PATH = Path(__file__).resolve().parent / '.env'
+RETRY_DELAYS = (0.5, 1.0)
 
 
 def configure_notification_logging():
@@ -25,8 +28,19 @@ def configure_notification_logging():
     logger.propagate = False
 
 
-def send_email(recipient, subject, body, *, html=None):
-    """Shared Gmail transport; never propagate or log SMTP exception details."""
+def retryable(stage, exc):
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        replies = list(exc.recipients.values())
+        return len(replies) == 1 and 400 <= replies[0][0] < 500
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return 400 <= exc.smtp_code < 500
+    # A transport failure during send_message can follow server acceptance.
+    return stage != 'send' and isinstance(
+        exc, (TimeoutError, ConnectionError, smtplib.SMTPServerDisconnected))
+
+
+def send_email(recipient, subject, body, *, html=None, retry=True):
+    """Send one message, retrying only when it is known not to have been accepted."""
     stage = 'config'
     accepted = False
     try:
@@ -45,33 +59,83 @@ def send_email(recipient, subject, body, *, html=None):
         message['From'] = username
         message['To'] = recipient
         message['Subject'] = subject
+        for field in ('From', 'To'):
+            header = message[field]
+            if header.defects or len(header.addresses) != 1:
+                raise ValueError('A single mailbox is required.')
+            address, = header.addresses
+            if not address.username or not address.domain:
+                raise ValueError('Invalid mailbox.')
+        message['Message-ID'] = make_msgid(domain=message['From'].addresses[0].domain)
+        message['Date'] = format_datetime(datetime.now(timezone.utc))
         message.set_content(body)
         if html is not None:
             message.add_alternative(html, subtype='html')
-        stage = 'connect'
-        logger.info('account_email smtp_started')
-        with smtplib.SMTP('smtp.gmail.com', 587, timeout=10) as smtp:
-            stage = 'ehlo'
-            smtp.ehlo()
-            stage = 'starttls'
-            smtp.starttls(context=ssl.create_default_context())
-            stage = 'ehlo_tls'
-            smtp.ehlo()
-            stage = 'authenticate'
-            smtp.login(username, password)
-            stage = 'send'
-            refused = smtp.send_message(message)
-            if refused:
-                raise smtplib.SMTPRecipientsRefused(refused)
-            accepted = True
-            logger.info('account_email smtp_accepted')
-            stage = 'disconnect'
-        return True
     except Exception as exc:
-        # SMTP responses may contain addresses, credentials or message contents.
         logger.warning('account_email failed stage=%s error_type=%s', stage, type(exc).__name__)
-        # A QUIT failure must not misreport an already accepted message or retry it.
-        return accepted
+        return False
+
+    delays = RETRY_DELAYS if retry else ()
+    for attempt in range(len(delays) + 1):
+        stage = 'connect'
+        send_error = None
+        try:
+            logger.info('account_email smtp_started')
+            with smtplib.SMTP('smtp.gmail.com', 587, timeout=10) as smtp:
+                stage = 'ehlo'
+                smtp.ehlo()
+                stage = 'starttls'
+                smtp.starttls(context=ssl.create_default_context())
+                stage = 'ehlo_tls'
+                smtp.ehlo()
+                stage = 'authenticate'
+                smtp.login(username, password)
+                stage = 'send'
+                try:
+                    refused = smtp.send_message(message)
+                    if refused:
+                        raise smtplib.SMTPRecipientsRefused(refused)
+                except Exception as exc:
+                    send_error = exc
+                    raise
+                accepted = True
+                logger.info('account_email smtp_accepted')
+                stage = 'disconnect'
+            return True
+        except Exception as exc:
+            # SMTP replies can include credentials, addresses and message content.
+            # A QUIT failure during unwinding must not mask an ambiguous send.
+            exc = send_error or exc
+            if accepted:
+                logger.warning('account_email failed stage=%s error_type=%s', stage, type(exc).__name__)
+                return True
+            if attempt < len(delays) and retryable(stage, exc):
+                logger.warning('account_email retry stage=%s error_type=%s attempt=%d',
+                               stage, type(exc).__name__, attempt + 2)
+                sleep(delays[attempt])
+            elif stage == 'send' and isinstance(exc, (TimeoutError, ConnectionError, smtplib.SMTPServerDisconnected)):
+                logger.warning('account_email outcome_unknown stage=send error_type=%s', type(exc).__name__)
+                return False
+            else:
+                logger.warning('account_email failed stage=%s error_type=%s', stage, type(exc).__name__)
+                return False
+    return False
+
+
+LOGIN_TEMPLATES = {
+    'super_admin': (
+        'Retail Studio | Super Admin sign-in',
+        'You signed in to Retail Studio as Super Admin. You can manage team accounts and review business records from your dashboard.',
+    ),
+    'supervisor': (
+        'Retail Studio | Read-Only Admin sign-in',
+        'You signed in to Retail Studio as Read-Only Admin. You can view products, customers, and invoices from your dashboard.',
+    ),
+    'customer': (
+        'Retail Studio | Customer sign-in',
+        'You signed in to your Retail Studio account. You can browse the catalog and view your invoices.',
+    ),
+}
 
 
 def notify_account_event(user, event, *, occurred_at=None):
@@ -86,17 +150,21 @@ def notify_account_event(user, event, *, occurred_at=None):
             body = 'Mirë se vini! Llogaria juaj u regjistrua me sukses.'
         elif event == 'login':
             moment = occurred_at or datetime.now(timezone.utc)
-            subject = 'Njoftim për kyçje në llogarinë tuaj'
-            body = ('U krye një kyçje e suksesshme me kredencialet tuaja.\n'
-                    f'Data dhe ora (UTC): {moment.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S %Z}\n'
-                    'Nëse nuk ishit ju, kontaktoni administratorin.')
+            if user['role'] in LOGIN_TEMPLATES:
+                subject, body = LOGIN_TEMPLATES[user['role']]
+                body += f'\n\nSign-in time: {moment.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S %Z}'
+            else:
+                subject = 'Njoftim për kyçje në llogarinë tuaj'
+                body = ('U krye një kyçje e suksesshme me kredencialet tuaja.\n'
+                        f'Data dhe ora (UTC): {moment.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S %Z}\n'
+                        'Nëse nuk ishit ju, kontaktoni administratorin.')
         elif event in ('password_changed', 'password_reset'):
             subject = 'Njoftim për ndryshimin e password-it'
             body = ('Password-i i llogarisë suaj u ndryshua me sukses.\n'
                     'Nëse nuk e kryet ju këtë veprim, kontaktoni administratorin.')
         else:
             return False
-        return send_email(user['email'], subject, body)
+        return send_email(user['email'], subject, body, html=render_email(subject, body.splitlines()))
     except Exception as exc:
         logger.warning('account_email failed stage=notification error_type=%s', type(exc).__name__)
         return False
@@ -111,9 +179,12 @@ def notify_reset_link(user, link):
     try:
         if user['role'] not in ENABLED_ROLES:
             return False
-        return send_email(user['email'], 'Rivendosja e password-it',
-            'Për të rivendosur password-in, hapni këtë link (skadon pas 15 minutash):\n'
-            + link + '\nNëse nuk e kërkuat ju, injorojeni këtë email.')
+        subject = 'Rivendosja e password-it'
+        instructions = 'Lidhja skadon pas 15 minutash dhe mund të përdoret vetëm një herë.'
+        ignore = 'Nëse nuk e kërkuat ju, injorojeni këtë email.'
+        body = f'{instructions}\n{link}\n{ignore}'
+        return send_email(user['email'], subject, body, html=render_email(
+            subject, (instructions, ignore), action=('Rivendos fjalëkalimin', link)))
     except Exception as exc:
         logger.warning('account_email failed stage=reset_notification error_type=%s', type(exc).__name__)
         return False

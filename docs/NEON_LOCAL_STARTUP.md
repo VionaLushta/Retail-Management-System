@@ -54,6 +54,11 @@ prints static instructions without loading the artifact, connecting or starting
 the server. Do not run the startup command merely to test configuration: a future
 authorized startup opens a bounded read-only preflight connection before serving.
 
+For an authorized read-only session, set `$env:ACCOUNT_WRITES_ENABLED = 'false'`
+in the launcher terminal. This disables the optional account and order writer for
+the process even if it is enabled in `backend/.env`. An environment value of
+`true` cannot enable writes that are disabled in that file.
+
 ## Windows terminal workflow and connection failures
 
 Use two non-elevated VS Code PowerShell terminals on the same Windows machine

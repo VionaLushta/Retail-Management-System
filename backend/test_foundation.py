@@ -8,16 +8,25 @@ from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from psycopg.errors import UndefinedColumn
 
 from .auth import get_current_user, require_permission
+from .account_database import account_connection
 from .config import ConfigurationError, database_config
-from .database import get_connection, read_only_connection
+from .database import DatabaseAccessError, get_connection, read_only_connection
 from .main import app
 from .permissions import PERMISSIONS, has_permission
 from .test_fixtures import FixtureDB
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_process_can_disable_account_writer_before_loading_settings(self):
+        with patch.dict(os.environ, {'ACCOUNT_WRITES_ENABLED': 'false'}), \
+             patch('backend.account_database.account_settings') as settings:
+            with self.assertRaises(DatabaseAccessError), account_connection():
+                self.fail('Read-only process opened an account writer connection')
+        settings.assert_not_called()
+
     def setUp(self):
         from . import neon_runtime
         self.enterContext(patch.object(neon_runtime, '_required', False))
@@ -117,6 +126,28 @@ class PermissionTests(unittest.TestCase):
         snapshot = Path(__file__).resolve().parents[1] / 'docs' / 'openapi.json'
         self.assertEqual(json.loads(snapshot.read_text()), app.openapi())
 
+    def test_readiness_checks_schema_and_reports_only_sanitized_status(self):
+        connection = MagicMock()
+        client = TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 50000))
+
+        def read_only_fixture():
+            yield connection
+
+        with patch('backend.main.read_only_connection', read_only_fixture):
+            response = client.get('/api/ready')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'status': 'ready'})
+        self.assertIn('LIMIT 0', connection.execute.call_args.args[0])
+
+        for failure in (ConfigurationError('private config'), UndefinedColumn('private schema')):
+            with self.subTest(error=type(failure).__name__):
+                connection.execute.side_effect = failure
+                with patch('backend.main.read_only_connection', read_only_fixture):
+                    response = client.get('/api/ready')
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json()['error']['code'], 'database_unavailable')
+                self.assertNotIn('private', response.text)
+
     def test_approved_matrix_and_default_deny(self):
         for resource in ('products', 'customers', 'invoices', 'payments', 'users'):
             for action in ('read', 'create', 'update', 'delete'):
@@ -165,9 +196,17 @@ class PermissionTests(unittest.TestCase):
                 for role in ('super_admin', 'supervisor'):
                     user['role'] = role
                     self.assertEqual(client.get('/api/invoices/1').json()['customer']['customer_id'], 1)
-                # Capability definitions must not create any business write endpoints.
-                for resource in ('products', 'customers', 'invoices'):
+                # Payment Admin keeps its existing invoice-only access.
+                self.assertEqual(client.post('/api/customers', json={}).status_code, 403)
+                self.assertEqual(client.patch('/api/customers/1', json={}).status_code, 403)
+                for resource in ('invoices',):
+                    self.assertEqual(client.post('/api/' + resource).status_code, 405)
                     for method in ('POST', 'PUT', 'PATCH', 'DELETE'):
                         self.assertEqual(client.request(method, '/api/' + resource + '/1').status_code, 405)
+                self.assertEqual(client.post('/api/products', json={}).status_code, 403)
+                self.assertEqual(client.patch('/api/products/1', json={}).status_code, 403)
+                self.assertEqual(client.patch('/api/inventory/1', json={
+                    'expected_quantity': 0, 'stock_quantity': 1,
+                }).status_code, 403)
         finally:
             app.dependency_overrides.clear()

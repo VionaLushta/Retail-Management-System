@@ -3,6 +3,7 @@ import logging
 import os
 from contextlib import asynccontextmanager, contextmanager
 from ipaddress import ip_address
+from typing import Literal
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -17,7 +18,8 @@ from .auth import router as auth_router, sessions, attempts, session_versions, l
 from .accounts import router as accounts_router, account_attempts, rate_lock
 from .orders import router as orders_router
 from .orders import staff_router as staff_orders_router
-from .database import DatabaseAccessError, read_only_connection
+from .finance import router as finance_router
+from .database import DatabaseAccessError, check_database_readiness, read_only_connection
 from . import neon_runtime
 from .email_service import configure_notification_logging
 from .config import ConfigurationError
@@ -63,7 +65,15 @@ app.include_router(auth_router)
 app.include_router(accounts_router)
 app.include_router(orders_router)
 app.include_router(staff_orders_router)
+app.include_router(finance_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '::1'])
+
+
+@app.get('/api/ready', tags=['status'], summary='Check read-only database readiness')
+def readiness() -> dict[str, Literal['ready']]:
+    with contextmanager(read_only_connection)() as connection:
+        check_database_readiness(connection)
+    return {'status': 'ready'}
 
 
 @app.middleware('http')
@@ -114,7 +124,7 @@ async def database_configuration_error(request: Request, exc: ConfigurationError
     logger.warning('Database configuration unavailable. Local profile: check root .env '
                    '(PGDATABASE, API_PGUSER, API_PGPASSWORD). '
                    'Neon profile: use backend.neon_local with the existing protected runtime artifact. '
-                   'backend/.env is SMTP-only.')
+                   'backend/.env is for SMTP and the optional account writer.')
     return error(503, 'database_unavailable', 'Database temporarily unavailable.')
 
 

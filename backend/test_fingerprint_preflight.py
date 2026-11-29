@@ -138,7 +138,9 @@ class FingerprintScanTests(unittest.TestCase):
 
 
 class SupervisorTests(unittest.TestCase):
-    def execute(self, mode, *, deadline=2, cancel=None):
+    # The deadline includes spawning a fresh Python interpreter on Windows.
+    # Leave enough time to reach the intended hang before asserting cleanup.
+    def execute(self, mode, *, deadline=4, cancel=None):
         self.directory = tempfile.TemporaryDirectory(prefix='fingerprint-offline-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
@@ -152,10 +154,14 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(self.cleanup()['connection_close_confirmed'])
         self.assertFalse(self.cleanup()['forced_termination'])
     def test_timeout_forces_unresponsive_worker_and_preserves_partial_progress(self):
+        deadline = 4
         started = time.monotonic()
         with self.assertRaisesRegex(fp.PreflightError, 'PREFLIGHT_TIMEOUT'):
-            self.execute('hang', deadline=1)
-        self.assertLess(time.monotonic()-started, 9)
+            self.execute('hang', deadline=deadline)
+        # The real subprocess can reach all three bounded cleanup steps.
+        # Allow for Windows scheduling and flushing the diagnostic files.
+        cleanup_budget = fp.CANCEL_SECONDS + fp.TERMINATE_SECONDS + fp.KILL_SECONDS
+        self.assertLess(time.monotonic() - started, deadline + cleanup_budget + 3)
         self.assertTrue(self.cleanup()['worker_stopped'])
         self.assertTrue(self.cleanup()['forced_termination'])
         self.assertFalse(self.cleanup()['connection_close_confirmed'])
@@ -164,7 +170,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertFalse(self.outcome()['completed'])
     def test_cooperative_timeout_closes_connection_but_cannot_replace_failure(self):
         with self.assertRaisesRegex(fp.PreflightError, 'PREFLIGHT_TIMEOUT'):
-            self.execute('cooperate', deadline=1)
+            self.execute('cooperate')
         self.assertTrue(self.cleanup()['connection_close_confirmed'])
         self.assertFalse(self.cleanup()['forced_termination'])
         before = (self.root/'outcome.json').read_bytes()
@@ -172,7 +178,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(before, (self.root/'outcome.json').read_bytes())
     def test_parent_deadline_also_covers_unresponsive_local_hashing(self):
         with self.assertRaisesRegex(fp.PreflightError, 'PREFLIGHT_TIMEOUT'):
-            self.execute('hash_hang', deadline=1)
+            self.execute('hash_hang')
         events = [json.loads(x) for x in (self.root/'progress.jsonl').read_text().splitlines()]
         self.assertEqual(events[-1]['stage'], 'hash_before')
         self.assertTrue(self.cleanup()['forced_termination'])
@@ -184,7 +190,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(self.cleanup()['worker_stopped'])
     def test_late_result_does_not_override_timeout(self):
         with self.assertRaisesRegex(fp.PreflightError, 'PREFLIGHT_TIMEOUT'):
-            self.execute('late_success', deadline=1)
+            self.execute('late_success')
         self.assertEqual(self.outcome()['code'], 'PREFLIGHT_TIMEOUT')
     def test_lost_worker_is_unknown_connection_attempt_not_false(self):
         with self.assertRaisesRegex(fp.PreflightError, 'PREFLIGHT_WORKER_LOST'):

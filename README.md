@@ -84,8 +84,13 @@ it is not already available merely because the Git repository can be cloned.
 Only a maintainer or explicitly authorized backend environment needs database
 configuration. Copy `.env.example` to a local root `.env` only when that access is
 available. Keep ordinary API credentials separate from operator credentials.
-`backend/database.py` loads the root file; `backend/.env` is not used. Existing
-process environment variables take precedence.
+`backend/database.py` loads the root file for the local read profile. Existing
+process environment variables take precedence. The protected Neon read profile
+uses its dedicated launcher and Windows runtime file. `backend/.env` configures
+SMTP and the optional account writer. See [Neon startup](docs/NEON_LOCAL_STARTUP.md).
+
+`GET /api/ready` checks the read-only connection and required read schema.
+The API documentation can still open when this check returns HTTP 503.
 
 Never commit `.env`, real passwords, tokens, private keys, dumps, datasets,
 credential files or generated execution reports. The examples contain no real

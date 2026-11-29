@@ -1,5 +1,7 @@
 // Full product catalog: public Online Retail source rows; all customers/sales/users below are synthetic.
 import sourceCatalog from './dataset-products.json';
+import { productCanBeOrdered } from '../services/policy';
+import { imageFor, productName } from '../services/product-images';
 if (sourceCatalog.format !== 'online-retail-product-preview-v1') throw new Error('Unsupported source catalog.');
 export const products = sourceCatalog.rows.map(([stock_code,description,current_price,source_row_number],i) => ({
   product_id:i+1,stock_code,description,current_price,source_row_number,
@@ -25,12 +27,31 @@ export function demoUser(role) {
   return { user_id: 1, first_name: 'Demo', last_name: 'Operator', email: 'demo@example.invalid', role, is_active: true };
 }
 export function createDemoApi() {
-  const collections = { products, 'catalog/products': products, customers, invoices, 'my/invoices': invoices.filter(row => row.customer.customer_id === 1) };
+  const collections = { products, 'catalog/products': products, customers, invoices, users,
+    'my/invoices': invoices.filter(row => row.customer.customer_id === 1) };
   return {
-    async list(resource, { page = 1, search = '' } = {}) {
+    async list(resource, { page = 1, search = '', availableOnly = false,
+      catalogStatus, status, role, country, year, sort, direction = 'asc' } = {}) {
       const data = collections[resource];
       if (!data) throw new Error('Demo resource unavailable');
-      const found = data.filter(row => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()));
+      const catalog = resource === 'catalog/products';
+      const query = search.toLowerCase();
+      const found = data.filter(row => (!catalog || !availableOnly || productCanBeOrdered({ ...row, is_active: true })) &&
+        (!status || status === 'all' || row.is_active === (status === 'active')) &&
+        (!role || role === 'all' || row.role === role) && (!catalogStatus || row.is_active === (catalogStatus === 'active')) &&
+        (!country || row.country?.toLowerCase() === country.toLowerCase()) &&
+        (!year || row.invoice_date?.slice(0, 4) === String(year)) &&
+        (JSON.stringify(row).toLowerCase().includes(query) ||
+          (catalog && productName(row).toLowerCase().includes(query))));
+      if (resource === 'catalog/products') {
+        found.sort((a, b) => Number(Boolean(imageFor(b))) - Number(Boolean(imageFor(a))));
+      }
+      if (sort) found.sort((a, b) => {
+        if (a[sort] == null || b[sort] == null) return Number(a[sort] == null) - Number(b[sort] == null);
+        const comparison = ['current_price', 'total'].includes(sort)
+          ? Number(a[sort]) - Number(b[sort]) : String(a[sort]).localeCompare(String(b[sort]));
+        return direction === 'desc' ? -comparison : comparison;
+      });
       return { items: found.slice((page - 1) * 12, page * 12), total: found.length, page, page_size: 12 };
     },
     async detail(resource, id) {

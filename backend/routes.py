@@ -1,15 +1,37 @@
+import json
 from decimal import Decimal
-from typing import Annotated
+from pathlib import Path as FilePath
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from psycopg import Connection, sql
+from psycopg.errors import UndefinedColumn, UniqueViolation
+from pydantic import BaseModel, ConfigDict, Field
 
+from . import auth
+from .account_database import account_connection
 from .database import get_connection
-from .schemas import Customer, Invoice, InvoiceDetail, Page, Product
-from .auth import get_current_user, require_permission
+from .schemas import (AuthUser, Customer, Invoice, InvoiceDetail, Page, Product,
+                      ProductDetail, ProductEdit, ProductInput, ProductStatus, StockProduct,
+                      CustomerCreate, CustomerDetail, CustomerEdit, CustomerHistory)
+from .auth import check_same_origin, get_current_user, require_permission
 
 def validate_query(request: Request):
     allowed = set() if request.path_params else {'page', 'page_size', 'search'}
+    if request.url.path in {'/api/catalog/products', '/api/public/products'}:
+        allowed.add('available_only')
+    if request.url.path == '/api/inventory':
+        allowed.update({'low_stock', 'sort', 'direction'})
+    allowed.update({
+        '/api/products': {'catalog_status', 'status', 'sort', 'direction'},
+        '/api/customers': {'country', 'sort', 'direction'},
+        '/api/auth/accounts': {'sort', 'direction', 'status', 'role'},
+        '/api/finance/report': {'start', 'end', 'group'},
+        '/api/finance/expenses': {'status'},
+        '/api/invoices': {'year', 'sort', 'direction'},
+    }.get(request.url.path, ()))
+    if request.url.path.endswith('/history') and request.url.path.startswith('/api/customers/'):
+        allowed.update({'order_page', 'invoice_page', 'page_size'})
     keys = list(request.query_params.keys())
     if set(keys) - allowed or any(len(request.query_params.getlist(k)) != 1 for k in keys):
         raise HTTPException(422, 'Unexpected or repeated query parameters.')
@@ -20,13 +42,45 @@ public_catalog = APIRouter(prefix='/api/public', dependencies=[Depends(validate_
 PRODUCT_READ = Depends(require_permission('products:read'))
 CATALOG_READ = Depends(require_permission('catalog:read'))
 CUSTOMER_STAFF = Depends(require_permission('customers:read'))
+SUPER_ADMIN = Depends(auth.require_roles('super_admin'))
 DB = Annotated[Connection, Depends(get_connection)]
 ID = Annotated[int, Path(ge=1, le=9223372036854775807)]
 PAGE = Annotated[int, Query(ge=1, le=1000000)]
 SIZE = Annotated[int, Query(ge=1, le=100)]
 SEARCH = Annotated[str | None, Query(max_length=200)]
+DIRECTION = Literal['asc', 'desc']
+PRODUCT_SORT = Literal['description', 'stock_code', 'current_price']
+CUSTOMER_SORT = Literal['first_name', 'original_customer_id', 'country']
+INVOICE_SORT = Literal['invoice_no', 'invoice_date', 'total']
+STATUS = Literal['all', 'active', 'inactive']
 PRODUCT_COLUMNS = 'product_id,stock_code,description,unit_price AS current_price,is_active'
+STOCK_VALUE = "(to_jsonb(products)->>'stock_quantity')::bigint"
+STOCK_PRODUCT_COLUMNS = PRODUCT_COLUMNS + f', {STOCK_VALUE} AS stock_quantity'
+PRODUCT_MUTATION_COLUMNS = PRODUCT_COLUMNS + ', catalog_revision::text AS catalog_revision'
+CATALOG_AVAILABLE = ("is_active AND unit_price > 0 AND stock_code NOT IN ('D', 'POST')"
+                     f" AND coalesce({STOCK_VALUE}, 1) > 0")
 CUSTOMER_COLUMNS = 'customer_id,source_customer_id AS original_customer_id,first_name,last_name,email,phone,country'
+CUSTOMER_DETAILS = CUSTOMER_COLUMNS + ',city,address,(user_id IS NOT NULL) AS has_account'
+CUSTOMER_REVISION = "to_jsonb(customers)->>'customer_revision' AS customer_revision"
+CUSTOMER_EDIT_FIELDS = ('first_name', 'last_name', 'email', 'phone', 'country', 'city', 'address')
+TEAM_COLUMNS = 'user_id,first_name,last_name,email,role,is_active'
+IMAGE_DESCRIPTIONS = json.loads(
+    (FilePath(__file__).resolve().parents[1] / 'frontend/src/services/product-image-descriptions.json')
+    .read_text(encoding='utf-8')
+)
+IMAGE_MATCHES = [
+    (code, ' '.join(description.split()).upper())
+    for code, descriptions in IMAGE_DESCRIPTIONS.items()
+    for description in descriptions
+]
+
+
+def image_match(matches):
+    predicate = sql.SQL("""
+        (stock_code, upper(trim(regexp_replace(description, '[[:space:]]+', ' ', 'g'))))
+        IN (VALUES {})
+    """).format(sql.SQL(', ').join(sql.SQL('(%s, %s)') for _ in matches))
+    return predicate, [value for match in matches for value in match]
 
 
 def pattern(search):
@@ -34,68 +88,287 @@ def pattern(search):
     return '%' + search.strip().replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
 
 
-def listing(db, table, columns, search_columns, search, page, page_size):
-    where, params = sql.SQL(''), []
+def listing(db, table, columns, search_columns, search, page, page_size, *, images_first=False,
+            available_only=False, low_stock=False, conditions=(), sort_expression=None, direction='asc'):
+    filters, params = [], []
+    for condition, value in conditions:
+        filters.append(sql.SQL(condition))
+        params.append(value)
     if search and search.strip():
-        where = sql.SQL(' WHERE ') + sql.SQL(' OR ').join(
-            sql.SQL("CAST({} AS text) ILIKE %s ESCAPE '!'").format(sql.Identifier(c)) for c in search_columns)
-        params = [pattern(search)] * len(search_columns)
+        terms = [sql.SQL("CAST({} AS text) ILIKE %s ESCAPE '!'").format(sql.Identifier(c))
+                 for c in search_columns]
+        params.extend([pattern(search)] * len(search_columns))
+        if images_first:
+            query = ' '.join(search.split()).upper()
+            matches = [(code, label) for code, label in IMAGE_MATCHES
+                       if query in IMAGE_DESCRIPTIONS[code][0].upper()]
+            if matches:
+                condition, match_params = image_match(matches)
+                terms.append(condition)
+                params.extend(match_params)
+        filters.append(sql.SQL('(') + sql.SQL(' OR ').join(terms) + sql.SQL(')'))
+    if available_only:
+        filters.append(sql.SQL(CATALOG_AVAILABLE))
+    if low_stock:
+        filters.append(sql.SQL(f'is_active AND {STOCK_VALUE} <= 5'))
+    where = sql.SQL(' WHERE ') + sql.SQL(' AND ').join(filters) if filters else sql.SQL('')
     table_sql = sql.Identifier('public', table)
     total = db.execute(sql.SQL('SELECT count(*) AS total FROM {}').format(table_sql) + where, params).fetchone()['total']
     query = sql.SQL('SELECT {} FROM {}').format(sql.SQL(columns), table_sql) + where
-    query += sql.SQL(' ORDER BY {} LIMIT %s OFFSET %s').format(sql.Identifier(table[:-1] + '_id'))
+    query += sql.SQL(' ORDER BY ')
+    if images_first:
+        condition, match_params = image_match(IMAGE_MATCHES)
+        query += sql.SQL('coalesce({}, false) DESC, ').format(condition)
+        params.extend(match_params)
+    if sort_expression is not None:
+        query += sql.SQL('{} {} NULLS LAST, ').format(
+            sort_expression, sql.SQL({'asc': 'ASC', 'desc': 'DESC'}[direction]))
+    query += sql.SQL('{} LIMIT %s OFFSET %s').format(sql.Identifier(table[:-1] + '_id'))
     rows = db.execute(query, [*params, page_size, (page-1)*page_size]).fetchall()
     return dict(items=rows, total=total, page=page, page_size=page_size)
 
 
+@router.get('/auth/accounts', tags=['accounts'], response_model=Page[AuthUser],
+            dependencies=[Depends(check_same_origin), Depends(require_permission('users:read'))])
+def team_accounts(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+                  sort: Literal['first_name', 'email', 'role', 'is_active'] | None = None,
+                  direction: DIRECTION = 'asc', status: STATUS = 'all',
+                  role: Literal['super_admin', 'supervisor', 'payment_admin', 'customer'] | None = None):
+    conditions = [('is_active=%s', status == 'active')] if status != 'all' else []
+    if role:
+        conditions.append(('role=%s', role))
+    return listing(db, 'users', TEAM_COLUMNS, ('first_name', 'last_name', 'email'),
+                   search, page, page_size, conditions=conditions,
+                   sort_expression=sql.Identifier(sort) if sort else None, direction=direction)
+
+
 @router.get('/products', response_model=Page[Product], dependencies=[PRODUCT_READ],
             description='Read products. Requires super_admin or supervisor; payment_admin is denied.')
-def products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
-    return listing(db, 'products', PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size)
+def products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+             catalog_status: Literal['active', 'inactive'] | None = None,
+             status: STATUS = 'all', sort: PRODUCT_SORT | None = None, direction: DIRECTION = 'asc'):
+    catalog_status = catalog_status or (status if status != 'all' else None)
+    conditions = [('is_active=%s', catalog_status == 'active')] if catalog_status else ()
+    ordering = sql.Identifier(sort) if sort else None
+    return listing(db, 'products', PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size,
+                   conditions=conditions, sort_expression=ordering, direction=direction)
 
 
-@router.get('/products/{product_id}', response_model=Product, dependencies=[PRODUCT_READ],
+@router.get('/products/{product_id}', response_model=ProductDetail, response_model_exclude_unset=True,
+            dependencies=[PRODUCT_READ],
             description='Read one product. Requires super_admin or supervisor; payment_admin is denied.')
 def product(product_id: ID, db: DB):
-    row = db.execute('SELECT ' + PRODUCT_COLUMNS + ' FROM public.products WHERE product_id=%s', (product_id,)).fetchone()
+    row = db.execute('SELECT ' + PRODUCT_COLUMNS +
+                     ", to_jsonb(products)->>'catalog_revision' AS catalog_revision"
+                     ' FROM public.products WHERE product_id=%s', (product_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, 'Product not found.')
+    if row['catalog_revision'] is None:
+        row.pop('catalog_revision')
+    return row
+
+
+@router.post('/products', response_model=ProductDetail, status_code=201,
+             dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
+def create_product(payload: ProductInput):
+    try:
+        with account_connection() as db:
+            return db.execute('INSERT INTO public.products (stock_code, description, unit_price)'
+                              ' VALUES (%s, %s, %s) RETURNING ' + PRODUCT_MUTATION_COLUMNS,
+                              (payload.stock_code, payload.description, payload.current_price)).fetchone()
+    except UniqueViolation as exc:
+        if exc.diag.constraint_name != 'products_stock_code_key':
+            raise
+        raise HTTPException(409, 'Stock code already exists.') from exc
+
+
+def update_product_row(product_id, expected_revision, assignments, values):
+    with account_connection() as db:
+        row = db.execute('UPDATE public.products SET ' + assignments +
+                         ', catalog_revision=catalog_revision+1'
+                         ' WHERE product_id=%s AND catalog_revision::text=%s RETURNING ' +
+                         PRODUCT_MUTATION_COLUMNS, (*values, product_id, expected_revision)).fetchone()
+        if row is not None:
+            return row
+        if db.execute('SELECT product_id FROM public.products WHERE product_id=%s',
+                      (product_id,)).fetchone() is None:
+            raise HTTPException(404, 'Product not found.')
+        raise HTTPException(412, 'Product changed. Reload before retrying.')
+
+
+@router.patch('/products/{product_id}', response_model=ProductDetail,
+              dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
+def edit_product(product_id: ID, payload: ProductEdit):
+    try:
+        return update_product_row(product_id, payload.expected_revision,
+                                  'stock_code=%s, description=%s, unit_price=%s',
+                                  (payload.stock_code, payload.description, payload.current_price))
+    except UniqueViolation as exc:
+        if exc.diag.constraint_name != 'products_stock_code_key':
+            raise
+        raise HTTPException(409, 'Stock code already exists.') from exc
+
+
+@router.patch('/products/{product_id}/status', response_model=ProductDetail,
+              dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
+def set_product_status(product_id: ID, payload: ProductStatus):
+    return update_product_row(product_id, payload.expected_revision, 'is_active=%s', (payload.is_active,))
+
+
+@router.get('/catalog/products', response_model=Page[StockProduct], dependencies=[CATALOG_READ],
+            description='Authenticated read-only catalog with stock when inventory tracking is configured.')
+def catalog_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+                     available_only: bool = False):
+    return listing(db, 'products', STOCK_PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size,
+                   images_first=True, available_only=True)
+
+
+@router.get('/catalog/products/{product_id}', response_model=StockProduct, dependencies=[CATALOG_READ],
+            description='Read one catalog product. Does not expose customer, invoice or credential data.')
+def catalog_product(product_id: ID, db: DB):
+    row = db.execute('SELECT ' + STOCK_PRODUCT_COLUMNS +
+                     ' FROM public.products WHERE product_id=%s AND ' + CATALOG_AVAILABLE,
+                     (product_id,)).fetchone()
     if row is None:
         raise HTTPException(404, 'Product not found.')
     return row
 
 
-@router.get('/catalog/products', response_model=Page[Product], dependencies=[CATALOG_READ],
-            description='Authenticated read-only catalog for customer, supervisor and super_admin. Historical records; no inventory or product-origin claims.')
-def catalog_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
-    return listing(db, 'products', PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size)
+@public_catalog.get('/products', response_model=Page[StockProduct])
+def public_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+                    available_only: bool = False):
+    return catalog_products(db, page, page_size, search, available_only)
 
 
-@router.get('/catalog/products/{product_id}', response_model=Product, dependencies=[CATALOG_READ],
-            description='Read one catalog product. Does not expose customer, invoice or credential data.')
-def catalog_product(product_id: ID, db: DB):
-    return product(product_id, db)
-
-
-@public_catalog.get('/products', response_model=Page[Product])
-def public_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
-    return catalog_products(db, page, page_size, search)
-
-
-@public_catalog.get('/products/{product_id}', response_model=Product)
+@public_catalog.get('/products/{product_id}', response_model=StockProduct)
 def public_product(product_id: ID, db: DB):
     return catalog_product(product_id, db)
 
 
+class StockAdjustment(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    expected_quantity: int = Field(strict=True, ge=0)
+    stock_quantity: int = Field(strict=True, ge=0, le=1_000_000_000)
+
+
+class StockLevel(BaseModel):
+    stock_quantity: int
+
+
+@router.get('/inventory', response_model=Page[StockProduct], dependencies=[SUPER_ADMIN])
+def inventory(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+              low_stock: bool = False, sort: Literal['description', 'stock_quantity'] | None = None,
+              direction: DIRECTION = 'asc'):
+    return listing(db, 'products', STOCK_PRODUCT_COLUMNS, ('stock_code', 'description'),
+                   search, page, page_size, low_stock=low_stock,
+                   sort_expression=sql.Identifier(sort) if sort else None, direction=direction)
+
+
+@router.patch('/inventory/{product_id}', response_model=StockLevel,
+              dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
+def adjust_stock(product_id: ID, adjustment: StockAdjustment):
+    try:
+        with account_connection() as db:
+            row = db.execute('''UPDATE public.products SET stock_quantity=%s
+                WHERE product_id=%s AND stock_quantity=%s RETURNING stock_quantity''',
+                (adjustment.stock_quantity, product_id, adjustment.expected_quantity)).fetchone()
+    except UndefinedColumn as exc:
+        raise HTTPException(503, 'Inventory tracking is not configured.') from exc
+    if row is None:
+        raise HTTPException(409, 'Stock changed. Reload the product and try again.')
+    return row
+
+
 @router.get('/customers', response_model=Page[Customer], dependencies=[CUSTOMER_STAFF])
-def customers(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
-    return listing(db, 'customers', CUSTOMER_COLUMNS, ('source_customer_id',), search, page, page_size)
+def customers(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+              country: Annotated[str | None, Query(max_length=100)] = None,
+              sort: CUSTOMER_SORT | None = None, direction: DIRECTION = 'asc'):
+    conditions = [('lower(country)=lower(%s)', country.strip())] if country and country.strip() else ()
+    return listing(db, 'customers', CUSTOMER_COLUMNS, ('source_customer_id','first_name','last_name','email'), search, page, page_size,
+                   conditions=conditions, sort_expression=sql.Identifier(sort) if sort else None,
+                   direction=direction)
 
 
-@router.get('/customers/{customer_id}', response_model=Customer, dependencies=[CUSTOMER_STAFF])
+@router.get('/customers/{customer_id}', response_model=CustomerDetail, dependencies=[CUSTOMER_STAFF])
 def customer(customer_id: ID, db: DB):
-    row = db.execute('SELECT ' + CUSTOMER_COLUMNS + ' FROM public.customers WHERE customer_id=%s', (customer_id,)).fetchone()
+    row = db.execute('SELECT ' + CUSTOMER_DETAILS + ', ' + CUSTOMER_REVISION +
+                     ' FROM public.customers WHERE customer_id=%s', (customer_id,)).fetchone()
     if row is None:
         raise HTTPException(404, 'Customer not found.')
     return row
+
+
+@router.get('/my/customer', response_model=CustomerDetail | None,
+            dependencies=[Depends(auth.same_origin)])
+def my_customer(db: DB, user=Depends(auth.require_roles('customer'))):
+    return db.execute('SELECT ' + CUSTOMER_DETAILS +
+                      ' FROM public.customers WHERE user_id=%s', (user['user_id'],)).fetchone()
+
+
+@router.post('/customers', response_model=CustomerDetail, status_code=201,
+             dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
+def create_customer(payload: CustomerCreate):
+    values = tuple(getattr(payload, key) for key in CUSTOMER_EDIT_FIELDS)
+    try:
+        with account_connection() as db:
+            row = db.execute('''INSERT INTO public.customers
+                (source_customer_id,first_name,last_name,email,phone,country,city,address)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                RETURNING ''' + CUSTOMER_DETAILS + ', customer_revision::text AS customer_revision',
+                (payload.original_customer_id, *values)).fetchone()
+    except UniqueViolation as exc:
+        if exc.diag.constraint_name != 'customers_source_customer_id_key':
+            raise
+        raise HTTPException(409, 'Customer source ID already exists.') from exc
+    return row
+
+
+@router.patch('/customers/{customer_id}', response_model=CustomerDetail,
+              dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
+def edit_customer(customer_id: ID, payload: CustomerEdit):
+    values = tuple(getattr(payload, key) for key in CUSTOMER_EDIT_FIELDS)
+    with account_connection() as db:
+        row = db.execute('''UPDATE public.customers SET first_name=%s,last_name=%s,email=%s,
+            phone=%s,country=%s,city=%s,address=%s,customer_revision=customer_revision+1
+            WHERE customer_id=%s AND customer_revision::text=%s
+            RETURNING ''' + CUSTOMER_DETAILS + ', customer_revision::text AS customer_revision',
+            (*values, customer_id, payload.expected_revision)).fetchone()
+        if row is not None:
+            return row
+        if db.execute('SELECT customer_id FROM public.customers WHERE customer_id=%s',
+                      (customer_id,)).fetchone() is None:
+            raise HTTPException(404, 'Customer not found.')
+        raise HTTPException(412, 'Customer changed. Reload before retrying.')
+
+
+@router.get('/customers/{customer_id}/history', response_model=CustomerHistory,
+            dependencies=[CUSTOMER_STAFF])
+def customer_history(customer_id: ID, db: DB, order_page: PAGE = 1, invoice_page: PAGE = 1,
+                     page_size: SIZE = 12):
+    owner = db.execute('SELECT user_id FROM public.customers WHERE customer_id=%s',
+                       (customer_id,)).fetchone()
+    if owner is None:
+        raise HTTPException(404, 'Customer not found.')
+    summary = dict(order_count=0, recorded_order_value=Decimal('0.00'), last_order_at=None)
+    orders = []
+    if owner['user_id'] is not None:
+        summary = db.execute('''SELECT count(order_id) AS order_count,
+            coalesce(sum(total), 0) AS recorded_order_value, max(created_at) AS last_order_at
+            FROM public.customer_orders WHERE user_id=%s''', (owner['user_id'],)).fetchone()
+        orders = db.execute('''SELECT order_id,created_at,total FROM public.customer_orders
+            WHERE user_id=%s ORDER BY created_at DESC,order_id DESC LIMIT %s OFFSET %s''',
+            (owner['user_id'], page_size, (order_page-1)*page_size)).fetchall()
+    invoice_total = db.execute('SELECT count(*) AS total FROM public.invoices WHERE customer_id=%s',
+                               (customer_id,)).fetchone()['total']
+    invoices = db.execute('''SELECT invoice_id,invoice_no,invoice_date,
+        coalesce((SELECT sum(quantity*unit_price) FROM public.invoice_items
+                  WHERE invoice_items.invoice_id=invoices.invoice_id),0) AS total
+        FROM public.invoices WHERE customer_id=%s ORDER BY invoice_date DESC,invoice_id DESC
+        LIMIT %s OFFSET %s''', (customer_id, page_size, (invoice_page-1)*page_size)).fetchall()
+    return dict(**summary,
+                orders=dict(items=[dict(row, order_id=str(row['order_id'])) for row in orders],
+                            total=summary['order_count'], page=order_page, page_size=page_size),
+                invoices=dict(items=invoices, total=invoice_total, page=invoice_page, page_size=page_size))
 
 
 def attach_customers(db, rows, *, restricted=False):
@@ -117,8 +390,19 @@ def attach_customers(db, rows, *, restricted=False):
             'Read invoices. Requires super_admin, supervisor or payment_admin. '
             'For payment_admin, customer is always null (withheld); customer personal data is not fetched.')
 def invoices(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+             year: Annotated[int | None, Query(ge=1, le=9998)] = None,
+             sort: INVOICE_SORT | None = None, direction: DIRECTION = 'asc',
              user=Depends(require_permission('invoices:read'))):
-    result = listing(db, 'invoices', 'invoice_id,invoice_no,invoice_date,customer_id', ('invoice_no',), search, page, page_size)
+    conditions = [('invoice_date >= %s', f'{year:04d}-01-01'),
+                  ('invoice_date < %s', f'{year + 1:04d}-01-01')] if year else ()
+    if sort == 'total':
+        ordering = sql.SQL('coalesce((SELECT sum(quantity*unit_price) FROM public.invoice_items'
+                           ' WHERE invoice_items.invoice_id=invoices.invoice_id), 0)')
+    else:
+        ordering = sql.Identifier(sort) if sort else None
+    result = listing(db, 'invoices', 'invoice_id,invoice_no,invoice_date,customer_id',
+                     ('invoice_no',), search, page, page_size, conditions=conditions,
+                     sort_expression=ordering, direction=direction)
     attach_customers(db, result['items'], restricted=user['role'] == 'payment_admin')
     ids = [row['invoice_id'] for row in result['items']]
     totals = db.execute('''SELECT invoice_id,sum(quantity*unit_price) AS total FROM public.invoice_items

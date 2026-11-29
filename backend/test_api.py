@@ -90,7 +90,8 @@ class APITests(unittest.TestCase):
         self.assertNotIn('user_id', customer)
         self.assertNotIn('created_at', customer)
         self.assertNotIn('password_hash', customer)
-        self.assertEqual(self.get('/api/customers/' + str(customer['customer_id'])), customer)
+        self.assertEqual(self.get('/api/customers/' + str(customer['customer_id'])),
+                         {**customer, 'city': None, 'address': None, 'has_account': False, 'customer_revision': None})
         self.assertIsNone(self.get('/api/customers', search='12431')['items'][0]['country'])
 
     def test_customers_pagination(self):
@@ -182,14 +183,22 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.get('/api/customers', search='_')['total'], 0)
 
     def test_no_write_methods_or_security_fields(self):
-        for resource in ('products', 'customers', 'invoices'):
+        for resource in ('invoices',):
             for suffix in ('', '/1'):
                 for method in ('POST', 'PUT', 'PATCH', 'DELETE'):
                     self.assertEqual(self.client.request(method, '/api/' + resource + suffix).status_code, 405)
         spec = self.get('/openapi.json')
         for path, methods in spec['paths'].items():
-            if path.startswith(('/api/products','/api/customers','/api/invoices','/api/my/invoices')):
+            if path.startswith(('/api/invoices','/api/my/invoices')):
                 self.assertEqual(set(methods), {'get'})
+        self.assertEqual(set(spec['paths']['/api/customers']), {'get', 'post'})
+        self.assertEqual(set(spec['paths']['/api/customers/{customer_id}']), {'get', 'patch'})
+        self.assertEqual(set(spec['paths']['/api/customers/{customer_id}/history']), {'get'})
+        self.assertEqual(self.client.delete('/api/customers/1').status_code, 405)
+        self.assertEqual(set(spec['paths']['/api/products']), {'get', 'post'})
+        self.assertEqual(set(spec['paths']['/api/products/{product_id}']), {'get', 'patch'})
+        self.assertEqual(set(spec['paths']['/api/products/{product_id}/status']), {'patch'})
+        self.assertEqual(self.client.delete('/api/products/1').status_code, 405)
         self.assertEqual(set(spec['paths']['/api/my/orders']), {'get', 'post'})
         self.assertEqual(set(spec['paths']['/api/my/orders/{order_id}']), {'get'})
         self.assertEqual(set(spec['paths']['/api/staff/orders/{order_id}/status']), {'patch'})
@@ -264,9 +273,24 @@ class APITests(unittest.TestCase):
 
     def test_launcher_binds_only_loopback(self):
         with socket.socket() as probe:
-            self.assertNotEqual(probe.connect_ex(('127.0.0.1', 8000)), 0, 'Port 8000 is already in use; stop the existing local server before this test.')
-        env = dict(os.environ, APP_ENV='test')
-        proc = subprocess.Popen([sys.executable, '-m', 'backend.main'], cwd=ROOT, env=env,
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        # Exercise the actual launcher on a free port. The default port is
+        # asserted separately by test_launcher_configuration_is_loopback_only.
+        launch = f'''import runpy
+import uvicorn
+
+run = uvicorn.run
+def run_on_test_port(*args, **kwargs):
+    kwargs['port'] = {port}
+    return run(*args, **kwargs)
+
+uvicorn.run = run_on_test_port
+runpy.run_module('backend.main', run_name='__main__')
+'''
+        url = f'http://127.0.0.1:{port}/openapi.json'
+        env = dict(os.environ, APP_ENV='test', DB_ENV='local')
+        proc = subprocess.Popen([sys.executable, '-B', '-c', launch], cwd=ROOT, env=env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         try:
@@ -274,14 +298,14 @@ class APITests(unittest.TestCase):
                 if proc.poll() is not None:
                     self.fail('Local launcher exited before becoming ready.')
                 try:
-                    with urlopen('http://127.0.0.1:8000/openapi.json', timeout=1) as response:
+                    with urlopen(url, timeout=1) as response:
                         self.assertEqual(response.status, 200)
                     break
                 except OSError:
                     time.sleep(.1)
             else:
                 self.fail('Local launcher did not start.')
-            with urlopen('http://127.0.0.1:8000/openapi.json', timeout=2) as response:
+            with urlopen(url, timeout=2) as response:
                 self.assertEqual(json.load(response)['info']['title'], 'Retail Management System')
 
         finally:

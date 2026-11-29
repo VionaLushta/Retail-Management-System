@@ -13,32 +13,108 @@ no role supplied in headers, query parameters or request JSON is trusted.
 
 | Endpoint | Method | Success | Meaning |
 | --- | --- | --- | --- |
+| `/api/ready` | GET | 200 `{"status":"ready"}` | Verify the restricted database connection and read schema without a session |
 | `/api/auth/login` | POST | 200 AuthUser + session cookie | Verify an existing active user |
 | `/api/auth/me` | GET | 200 AuthUser | Current active user |
 | `/api/auth/logout` | POST | 204, no body | Invalidate session; safe to repeat |
 | `/api/auth/register` | POST | 201 AuthUser | Public customer creation; separate opt-in writer |
 | `/api/auth/accounts` | POST | 201 AuthUser | Staff/customer creation; requires users:create |
+| `/api/auth/accounts` | GET | 200 Page<AuthUser> | Team listing, requires users:read |
+| `/api/auth/accounts/{user_id}` | PATCH | 200 AuthUser | Update or reactivate another account, requires users:update |
+| `/api/auth/accounts/{user_id}` | DELETE | 204 | Deactivate another account, requires users:delete |
+| `/api/auth/accounts/lookup` | POST | 200 AuthUser | Super Admin lookup by exact email, with role and account status |
 | `/api/auth/accounts/role` | PATCH | 200 AuthUser | Super Admin changes another account's role by email. An effective change revokes sessions and pending reset links. |
 | `/api/auth/change-password` | POST | 200 message | Authenticated self; current password required; sessions revoked |
 | `/api/auth/forgot-password` | POST | 202 generic message | Background one-use reset-link request |
 | `/api/auth/reset-password` | POST | 200 message | Consume unexpired token once; sessions revoked |
 | `/api/products` | GET | 200 Page<Product> | Product listing |
-| `/api/products/{product_id}` | GET | 200 Product | One product |
-| `/api/catalog/products` | GET | 200 Page<Product> | Authenticated customer/staff read-only catalog |
-| `/api/catalog/products/{product_id}` | GET | 200 Product | One catalog product; product fields only |
+| `/api/products/{product_id}` | GET | 200 ProductDetail | One product, including the catalog revision when installed |
+| `/api/products` | POST | 201 ProductDetail | Super Admin creates an inactive product with zero stock |
+| `/api/products/{product_id}` | PATCH | 200 ProductDetail | Super Admin updates stock code, description and current price |
+| `/api/products/{product_id}/status` | PATCH | 200 ProductDetail | Super Admin deactivates or reactivates a product without deleting it |
+| `/api/catalog/products` | GET | 200 Page<StockProduct> | Authenticated customer/staff read-only catalog |
+| `/api/catalog/products/{product_id}` | GET | 200 StockProduct | One catalog product; product fields only |
 | `/api/customers` | GET | 200 Page<Customer> | Customer listing |
-| `/api/customers/{customer_id}` | GET | 200 Customer | One customer |
+| `/api/customers/{customer_id}` | GET | 200 CustomerDetail | Staff record with contact details and account-link indicator |
+| `/api/customers` | POST | 201 CustomerDetail | Super Admin creates an unlinked commercial record |
+| `/api/customers/{customer_id}` | PATCH | 200 CustomerDetail | Super Admin updates contact fields with the expected revision |
+| `/api/customers/{customer_id}/history` | GET | 200 CustomerHistory | Staff reads independently paged orders and invoices |
+| `/api/my/customer` | GET | 200 CustomerDetail or null | Customer reads the record linked to their own authenticated account |
 | `/api/invoices` | GET | 200 Page<Invoice> | All-invoice listing for staff |
 | `/api/invoices/{invoice_id}` | GET | 200 InvoiceDetail | Header, linked customer, full line occurrences |
 | `/api/my/invoices` | GET | 200 Page<Invoice> | Customer's linked invoices only |
 | `/api/my/orders` | POST | 201 OrderReceipt | Save a signed-in customer's order and delivery details |
-| `/api/public/products` | GET | 200 Page<Product> | Guest catalog with product fields only |
-| `/api/public/products/{product_id}` | GET | 200 Product | Guest product detail |
+| `/api/public/products` | GET | 200 Page<StockProduct> | Guest catalog with product fields only |
+| `/api/public/products/{product_id}` | GET | 200 StockProduct | Guest product detail |
+| `/api/inventory` | GET | 200 Page<StockProduct> | Super Admin inventory, with optional `low_stock=true` |
+| `/api/inventory/{product_id}` | PATCH | 200 StockLevel | Super Admin sets `stock_quantity` with the last-read `expected_quantity` |
 | `/api/auth/me` | PATCH | 200 AuthUser | Update the authenticated user's first and last names |
 | `/api/my/orders` | GET | 200 Page<OrderSummary> | Customer's own orders |
 | `/api/my/orders/{order_id}` | GET | 200 OrderDetail | Customer's own order detail |
 | `/api/staff/orders` | GET | 200 Page<OrderSummary> | Order list for Super Admin |
+| `/api/staff/orders/{order_id}` | GET | 200 OrderDetail | Super Admin reads purchased items, status and delivery details |
 | `/api/staff/orders/{order_id}/status` | PATCH | 200 OrderSummary | Advance or cancel an order as Super Admin |
+| `/api/my/orders/requests/{request_id}` | GET | 200 RecoveredOrder | Recover a receipt after an uncertain submission |
+| `/api/my/orders/quote` | POST | 200 list of quote items | Refresh current prices and availability without placing an order |
+| `/api/finance/report` | GET | 200 FinanceReport | Recorded orders and expenses, requires reports:read |
+| `/api/finance/expenses` | GET | 200 Page<Expense> | Expense listing for Super Admin |
+| `/api/finance/expenses` | POST | 201 Expense | Record an expense as Super Admin |
+| `/api/finance/expenses/{expense_id}` | PATCH | 200 Expense | Replace editable fields of an active expense |
+| `/api/finance/expenses/{expense_id}` | DELETE | 200 Expense | Cancel an active expense and retain its audit history |
+
+`GET /api/ready` returns `503 database_unavailable` if the read profile cannot
+connect or its required read schema or privileges are unavailable. It does
+not validate the optional account/order writer or SMTP.
+
+Team reads support `search`, `role`, `status`, `sort`, `direction` and
+pagination. Administrative products, customers and invoices support allowlisted
+sorts before pagination, and products support a catalog-status filter. Team
+updates require migration `004_team_management.sql`. Deactivation preserves
+linked records and invalidates sessions and outstanding reset tokens.
+
+Order history and recovery require [migration 005](../database/migrations/005_order_history.sql).
+Order details display the current fulfilment status, the saved line-price snapshot and
+the selected payment-on-delivery method. A recovered receipt omits delivery
+details and does not confirm payment. Catalog availability checks active status,
+a positive price, and tracked quantity when the inventory migration is present.
+Codes D and POST are excluded from checkout. Staff order lists accept
+`status`, `sort`, `direction` and pagination.
+
+Catalog writes require [008_product_catalog_management.sql](../database/migrations/008_product_catalog_management.sql).
+Stock codes keep the existing case-sensitive uniqueness rule. A duplicate returns
+`409`. Edit and status requests require the string `expected_revision` from the
+latest staff detail response. A stale revision returns `412`. Catalog mutations do
+not change stock or historical line prices. The products table has no category
+field. Public and authenticated storefront catalogs only return available
+products. The legacy `available_only` query parameter remains accepted.
+
+Customer writes require [009_customer_management.sql](../database/migrations/009_customer_management.sql).
+A supplied source ID must be unique. It is immutable after creation, and
+customer writes never set an account link. Edits include every contact field and
+use null to clear an optional field. An outdated revision returns
+`412`. History matches orders through the existing account link and invoices
+through the existing customer ID. Unlinked historical customers can have
+invoices, and their order count and value remain zero. Recorded order value
+includes all statuses and does not represent confirmed payment.
+
+Inventory writes and order stock reservations require
+[007_product_inventory.sql](../database/migrations/007_product_inventory.sql).
+Without it stock is reported as untracked and stock changes are unavailable.
+After it is applied new orders reserve stock and cancelling a reserved order
+restores stock. Existing orders do not restore stock they never reserved.
+The initial quantity is zero. An isolated environment needs separately approved
+opening quantities before checkout is tested with the migration applied.
+
+Finance reports accept inclusive dates `start` and `end`, interpreted in UTC,
+and `group=day|month|year`. Without dates the range is the latest 30 UTC days.
+Reported order value is the total of recorded orders in the range, irrespective
+of payment. Customer and product counts are all-time counts. The report does not
+infer realized revenue or profit from orders. Expense-only totals exclude
+cancelled records, and are unavailable until
+[migration 006](../database/migrations/006_finance_expenses.sql) is applied.
+Expense updates and cancellation are audited in the same transaction, and
+cancelled records cannot be changed. Super Admin can include them with
+`status=cancelled` or `status=all` on the expense list route.
 
 Account lifecycle routes are documented in [Account security](ACCOUNT_SECURITY.md):
 registration, restricted staff creation, password change and one-use reset. They
@@ -62,7 +138,7 @@ A changed price, unavailable product or reused UUID with different input returns
 409. The receipt contains `order_id`, `customer_id` (the customer's generated
 account ID), `payment_method`, `total` and the test `courier` when selected.
 
-Login JSON has exactly `email` and `password`. Extra fields are rejected. Email
+Login JSON accepts `email`, `password` and optional `remember_me`. Extra fields are rejected. Email
 identity is case-sensitive and must not have surrounding whitespace. Login
 passwords have 1-128 characters / at most 512 UTF-8 bytes; this is distinct from
 the stricter future account-creation password policy. Never put passwords in URLs.
@@ -71,7 +147,10 @@ AuthUser fields: `user_id: integer`, `first_name: string`, `last_name: string`,
 `email: string`, `role: string`, `is_active: boolean`. Password hashes never appear.
 
 Cookie name is `retail_session`, HttpOnly, path `/api`, SameSite=Strict, 30-minute
-lifetime, and currently `Secure=false` for local development only. Sessions and
+lifetime by default, and currently `Secure=false` for local development only.
+Customers who opt in with `remember_me=true` receive a persistent cookie and
+server-side session with a seven-day lifetime. Staff retain the 30-minute
+lifetime. Sessions and
 rate limits are in one process's memory and are lost on restart. The user's role
 and activation are re-read from PostgreSQL on every authenticated request.
 
@@ -127,7 +206,7 @@ the backend enforces the matrix independently.
 
 ## Pagination and search
 
-All list routes accept only:
+Catalog and record lists accept:
 
 | Parameter | Default | Validation |
 | --- | --- | --- |
@@ -138,8 +217,19 @@ All list routes accept only:
 Unknown or repeated query parameters yield 422. Blank search is ignored. Search
 is a case-insensitive literal substring, with SQL wildcard characters escaped.
 Products search stock code/description; customers search source customer ID;
-invoice lists search invoice number. There is no sort/filter API beyond this.
-Lists are ordered by ascending primary key. An out-of-range page has empty items
+invoice lists search invoice number. The public and authenticated storefront catalogs
+also search illustrated product names and accept `available_only=true` to limit
+results to active products with positive prices, excluding discount and postage entries.
+Those catalogs place illustrated products first. They return `stock_quantity` as
+null before inventory tracking is enabled. With tracking enabled, the availability
+filter also requires positive stock. Inventory limits low-stock results to active
+products with five units or fewer. Other record lists use ascending
+primary key by default. The administrative product, customer and invoice lists
+accept `catalog_status`, `country` (exact, case-insensitive), and `year`,
+respectively. They honor the route's allowed `sort` values and `direction=asc|desc`.
+Inventory supports sorting by description or stock quantity. Staff orders support
+filtering by `status` and sorting by ID, creation date, total or status. Filters and
+sorting run before pagination. An out-of-range page has empty items
 and retains the filtered total. Detail routes accept no query parameters; IDs
 must be positive signed-64-bit integers. Treat identifiers as opaque, not values
 to compute with; future large IDs may need explicit JavaScript precision handling.

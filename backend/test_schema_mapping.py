@@ -27,7 +27,9 @@ class SchemaMappingTests(unittest.TestCase):
 
     def test_product_list_detail_search_and_price(self):
         with contextmanager(read_only_connection)() as db:
-            row = db.execute('SELECT product_id,stock_code,unit_price FROM public.products ORDER BY product_id LIMIT 1').fetchone()
+            row = db.execute("""SELECT product_id,stock_code,unit_price,
+                to_jsonb(products)->>'catalog_revision' AS catalog_revision
+                FROM public.products ORDER BY product_id LIMIT 1""").fetchone()
         self.assertIsNotNone(row, 'An existing product is required; no fixtures are inserted.')
         response = self.client.get('/api/products', params={'search': row['stock_code'], 'page_size': 100})
         self.assertEqual(response.status_code, 200)
@@ -36,7 +38,10 @@ class SchemaMappingTests(unittest.TestCase):
         self.assertNotIn('unit_price', product)
         detail = self.client.get('/api/products/' + str(row['product_id']))
         self.assertEqual(detail.status_code, 200)
-        self.assertEqual(detail.json(), product)
+        expected_detail = dict(product)
+        if row['catalog_revision'] is not None:
+            expected_detail['catalog_revision'] = row['catalog_revision']
+        self.assertEqual(detail.json(), expected_detail)
 
     def test_customer_list_detail_search_and_source_id(self):
         with contextmanager(read_only_connection)() as db:
@@ -49,13 +54,50 @@ class SchemaMappingTests(unittest.TestCase):
         self.assertNotIn('source_customer_id', customer)
         detail = self.client.get('/api/customers/' + str(row['customer_id']))
         self.assertEqual(detail.status_code, 200)
-        self.assertEqual(detail.json(), customer)
+        record = detail.json()
+        self.assertEqual({key: record[key] for key in customer}, customer)
+        self.assertNotIn('user_id', record)
+        history = self.client.get(f"/api/customers/{row['customer_id']}/history")
+        self.assertEqual(history.status_code, 200)
+        self.assertIn('recorded_order_value', history.json())
 
     def test_customer_source_id_preserves_text_and_null(self):
         for value in ('00123', 'EXT-A7', None):
             model = Customer(customer_id=1, original_customer_id=value,
                 first_name=None, last_name=None, email=None, phone=None, country=None)
             self.assertEqual(model.model_dump(mode='json')['original_customer_id'], value)
+
+    def test_synthetic_invoice_preserves_catalog_independent_prices_and_role_boundaries(self):
+        number = 'CODEX-E2E-CATALOG-INVOICE-001'
+        with contextmanager(read_only_connection)() as db:
+            fixture = db.execute('SELECT invoice_id, customer_id FROM public.invoices WHERE invoice_no=%s',
+                                 (number,)).fetchone()
+        if fixture is None:
+            self.skipTest('Requires the isolated synthetic invoice fixture.')
+        self.assertIsNone(fixture['customer_id'])
+        role = {'user_id': 999999, 'role': 'super_admin', 'is_active': True}
+        app.dependency_overrides[get_current_user] = lambda: role
+        path = f"/api/invoices/{fixture['invoice_id']}"
+        for name in ('super_admin', 'supervisor', 'payment_admin'):
+            with self.subTest(role=name):
+                role['role'] = name
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                self.assertEqual(body['invoice_no'], number)
+                self.assertIsNone(body['customer'])
+                self.assertEqual(Decimal(body['total']), Decimal('25.00'))
+                line, = body['items']
+                self.assertEqual(line['quantity'], 2)
+                self.assertEqual(Decimal(line['unit_price']), Decimal('12.50'))
+                self.assertEqual(Decimal(line['line_total']), Decimal('25.00'))
+                self.assertEqual(Decimal(line['product']['current_price']), Decimal('15.75'))
+        role['role'] = 'customer'
+        self.assertEqual(self.client.get(path).status_code, 403)
+        self.assertEqual(self.client.get('/api/invoices').status_code, 403)
+        own = self.client.get('/api/my/invoices', params={'search': number})
+        self.assertEqual(own.status_code, 200)
+        self.assertEqual(own.json()['total'], 0)
 
     def test_invoice_join_uses_real_columns_and_historical_price(self):
         with contextmanager(read_only_connection)() as db:

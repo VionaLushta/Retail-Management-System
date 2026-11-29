@@ -19,6 +19,8 @@ class Rows:
     def fetchone(self):
         row = self.cursor.fetchone()
         return dict(row) if row else None
+    def fetchall(self):
+        return [dict(row) for row in self.cursor.fetchall()]
 
     def fetchall(self):
         return [dict(row) for row in self.cursor.fetchall()]
@@ -42,7 +44,11 @@ class MemoryAccounts:
         self.connection.commit()
 
     def execute(self, sql, params=()):
-        sql = sql.replace('public.', '').replace(' FOR UPDATE', '').replace('%s','?')
+        sql = sql if isinstance(sql, str) else sql.as_string()
+        if 'pg_advisory_xact_lock' in sql:
+            return None
+        sql = sql.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
+        sql = sql.replace(' FOR UPDATE', '').replace('%s','?')
         params = tuple(p.isoformat() if isinstance(p, datetime) else p for p in params)
         try:
             return Rows(self.connection.execute(sql, params))
@@ -108,6 +114,38 @@ class AccountTests(unittest.TestCase):
         return self.client.post('/api/auth/reset-password',json={
             'token':token,'new_password':password or self.new_password})
 
+    def test_team_read_and_write_require_administrator_and_persist(self):
+        from .database import get_connection
+        collection = '/api/auth/accounts'
+        target = f'{collection}/101'
+        updated = dict(first_name='Updated', last_name='User', email='supervisor@example.test',
+                       role='payment_admin', is_active=True)
+        with patch.dict(app.dependency_overrides, {get_connection: lambda: self.db}), \
+             patch.object(accounts, 'require_team_grants'):
+            self.assertEqual(self.client.get(collection).status_code, 401)
+            self.assertEqual(self.login('supervisor').status_code, 200)
+            self.assertEqual(self.client.get(collection).status_code, 403)
+            self.assertEqual(self.client.patch(target, json=updated).status_code, 403)
+            self.assertEqual(self.client.delete(target).status_code, 403)
+            self.assertEqual(self.login('super_admin').status_code, 200)
+            query = dict(sort='email', direction='desc', page_size=1)
+            first_response = self.client.get(collection, params=query)
+            second_response = self.client.get(collection, params={**query, 'page':2})
+            self.assertEqual(first_response.status_code, 200, first_response.text)
+            self.assertEqual(second_response.status_code, 200, second_response.text)
+            first, second = first_response.json(), second_response.json()
+            self.assertEqual(first['total'], 4)
+            self.assertEqual([first['items'][0]['user_id'], second['items'][0]['user_id']], [101, 100])
+            self.assertNotIn('password_hash', first['items'][0])
+            self.assertEqual(self.client.get(collection, params={'sort':'password_hash'}).status_code, 422)
+            self.assertEqual(self.client.delete(f'{collection}/100').status_code, 409)
+            self.assertEqual(self.client.patch(target, json=updated).status_code, 200)
+            self.assertEqual(self.client.delete(target).status_code, 204)
+            inactive = self.client.get(collection, params={'status':'inactive', 'search':'supervisor'}).json()
+            self.assertEqual(inactive['items'][0]['role'], 'payment_admin')
+            self.assertFalse(inactive['items'][0]['is_active'])
+            self.assertEqual(self.client.patch(target, json=updated).status_code, 200)
+
     def test_registration_commits_customer_and_one_welcome(self):
         body=dict(first_name='Test',last_name='New',email='new@example.test',password=self.password)
         response=self.client.post('/api/auth/register',json=body)
@@ -152,6 +190,45 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(self.client.get('/api/auth/me').status_code,200)
             self.assertEqual(self.login(role,password='wrong').status_code,401)
         self.assertEqual(self.mail.call_count,4)
+
+    def test_credential_login_uses_gmail_template_and_survives_smtp_failure(self):
+        with patch.object(auth, 'notify_account_event', email_service.notify_account_event), \
+                patch.object(email_service, 'dotenv_values', return_value={
+                    'SMTP_ENABLED': 'true', 'SMTP_USERNAME': 'sender@example.test',
+                    'SMTP_APP_PASSWORD': 'synthetic-password',
+                }), patch.object(email_service.smtplib, 'SMTP') as smtp:
+            send = smtp.return_value.__enter__.return_value.send_message
+            send.return_value = {}
+            for index, (role, title) in enumerate([
+                ('super_admin', 'Super Admin'), ('supervisor', 'Read-Only Admin'), ('customer', 'Customer'),
+            ], start=1):
+                self.assertEqual(self.login(role).json()['role'], role)
+                message = send.call_args.args[0]
+                self.assertEqual(message['To'], f'{role}@example.test')
+                self.assertEqual(message['Subject'], f'Retail Studio | {title} sign-in')
+                self.assertRegex(message.get_body(preferencelist=('plain',)).get_content(), r'Sign-in time: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC')
+                self.assertEqual(self.client.get('/api/auth/me').status_code, 200)
+                self.assertEqual(self.login(role, password='wrong').status_code, 401)
+                self.assertEqual(send.call_count, index)
+            smtp.side_effect = OSError('synthetic-password')
+            with self.assertLogs(email_service.logger, level='WARNING') as logs:
+                self.assertEqual(self.login().status_code, 200)
+            self.assertIn('error_type=OSError', logs.output[0])
+            self.assertNotIn('synthetic-password', logs.output[0])
+
+    def test_account_lookup_is_scoped_and_only_returns_profile_fields(self):
+        path = '/api/auth/accounts/lookup'
+        payload = {'email': 'customer@example.test'}
+        self.assertEqual(self.login('supervisor').status_code, 200)
+        self.assertEqual(self.client.post(path, json=payload).status_code, 403)
+        self.assertEqual(self.login('customer').status_code, 200)
+        self.assertEqual(self.client.post(path, json=payload).status_code, 403)
+        self.assertEqual(self.login('super_admin').status_code, 200)
+        result = self.client.post(path, json=payload)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()['role'], 'customer')
+        self.assertEqual(set(result.json()), {'user_id', 'first_name', 'last_name', 'email', 'role', 'is_active'})
+        self.assertEqual(self.client.post(path, json={'email': 'missing@example.test'}).status_code, 404)
 
     def test_role_change_requires_super_admin_and_replaces_target_session(self):
         path = '/api/auth/accounts/role'
@@ -321,7 +398,19 @@ class WriterPolicyTests(unittest.TestCase):
         self.profile = self.enterContext(patch.object(neon_runtime,'load_runtime_config',return_value={
             'host':'approved.example.test','port':5432,'dbname':'neondb','user':'retail_api_readonly',
             'password':'synthetic-readonly-password','sslmode':'verify-full','sslrootcert':'approved-ca.pem'}))
+        self.enterContext(patch.object(neon_runtime, 'required', return_value=True))
+        self.enterContext(patch.object(neon_runtime, 'activate', self.profile))
         self.connect = self.enterContext(patch.object(account_database.psycopg,'connect'))
+
+    def test_local_profile_cannot_open_the_neon_writer(self):
+        from . import neon_runtime
+        from .database import DatabaseAccessError
+        with patch.object(neon_runtime, 'required', return_value=False):
+            with self.assertRaises(DatabaseAccessError), self.module.account_connection():
+                pass
+        self.settings.assert_not_called()
+        self.profile.assert_not_called()
+        self.connect.assert_not_called()
 
     def test_disabled_writer_does_not_load_profile_or_connect(self):
         self.settings.return_value = {}

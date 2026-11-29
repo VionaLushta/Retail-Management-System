@@ -25,13 +25,14 @@ class OrderTests(TestCase):
 
     def test_saves_catalog_prices_and_replays_original_receipt(self):
         stored = {}
+        catalog_price = Decimal('2.50')
 
         def execute(sql, params):
             if 'SELECT order_id' in sql:
                 return Mock(fetchone=lambda: stored or None)
             if 'FROM public.products' in sql:
                 return Mock(fetchall=lambda: [
-                    dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50')),
+                    dict(product_id=2, stock_code='T2', description='Fixture', unit_price=catalog_price),
                 ])
             stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
             self.assertEqual(params[9].obj[0]['unit_price'], '2.50')
@@ -43,7 +44,9 @@ class OrderTests(TestCase):
         self.assertEqual((receipt.order_id, receipt.customer_id, receipt.total), ('9', '12', Decimal('7.50')))
         self.assertEqual(receipt.courier, 'ylli')
         self.assertEqual(len(items), 1)
+        catalog_price = Decimal('3.25')
         self.assertEqual(save_order(self.db, 12, self.payload), (receipt, None))
+        self.assertEqual(items[0]['unit_price'], '2.50')
         self.assertEqual(self.db.execute.call_count, 4)
         with self.assertRaises(HTTPException) as failure:
             save_order(self.db, 12, self.payload.model_copy(update={'payment_method': 'cash'}))
@@ -92,6 +95,100 @@ class OrderTests(TestCase):
             finally:
                 del app.dependency_overrides[auth.get_current_user]
 
+    def test_history_reads_only_owner_snapshots_and_quote_uses_current_prices(self):
+        from datetime import datetime, timezone
+        from .database import get_connection
+        owner = {'user_id': 12, 'role': 'customer'}
+        snapshot = dict(order_id=9, user_id=12, status='pending', created_at=datetime.now(timezone.utc),
+                        payment_method='card', total='7.50', address='Test street', city='Test city',
+                        postal_code='10000', country='Test', phone='+383 44123456',
+                        recipient_first_name=None, recipient_last_name=None, courier=None,
+                        delivery_latitude=None, delivery_longitude=None)
+        item = dict(product_id=2, stock_code='T2', description='Historical name', quantity=3, unit_price='2.50')
+
+        def execute(query, params):
+            if 'FROM public.products' in query:
+                return Mock(fetchall=lambda: [dict(product_id=2, unit_price=Decimal('3.25'))])
+            self.assertIn('user_id=%s', query)
+            owner_id = params[1] if 'WHERE order_id=' in query else params[0]
+            if 'count(' in query:
+                return Mock(fetchone=lambda: {'total': int(owner_id == 12)})
+            if 'ORDER BY' in query:
+                return Mock(fetchall=lambda: [snapshot] if owner_id == 12 else [])
+            result = dict(snapshot, items=[item])
+            if 'AND request_id=%s' in query:
+                result.pop('status')
+            return Mock(fetchone=lambda: result if owner_id == 12 else None)
+
+        @contextmanager
+        def connection():
+            yield self.db
+
+        self.db.execute.side_effect = execute
+        with patch.object(orders, 'account_connection', connection), patch.dict(app.dependency_overrides, {
+            auth.get_current_user: lambda: owner, get_connection: lambda: self.db,
+        }), TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            history = client.get('/api/my/orders', params={'page': 1, 'page_size': 1})
+            self.assertEqual(history.status_code, 200)
+            self.assertEqual(history.json()['items'][0]['status'], 'pending')
+            quote = client.post('/api/my/orders/quote', json={'items': [
+                {'product_id':2, 'quantity':3, 'unit_price':'2.50'},
+                {'product_id':3, 'quantity':1, 'unit_price':'1.00'}]})
+            self.assertEqual(quote.status_code, 200)
+            self.assertEqual(quote.json(), [
+                {'product_id':2, 'unit_price':'3.25', 'available':True},
+                {'product_id':3, 'unit_price':None, 'available':False},
+            ])
+            detail = client.get('/api/my/orders/9').json()
+            self.assertEqual(detail['items'], [item])
+            recovered = client.get(f'/api/my/orders/requests/{self.payload.request_id}').json()
+            self.assertEqual(recovered['status'], 'recorded')
+            self.assertNotIn('user_id', recovered)
+            self.assertNotIn('address', recovered)
+            owner['user_id'] = 15
+            self.assertEqual(client.get('/api/my/orders').json()['total'], 0)
+            self.assertEqual(client.get('/api/my/orders/9').status_code, 404)
+            self.assertEqual(client.get(f'/api/my/orders/requests/{self.payload.request_id}').status_code, 404)
+            owner['role'] = 'supervisor'
+            self.assertEqual(client.get('/api/my/orders').status_code, 403)
+
+    def test_order_history_accepts_pagination_and_checks_origin(self):
+        with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            for role, path, owner in [('customer', '/api/my/orders', (12,)),
+                                      ('super_admin', '/api/staff/orders', ())]:
+                with self.subTest(role=role), patch.dict(app.dependency_overrides, {
+                    auth.get_current_user: lambda: {'role': role, 'user_id': 12},
+                }), patch.object(orders, 'order_history', return_value={
+                    'items': [], 'total': 0, 'page': 2, 'page_size': 12,
+                }) as history:
+                    url = path + '?page=2&page_size=12'
+                    self.assertEqual(client.get(url).status_code, 200)
+                    if role == 'customer':
+                        history.assert_called_once_with(2, 12, *owner)
+                    else:
+                        history.assert_called_once_with(2, 12, status=None, sort='order_id', direction='desc')
+                    self.assertEqual(client.get(url + '&page=3').status_code, 422)
+                    self.assertEqual(client.get(url, headers={'Origin': 'https://example.com'}).status_code, 403)
+
+    def test_only_super_admin_can_fetch_staff_order_detail(self):
+        item = dict(product_id=2, stock_code='T2', description='Fixture', quantity=3, unit_price='2.50')
+        detail = dict(order_id=9, user_id=12, total='7.50', status='pending', created_at=datetime.now(timezone.utc),
+                      payment_method='card', address=None, city=None, postal_code=None, country=None,
+                      phone=None, items=[item], recipient_first_name=None, recipient_last_name=None,
+                      courier=None, delivery_latitude=None, delivery_longitude=None)
+        with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            for role, status in [('customer', 403), ('supervisor', 403), ('super_admin', 200)]:
+                with self.subTest(role=role), patch.dict(app.dependency_overrides, {
+                    auth.get_current_user: lambda: {'role': role, 'user_id': 12},
+                }), patch.object(orders, 'read_order', return_value=detail) as read:
+                    response = client.get('/api/staff/orders/9')
+                    self.assertEqual(response.status_code, status)
+                    if status == 200:
+                        self.assertEqual(response.json()['items'], [item])
+                        read.assert_called_once_with(9)
+                    else:
+                        read.assert_not_called()
+
     def test_email_is_scheduled_after_commit_only_for_new_orders(self):
         events = []
 
@@ -111,14 +208,14 @@ class OrderTests(TestCase):
             self.assertEqual(orders.place_order(self.payload, tasks, customer), receipt)
             self.assertEqual(orders.place_order(self.payload, tasks, customer), receipt)
         self.assertEqual(events, ['commit', 'email', 'commit'])
-        tasks.add_task.assert_called_once_with(orders.send_order_confirmation, customer, receipt, self.payload, items)
+        tasks.add_task.assert_called_once_with(orders.send_order_confirmation, {'email': customer['email']}, receipt, items)
 
-    def test_email_has_escaped_product_text_and_a_map_link(self):
+    def test_email_uses_saved_amount_and_excludes_delivery_details(self):
         receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card',
                                       total='7.50', courier='ylli')
         items = [{'description': '<Test>', 'stock_code': 'T2', 'quantity': 3, 'unit_price': '2.50'}]
         with patch.object(order_email, 'send_email') as send:
-            order_email.send_order_confirmation({'email': 'customer@example.test'}, receipt, self.payload, items)
+            order_email.send_order_confirmation({'email': 'customer@example.test'}, receipt, items)
         email, subject, body = send.call_args.args
         html = send.call_args.kwargs['html']
         self.assertEqual(email, 'customer@example.test')
@@ -127,13 +224,30 @@ class OrderTests(TestCase):
         self.assertIn('Për t’u paguar në dorëzim: £7.50 me kartë.', body)
         with patch.object(order_email, 'send_email') as send:
             cash_receipt = receipt.model_copy(update={'payment_method': 'cash'})
-            order_email.send_order_confirmation({'email': 'customer@example.test'}, cash_receipt, self.payload, items)
+            order_email.send_order_confirmation({'email': 'customer@example.test'}, cash_receipt, items)
         self.assertIn('Për t’u paguar në dorëzim: £7.50 me para në dorë.', send.call_args.args[2])
         self.assertIn('£7.50', body)
-        self.assertIn('Test Recipient', body)
-        self.assertIn('href="https://www.google.com/maps/search/?api=1&amp;query=1+Test+Street', html)
+        self.assertIn('Pagesa ende nuk është konfirmuar.', body)
+        for private in (self.payload.address, self.payload.phone, 'Test Recipient', 'google.com'):
+            self.assertNotIn(private, body + html)
         self.assertIn('&lt;Test&gt;', html)
         self.assertNotIn('<Test>', html)
+
+    def test_staff_order_list_accepts_pagination_and_keeps_role_boundary(self):
+        user = {'user_id': 12, 'role': 'super_admin'}
+        result = {'items': [], 'total': 0, 'page': 2, 'page_size': 12}
+        path = '/api/staff/orders'
+        with patch.dict(app.dependency_overrides, {auth.get_current_user: lambda: user}), \
+                patch.object(orders, 'order_history', return_value=result) as history, \
+                TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            response = client.get(path, params={'page': 2, 'page_size': 12})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), result)
+            self.assertEqual(client.get(path + '?page=1&page=2').status_code, 422)
+            self.assertEqual(client.get(path, headers={'Origin': 'https://example.test'}).status_code, 403)
+            user['role'] = 'customer'
+            self.assertEqual(client.get(path).status_code, 403)
+            history.assert_called_once_with(2, 12, status=None, sort='order_id', direction='desc')
 
     def test_status_transitions_send_once_after_commit(self):
         row = dict(order_id=9, user_id=12, status='pending', total=Decimal('7.50'),

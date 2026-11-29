@@ -12,7 +12,7 @@ const choices = [
 ];
 
 function RoleSignIn({ choice, loading }) {
-  const { login } = useApp();
+  const { login, setNotice } = useApp();
   const navigate = useNavigate();
   const { state } = useLocation();
   const [error, setError] = useState('');
@@ -29,6 +29,9 @@ function RoleSignIn({ choice, loading }) {
     setError('');
     try {
       const user = await login(data.get('email'), data.get('password'), data.has('remember_me'));
+      if (user.role !== choice.role) {
+        setNotice(`You're signed in as ${roles[user.role].title}. Sign out and use a ${title} account to open that workspace.`);
+      }
       navigate(user.role === "customer" && state?.checkout ? "/store/cart" : roles[user.role].home,
         { replace: true, state: state?.checkout ? { reviewCheckout: true } : undefined });
     } catch (failure) {
@@ -67,7 +70,7 @@ function RoleSignIn({ choice, loading }) {
 }
 
 export default function Login() {
-  const { user, notice, loading } = useApp();
+  const { user, notice, loading, enterDemo } = useApp();
   const { role } = useParams();
   const choice = choices.find(item => item.slug === role);
   if (user) return <Navigate to={roles[user.role].home} replace/>;
@@ -89,6 +92,14 @@ export default function Login() {
             </Link>)}
           </div>
           <Link className="text-link" to="/forgot-password">Forgot password?</Link>
+          <details className="demo-preview">
+            <summary>Explore the isolated demo</summary>
+            <p>Source products and synthetic records. No database changes.</p>
+            <div className="demo-roles">
+              {['super_admin','supervisor','expense_demo','customer'].map(role => <button key={role}
+                type="button" onClick={() => enterDemo(role)}>{roles[role].title}</button>)}
+            </div>
+          </details>
         </>}
   </AuthLayout>;
 }

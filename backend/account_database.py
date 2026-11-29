@@ -1,11 +1,13 @@
 """Opt-in account writer, separate from the unchanged protected readonly role."""
 from contextlib import contextmanager
 import logging
+import os
 
 import psycopg
 from psycopg.rows import dict_row
 from dotenv import dotenv_values
 
+from .config import database_config
 from .database import DatabaseAccessError
 from .email_service import CONFIG_PATH
 from . import neon_runtime
@@ -16,6 +18,16 @@ ORDER_INSERT_COLUMNS = {'user_id', 'request_id', 'request_hash', 'address', 'cit
                         'postal_code', 'country', 'phone', 'payment_method', 'items', 'total'}
 DELIVERY_INSERT_COLUMNS = {'recipient_first_name', 'recipient_last_name', 'courier',
                            'delivery_latitude', 'delivery_longitude'}
+TEAM_UPDATE_COLUMNS = {'first_name', 'last_name', 'email', 'role', 'is_active'}
+EXPENSE_INSERT_COLUMNS = {'category', 'description', 'amount', 'expense_date', 'updated_by'}
+
+
+def require_team_grants(db):
+    granted = db.execute("""SELECT bool_and(has_column_privilege(
+        current_user, 'public.users', name, 'UPDATE')) AS allowed
+        FROM unnest(%s::text[]) AS columns(name)""", (sorted(TEAM_UPDATE_COLUMNS),)).fetchone()
+    if not granted or not granted['allowed']:
+        raise DatabaseAccessError('Team management grants are unavailable.')
 
 
 def account_settings():
@@ -42,9 +54,17 @@ def verify_writer(db, kwargs):
         EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
             AND c.relkind IN ('r','p','v','m','f') AND
-            (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders')) AND
+            (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
-             OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES'))) AS unrelated_writes
+             OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
+             OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
+                 has_any_column_privilege(current_user,c.oid,'INSERT'))
+             OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
+                 has_any_column_privilege(current_user,c.oid,'UPDATE')))) AS unrelated_writes
+        , EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relname='expense_audit'
+              AND (has_any_column_privilege(current_user,c.oid,'SELECT')
+                   OR has_table_privilege(current_user,c.oid,'SELECT'))) AS audit_read
         ''').fetchone()
     if not forbidden or any(forbidden.values()):
         raise DatabaseAccessError('Account writer privileges rejected.')
@@ -54,7 +74,7 @@ def verify_writer(db, kwargs):
         has_column_privilege(current_user,c.oid,a.attnum,'UPDATE') AS upd
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders')''').fetchall()
+        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses')''').fetchall()
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
@@ -68,14 +88,31 @@ def verify_writer(db, kwargs):
         delivery_columns = {row['attname'] for row in columns if row['relname'] == 'customer_orders'}
         allowed_insert['customer_orders'] = ORDER_INSERT_COLUMNS | (DELIVERY_INSERT_COLUMNS & delivery_columns)
         allowed_update['customer_orders'] = {'status'} & delivery_columns
+    if any(row['relname'] == 'expenses' for row in columns):
+        allowed_insert['expenses'] = EXPENSE_INSERT_COLUMNS
+        allowed_update['expenses'] = EXPENSE_INSERT_COLUMNS | {'cancelled_at'}
+    product_columns = {row['attname'] for row in columns if row['relname'] == 'products'}
+    if product_columns:
+        catalog_writes = 'catalog_revision' in product_columns
+        allowed_insert['products'] = {'stock_code', 'description', 'unit_price'} if catalog_writes else set()
+        allowed_update['products'] = {'stock_quantity'} & product_columns
+        if catalog_writes:
+            allowed_update['products'] |= allowed_insert['products'] | {'is_active', 'catalog_revision'}
+    customer_columns = {row['attname'] for row in columns if row['relname'] == 'customers'}
+    if customer_columns:
+        fields = {'first_name','last_name','email','phone','country','city','address'}
+        enabled = 'customer_revision' in customer_columns
+        allowed_insert['customers'] = fields | {'source_customer_id'} if enabled else set()
+        allowed_update['customers'] = fields | {'customer_revision'} if enabled else set()
     for table in allowed_insert:
         if {r['attname'] for r in columns if r['relname']==table and r['ins']} != allowed_insert[table]:
             raise DatabaseAccessError('Account writer column grants rejected.')
-        updates = {r['attname'] for r in columns if r['relname']==table and r['upd']}
-        accepted_updates = [allowed_update[table]]
+        actual_update = {r['attname'] for r in columns if r['relname']==table and r['upd']}
+        approved_updates = [allowed_update[table]]
         if table == 'users':
-            accepted_updates.append(allowed_update[table] | {'role'})
-        if updates not in accepted_updates:
+            approved_updates.append(allowed_update[table] | TEAM_UPDATE_COLUMNS)
+            approved_updates.append(allowed_update[table] | {'role'})
+        if actual_update not in approved_updates:
             raise DatabaseAccessError('Account writer column grants rejected.')
     broad = db.execute('''SELECT bool_or(has_table_privilege(current_user,c.oid,
         'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')) AS forbidden,
@@ -84,18 +121,22 @@ def verify_writer(db, kwargs):
         WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens')''').fetchone()
     if not broad or broad['forbidden'] or not broad['can_read']:
         raise DatabaseAccessError('Account writer table grants rejected.')
-    order_grants = db.execute('''SELECT
+    order_grants = db.execute('''SELECT bool_or(
         has_table_privilege(current_user,c.oid,
             'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') OR
-        has_any_column_privilege(current_user,c.oid,'REFERENCES') AS forbidden
+        has_any_column_privilege(current_user,c.oid,'REFERENCES')) AS forbidden
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public' AND c.relname='customer_orders' ''').fetchone()
+        WHERE n.nspname='public' AND c.relname IN ('customer_orders','expenses') ''').fetchone()
     if order_grants and order_grants['forbidden']:
         raise DatabaseAccessError('Order writer table grants rejected.')
 
 
 @contextmanager
 def account_connection():
+    if os.getenv('ACCOUNT_WRITES_ENABLED', '').strip().lower() == 'false':
+        raise DatabaseAccessError('Account writes are disabled for this process.')
+    if not neon_runtime.required():
+        raise DatabaseAccessError('Account writes require the protected Neon profile.')
     settings = account_settings()
     if (settings.get('ACCOUNT_WRITES_ENABLED') or '').strip().lower() != 'true':
         raise DatabaseAccessError('Account writes are not configured.')
@@ -103,7 +144,7 @@ def account_connection():
     if not password or 'VENDOS_' in password:
         raise DatabaseAccessError('Account writer credential required.')
     # Reuse approved endpoint and pinned CA; never operator or readonly credentials to write.
-    kwargs = neon_runtime.load_runtime_config()
+    kwargs = dict(database_config().kwargs)
     kwargs.update(user=WRITER_ROLE, password=password)
     try:
         with psycopg.connect(**kwargs, connect_timeout=5, row_factory=dict_row,
