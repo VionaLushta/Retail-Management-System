@@ -128,12 +128,17 @@ test('live financial report forwards date filters and labels recorded orders', a
       calls.push(filters);
       return {start:filters.start || '2026-11-01', end:filters.end || '2026-11-28',
         group:filters.group, order_count:2, order_value:'10.25', product_count:6, customer_count:3,
+        cancelled_order_count:1, cancelled_order_value:'4.25',
         orders:[{period:'2026-11-01',order_count:2,order_value:'10.25'}],
         top_products:[{product_id:7,stock_code:'X7',description:'Synthetic widget',quantity:4}],
         expenses:null, expense_total:null};
     },
   }));
   await screen.findByText('Recorded order value');
+  assert.ok(screen.getByText('Cancelled orders', {exact:true}));
+  assert.ok(screen.getByText('Cancelled order value'));
+  assert.ok(screen.getByText(new Intl.NumberFormat('en-GB', {style:'currency', currency:'GBP'}).format(4.25)));
+  assert.ok(screen.getByText('Quantities include items from cancelled orders.'));
   assert.ok(screen.getByText(/Realized revenue and profit are unavailable/));
   assert.ok(screen.getByText('Expense records are unavailable.'));
   fireEvent.change(screen.getByLabelText('From'), {target:{value:'2026-11-01'}});

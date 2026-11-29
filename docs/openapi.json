@@ -5138,6 +5138,28 @@
             "type": "string",
             "title": "Order Value"
           },
+          "cancelled_order_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled Order Count"
+          },
+          "cancelled_order_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled Order Value"
+          },
           "orders": {
             "items": {
               "$ref": "#/components/schemas/SeriesPoint"
@@ -5187,6 +5209,8 @@
           "product_count",
           "order_count",
           "order_value",
+          "cancelled_order_count",
+          "cancelled_order_value",
           "orders",
           "top_products",
           "expenses",

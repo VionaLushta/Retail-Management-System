@@ -213,15 +213,15 @@ def verify_session(db, kwargs):
         stage = 'unexpected_table_or_column_privileges'
         extra = {(r['nspname'], r['relname']) for r in access
                  if r['colsel'] and (r['nspname'] != 'public' or r['relname'] not in TABLES)}
-        approved = {('public', 'customer_orders'): ORDER_HISTORY_COLUMNS,
-                    ('public', 'expenses'): EXPENSE_READ_COLUMNS}
+        approved = {('public', 'customer_orders'): (ORDER_HISTORY_COLUMNS, ORDER_HISTORY_COLUMNS | {'status'}),
+                    ('public', 'expenses'): (EXPENSE_READ_COLUMNS,)}
         require(not any(r['writes'] for r in access) and extra <= approved.keys())
         for schema, table in sorted(extra):
             columns = db.execute("""SELECT attname FROM pg_attribute
                 WHERE attrelid=to_regclass(%s) AND attnum>0 AND NOT attisdropped
                 AND has_column_privilege(current_user,attrelid,attnum,'SELECT')""",
                 (f'{schema}.{table}',)).fetchall()
-            require({row['attname'] for row in columns} == approved[(schema, table)])
+            require({row['attname'] for row in columns} in approved[(schema, table)])
         stage = 'forbidden_privilege_query'
         forbidden = db.execute("""SELECT has_database_privilege(current_user,current_database(),'CREATE,TEMP') AS db_create,
             EXISTS(SELECT 1 FROM pg_namespace WHERE has_schema_privilege(current_user,oid,'CREATE')) AS schema_create,

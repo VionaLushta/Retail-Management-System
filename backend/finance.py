@@ -58,6 +58,8 @@ class FinanceReport(BaseModel):
     product_count: int
     order_count: int
     order_value: Decimal
+    cancelled_order_count: int | None
+    cancelled_order_value: Decimal | None
     orders: list[SeriesPoint]
     top_products: list[OrderedProduct]
     expenses: list[ExpensePoint] | None
@@ -87,9 +89,15 @@ def report(db: DB, start: date | None = None, end: date | None = None, group: Gr
     upper = datetime.combine(next_day, time.min, tzinfo=timezone.utc)
     counts = db.execute("""SELECT
         (SELECT count(*) FROM public.users WHERE role='customer') AS customer_count,
-        (SELECT count(*) FROM public.products) AS product_count""").fetchone()
-    order_rows = db.execute("""SELECT date_trunc(%s, created_at AT TIME ZONE 'UTC')::date AS period,
-        count(order_id) AS order_count, sum(total) AS order_value FROM public.customer_orders
+        (SELECT count(*) FROM public.products) AS product_count,
+        has_column_privilege(current_user,'public.customer_orders','status','SELECT')
+            AS cancellation_reporting""").fetchone()
+    cancellation_reporting = counts.pop('cancellation_reporting')
+    cancellation_columns = """, count(order_id) FILTER (WHERE status = 'cancelled') AS cancelled_order_count,
+        coalesce(sum(total) FILTER (WHERE status = 'cancelled'), 0.00) AS cancelled_order_value""" if cancellation_reporting else ""
+    order_rows = db.execute(f"""SELECT date_trunc(%s, created_at AT TIME ZONE 'UTC')::date AS period,
+        count(order_id) AS order_count, sum(total) AS order_value{cancellation_columns}
+        FROM public.customer_orders
         WHERE created_at >= %s AND created_at < %s GROUP BY 1 ORDER BY 1""",
         (group, lower, upper)).fetchall()
     products = db.execute("""SELECT item.product_id, max(item.stock_code) AS stock_code,
@@ -108,6 +116,8 @@ def report(db: DB, start: date | None = None, end: date | None = None, group: Gr
     return dict(**counts, start=first, end=last, group=group,
                 order_count=sum(row['order_count'] for row in order_rows),
                 order_value=sum((row['order_value'] for row in order_rows), Decimal('0.00')),
+                cancelled_order_count=sum(row['cancelled_order_count'] for row in order_rows) if cancellation_reporting else None,
+                cancelled_order_value=sum((row['cancelled_order_value'] for row in order_rows), Decimal('0.00')) if cancellation_reporting else None,
                 orders=order_rows, top_products=products, expenses=expense_rows,
                 expense_total=None if expense_rows is None else
                 sum((row['amount'] for row in expense_rows), Decimal('0.00')))

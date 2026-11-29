@@ -25,10 +25,12 @@ class FinanceTests(TestCase):
         self.user['role'] = 'supervisor'
         first, last = date(2026, 1, 31), date(2026, 2, 1)
         self.db.execute.side_effect = [
-            Mock(fetchone=lambda: {'customer_count': 4, 'product_count': 6}),
+            Mock(fetchone=lambda: {'customer_count': 4, 'product_count': 6, 'cancellation_reporting': True}),
             Mock(fetchall=lambda: [
-                {'period':first, 'order_count':1, 'order_value':Decimal('0.10')},
-                {'period':last, 'order_count':2, 'order_value':Decimal('0.20')},
+                {'period':first, 'order_count':1, 'order_value':Decimal('0.10'),
+                 'cancelled_order_count':1, 'cancelled_order_value':Decimal('0.10')},
+                {'period':last, 'order_count':2, 'order_value':Decimal('0.20'),
+                 'cancelled_order_count':0, 'cancelled_order_value':Decimal('0.00')},
             ]),
             Mock(fetchall=lambda: [
                 {'product_id':8, 'stock_code':'S8', 'description':'Synthetic', 'quantity':3},
@@ -40,12 +42,39 @@ class FinanceTests(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual((data['order_count'], data['order_value'], data['expense_total']), (3, '0.30', '1.20'))
+        self.assertEqual((data['cancelled_order_count'], data['cancelled_order_value']), (1, '0.10'))
         self.assertNotIn('revenue', data)
         self.assertNotIn('profit', data)
         parameters = self.db.execute.call_args_list[1].args[1]
         self.assertEqual(parameters, ('day', datetime(2026, 1, 31, tzinfo=timezone.utc),
                                       datetime(2026, 2, 2, tzinfo=timezone.utc)))
         self.assertIn('cancelled_at IS NULL', self.db.execute.call_args_list[-1].args[0])
+
+    def test_report_returns_zero_cancellations_for_an_empty_range(self):
+        self.db.execute.side_effect = [
+            Mock(fetchone=lambda: {'customer_count': 0, 'product_count': 0, 'cancellation_reporting': True}),
+            Mock(fetchall=lambda: []),
+            Mock(fetchall=lambda: []),
+            Mock(fetchone=lambda: {'available':False}),
+        ]
+        response = self.client.get('/api/finance/report')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual((data['cancelled_order_count'], data['cancelled_order_value']), (0, '0.00'))
+
+    def test_report_remains_readable_without_the_status_grant(self):
+        self.db.execute.side_effect = [
+            Mock(fetchone=lambda: {'customer_count': 1, 'product_count': 1, 'cancellation_reporting': False}),
+            Mock(fetchall=lambda: [{'period':date(2026, 1, 1), 'order_count':1, 'order_value':Decimal('1.00')}]),
+            Mock(fetchall=lambda: []),
+            Mock(fetchone=lambda: {'available':False}),
+        ]
+        response = self.client.get('/api/finance/report')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual((data['order_value'], data['cancelled_order_count'], data['cancelled_order_value']),
+                         ('1.00', None, None))
+        self.assertNotIn('status', self.db.execute.call_args_list[1].args[0])
 
     def test_report_validates_filters_and_denies_customer(self):
         path = '/api/finance/report'

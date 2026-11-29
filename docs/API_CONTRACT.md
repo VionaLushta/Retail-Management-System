@@ -62,6 +62,13 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/finance/expenses/{expense_id}` | PATCH | 200 Expense | Replace editable fields of an active expense |
 | `/api/finance/expenses/{expense_id}` | DELETE | 200 Expense | Cancel an active expense and retain its audit history |
 
+The finance report includes all order statuses in `order_count`, `order_value`,
+and `top_products`. The fields `cancelled_order_count` and
+`cancelled_order_value` show the cancelled subset within the same UTC date
+range, based on when the order was created. Both fields are null until
+migration 010 grants the read-only runtime access to the order status column.
+Order values do not represent collected payments.
+
 `GET /api/ready` returns `503 database_unavailable` if the read profile cannot
 connect or its required read schema or privileges are unavailable. It does
 not validate the optional account/order writer or SMTP.

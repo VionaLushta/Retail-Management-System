@@ -35,11 +35,13 @@ export default function LiveFinance({ filters = false }) {
       <p className="table-note">{data.start} through {data.end} inclusive (UTC). Orders are grouped by creation date.</p>
       <div className="stats-grid">
         <Stat title="Recorded orders" value={data.order_count.toLocaleString()} icon={Receipt}/>
-        <Stat title="Recorded order value" value={money(data.order_value)} icon={PoundSterling} note="Includes payment-on-delivery orders"/>
+        <Stat title="Recorded order value" value={money(data.order_value)} icon={PoundSterling} note="Includes cancelled orders"/>
+        <Stat title="Cancelled orders" value={data.cancelled_order_count?.toLocaleString() ?? 'Unavailable'} icon={Receipt}/>
+        <Stat title="Cancelled order value" value={data.cancelled_order_value == null ? 'Unavailable' : money(data.cancelled_order_value)} icon={PoundSterling}/>
         <Stat title="Customer accounts" value={data.customer_count.toLocaleString()} icon={Users} note="All time"/>
         <Stat title="Products" value={data.product_count.toLocaleString()} icon={Package} note="All catalog statuses"/>
       </div>
-      <p className="notice">Recorded order value includes orders awaiting payment. Realized revenue and profit are unavailable because verified payments and complete costs are unavailable.</p>
+      <p className="notice">Recorded orders include all statuses, including cancellations. Realized revenue and profit are unavailable because verified payments and complete costs are unavailable.</p>
       <div className="chart-grid">
         <FinanceChart title="Order value by period" rows={data.orders} field="order_value" group={data.group}/>
         <FinanceChart title="Orders by period" rows={data.orders} field="order_count" group={data.group} currency={false}/>
@@ -47,6 +49,7 @@ export default function LiveFinance({ filters = false }) {
           rows={data.expenses} field="amount" group={data.group}/>}
         <section className="panel">
           <div className="panel-heading"><h2>Most ordered products</h2><Badge>Recorded units</Badge></div>
+          <p className="muted">Quantities include items from cancelled orders.</p>
           {data.top_products.length ? data.top_products.map(row => <div className="rank-row" key={row.product_id}>
             <div><Link to={`/app/products/${row.product_id}`}>{row.description || row.stock_code}</Link>
               <small>{row.stock_code}</small></div><strong>{row.quantity} units</strong>
