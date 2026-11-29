@@ -12,7 +12,8 @@ from . import auth
 from .account_database import account_connection
 from .database import get_connection
 from .schemas import (AuthUser, Customer, Invoice, InvoiceDetail, Page, Product,
-                      ProductDetail, ProductEdit, ProductInput, ProductStatus, StockProduct)
+                      ProductDetail, ProductEdit, ProductInput, ProductStatus, StockProduct,
+                      CustomerCreate, CustomerDetail, CustomerEdit, CustomerHistory)
 from .auth import check_same_origin, get_current_user, require_permission
 
 def validate_query(request: Request):
@@ -29,6 +30,8 @@ def validate_query(request: Request):
         '/api/finance/expenses': {'status'},
         '/api/invoices': {'year', 'sort', 'direction'},
     }.get(request.url.path, ()))
+    if request.url.path.endswith('/history') and request.url.path.startswith('/api/customers/'):
+        allowed.update({'order_page', 'invoice_page', 'page_size'})
     keys = list(request.query_params.keys())
     if set(keys) - allowed or any(len(request.query_params.getlist(k)) != 1 for k in keys):
         raise HTTPException(422, 'Unexpected or repeated query parameters.')
@@ -57,6 +60,9 @@ PRODUCT_MUTATION_COLUMNS = PRODUCT_COLUMNS + ', catalog_revision::text AS catalo
 CATALOG_AVAILABLE = ("is_active AND unit_price > 0 AND stock_code NOT IN ('D', 'POST')"
                      f" AND coalesce({STOCK_VALUE}, 1) > 0")
 CUSTOMER_COLUMNS = 'customer_id,source_customer_id AS original_customer_id,first_name,last_name,email,phone,country'
+CUSTOMER_DETAILS = CUSTOMER_COLUMNS + ',city,address,(user_id IS NOT NULL) AS has_account'
+CUSTOMER_REVISION = "to_jsonb(customers)->>'customer_revision' AS customer_revision"
+CUSTOMER_EDIT_FIELDS = ('first_name', 'last_name', 'email', 'phone', 'country', 'city', 'address')
 TEAM_COLUMNS = 'user_id,first_name,last_name,email,role,is_active'
 IMAGE_DESCRIPTIONS = json.loads(
     (FilePath(__file__).resolve().parents[1] / 'frontend/src/services/product-image-descriptions.json')
@@ -278,17 +284,91 @@ def customers(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = Non
               country: Annotated[str | None, Query(max_length=100)] = None,
               sort: CUSTOMER_SORT | None = None, direction: DIRECTION = 'asc'):
     conditions = [('lower(country)=lower(%s)', country.strip())] if country and country.strip() else ()
-    return listing(db, 'customers', CUSTOMER_COLUMNS, ('source_customer_id',), search, page, page_size,
+    return listing(db, 'customers', CUSTOMER_COLUMNS, ('source_customer_id','first_name','last_name','email'), search, page, page_size,
                    conditions=conditions, sort_expression=sql.Identifier(sort) if sort else None,
                    direction=direction)
 
 
-@router.get('/customers/{customer_id}', response_model=Customer, dependencies=[CUSTOMER_STAFF])
+@router.get('/customers/{customer_id}', response_model=CustomerDetail, dependencies=[CUSTOMER_STAFF])
 def customer(customer_id: ID, db: DB):
-    row = db.execute('SELECT ' + CUSTOMER_COLUMNS + ' FROM public.customers WHERE customer_id=%s', (customer_id,)).fetchone()
+    row = db.execute('SELECT ' + CUSTOMER_DETAILS + ', ' + CUSTOMER_REVISION +
+                     ' FROM public.customers WHERE customer_id=%s', (customer_id,)).fetchone()
     if row is None:
         raise HTTPException(404, 'Customer not found.')
     return row
+
+
+@router.get('/my/customer', response_model=CustomerDetail | None,
+            dependencies=[Depends(auth.same_origin)])
+def my_customer(db: DB, user=Depends(auth.require_roles('customer'))):
+    return db.execute('SELECT ' + CUSTOMER_DETAILS +
+                      ' FROM public.customers WHERE user_id=%s', (user['user_id'],)).fetchone()
+
+
+@router.post('/customers', response_model=CustomerDetail, status_code=201,
+             dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
+def create_customer(payload: CustomerCreate):
+    values = tuple(getattr(payload, key) for key in CUSTOMER_EDIT_FIELDS)
+    try:
+        with account_connection() as db:
+            row = db.execute('''INSERT INTO public.customers
+                (source_customer_id,first_name,last_name,email,phone,country,city,address)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                RETURNING ''' + CUSTOMER_DETAILS + ', customer_revision::text AS customer_revision',
+                (payload.original_customer_id, *values)).fetchone()
+    except UniqueViolation as exc:
+        if exc.diag.constraint_name != 'customers_source_customer_id_key':
+            raise
+        raise HTTPException(409, 'Customer source ID already exists.') from exc
+    return row
+
+
+@router.patch('/customers/{customer_id}', response_model=CustomerDetail,
+              dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
+def edit_customer(customer_id: ID, payload: CustomerEdit):
+    values = tuple(getattr(payload, key) for key in CUSTOMER_EDIT_FIELDS)
+    with account_connection() as db:
+        row = db.execute('''UPDATE public.customers SET first_name=%s,last_name=%s,email=%s,
+            phone=%s,country=%s,city=%s,address=%s,customer_revision=customer_revision+1
+            WHERE customer_id=%s AND customer_revision::text=%s
+            RETURNING ''' + CUSTOMER_DETAILS + ', customer_revision::text AS customer_revision',
+            (*values, customer_id, payload.expected_revision)).fetchone()
+        if row is not None:
+            return row
+        if db.execute('SELECT customer_id FROM public.customers WHERE customer_id=%s',
+                      (customer_id,)).fetchone() is None:
+            raise HTTPException(404, 'Customer not found.')
+        raise HTTPException(412, 'Customer changed. Reload before retrying.')
+
+
+@router.get('/customers/{customer_id}/history', response_model=CustomerHistory,
+            dependencies=[CUSTOMER_STAFF])
+def customer_history(customer_id: ID, db: DB, order_page: PAGE = 1, invoice_page: PAGE = 1,
+                     page_size: SIZE = 12):
+    owner = db.execute('SELECT user_id FROM public.customers WHERE customer_id=%s',
+                       (customer_id,)).fetchone()
+    if owner is None:
+        raise HTTPException(404, 'Customer not found.')
+    summary = dict(order_count=0, recorded_order_value=Decimal('0.00'), last_order_at=None)
+    orders = []
+    if owner['user_id'] is not None:
+        summary = db.execute('''SELECT count(order_id) AS order_count,
+            coalesce(sum(total), 0) AS recorded_order_value, max(created_at) AS last_order_at
+            FROM public.customer_orders WHERE user_id=%s''', (owner['user_id'],)).fetchone()
+        orders = db.execute('''SELECT order_id,created_at,total FROM public.customer_orders
+            WHERE user_id=%s ORDER BY created_at DESC,order_id DESC LIMIT %s OFFSET %s''',
+            (owner['user_id'], page_size, (order_page-1)*page_size)).fetchall()
+    invoice_total = db.execute('SELECT count(*) AS total FROM public.invoices WHERE customer_id=%s',
+                               (customer_id,)).fetchone()['total']
+    invoices = db.execute('''SELECT invoice_id,invoice_no,invoice_date,
+        coalesce((SELECT sum(quantity*unit_price) FROM public.invoice_items
+                  WHERE invoice_items.invoice_id=invoices.invoice_id),0) AS total
+        FROM public.invoices WHERE customer_id=%s ORDER BY invoice_date DESC,invoice_id DESC
+        LIMIT %s OFFSET %s''', (customer_id, page_size, (invoice_page-1)*page_size)).fetchall()
+    return dict(**summary,
+                orders=dict(items=[dict(row, order_id=str(row['order_id'])) for row in orders],
+                            total=summary['order_count'], page=order_page, page_size=page_size),
+                invoices=dict(items=invoices, total=invoice_total, page=invoice_page, page_size=page_size))
 
 
 def attach_customers(db, rows, *, restricted=False):

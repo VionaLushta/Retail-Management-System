@@ -57,9 +57,9 @@ def verify_writer(db, kwargs):
             (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
              OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
-             OR (NOT (n.nspname='public' AND c.relname='products') AND
+             OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
                  has_any_column_privilege(current_user,c.oid,'INSERT'))
-             OR (NOT (n.nspname='public' AND c.relname='products') AND
+             OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
                  has_any_column_privilege(current_user,c.oid,'UPDATE')))) AS unrelated_writes
         , EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname='public' AND c.relname='expense_audit'
@@ -74,7 +74,7 @@ def verify_writer(db, kwargs):
         has_column_privilege(current_user,c.oid,a.attnum,'UPDATE') AS upd
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','expenses')''').fetchall()
+        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses')''').fetchall()
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
@@ -98,6 +98,12 @@ def verify_writer(db, kwargs):
         allowed_update['products'] = {'stock_quantity'} & product_columns
         if catalog_writes:
             allowed_update['products'] |= allowed_insert['products'] | {'is_active', 'catalog_revision'}
+    customer_columns = {row['attname'] for row in columns if row['relname'] == 'customers'}
+    if customer_columns:
+        fields = {'first_name','last_name','email','phone','country','city','address'}
+        enabled = 'customer_revision' in customer_columns
+        allowed_insert['customers'] = fields | {'source_customer_id'} if enabled else set()
+        allowed_update['customers'] = fields | {'customer_revision'} if enabled else set()
     for table in allowed_insert:
         if {r['attname'] for r in columns if r['relname']==table and r['ins']} != allowed_insert[table]:
             raise DatabaseAccessError('Account writer column grants rejected.')

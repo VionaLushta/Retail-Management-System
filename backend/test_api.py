@@ -90,7 +90,8 @@ class APITests(unittest.TestCase):
         self.assertNotIn('user_id', customer)
         self.assertNotIn('created_at', customer)
         self.assertNotIn('password_hash', customer)
-        self.assertEqual(self.get('/api/customers/' + str(customer['customer_id'])), customer)
+        self.assertEqual(self.get('/api/customers/' + str(customer['customer_id'])),
+                         {**customer, 'city': None, 'address': None, 'has_account': False, 'customer_revision': None})
         self.assertIsNone(self.get('/api/customers', search='12431')['items'][0]['country'])
 
     def test_customers_pagination(self):
@@ -182,14 +183,18 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.get('/api/customers', search='_')['total'], 0)
 
     def test_no_write_methods_or_security_fields(self):
-        for resource in ('customers', 'invoices'):
+        for resource in ('invoices',):
             for suffix in ('', '/1'):
                 for method in ('POST', 'PUT', 'PATCH', 'DELETE'):
                     self.assertEqual(self.client.request(method, '/api/' + resource + suffix).status_code, 405)
         spec = self.get('/openapi.json')
         for path, methods in spec['paths'].items():
-            if path.startswith(('/api/customers','/api/invoices','/api/my/invoices')):
+            if path.startswith(('/api/invoices','/api/my/invoices')):
                 self.assertEqual(set(methods), {'get'})
+        self.assertEqual(set(spec['paths']['/api/customers']), {'get', 'post'})
+        self.assertEqual(set(spec['paths']['/api/customers/{customer_id}']), {'get', 'patch'})
+        self.assertEqual(set(spec['paths']['/api/customers/{customer_id}/history']), {'get'})
+        self.assertEqual(self.client.delete('/api/customers/1').status_code, 405)
         self.assertEqual(set(spec['paths']['/api/products']), {'get', 'post'})
         self.assertEqual(set(spec['paths']['/api/products/{product_id}']), {'get', 'patch'})
         self.assertEqual(set(spec['paths']['/api/products/{product_id}/status']), {'patch'})

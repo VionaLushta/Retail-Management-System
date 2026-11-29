@@ -54,7 +54,12 @@ class SchemaMappingTests(unittest.TestCase):
         self.assertNotIn('source_customer_id', customer)
         detail = self.client.get('/api/customers/' + str(row['customer_id']))
         self.assertEqual(detail.status_code, 200)
-        self.assertEqual(detail.json(), customer)
+        record = detail.json()
+        self.assertEqual({key: record[key] for key in customer}, customer)
+        self.assertNotIn('user_id', record)
+        history = self.client.get(f"/api/customers/{row['customer_id']}/history")
+        self.assertEqual(history.status_code, 200)
+        self.assertIn('recorded_order_value', history.json())
 
     def test_customer_source_id_preserves_text_and_null(self):
         for value in ('00123', 'EXT-A7', None):

@@ -10,6 +10,7 @@ import { products, customers, invoices, expenses } from '../demo/fixtures';
 import TeamAccountDialog, { teamRoles } from './TeamAccountDialog';
 import LiveFinance from './LiveFinance';
 import ProductDialog from './ProductDialog';
+import { CustomerDialog, CustomerHistory } from './CustomerManagement';
 
 const names = row => [row.first_name, row.last_name].filter(Boolean).join(' ') || 'Name not provided';
 function sum(rows, key) { return rows.reduce((total, row) => total + pence(row[key]), 0) / 100; }
@@ -94,6 +95,9 @@ export function TeamAccounts() {
 export function RecordList({ resource, selectedId }) {
   const { user, demo } = useApp();
   const manageProducts = resource === 'products' && user.role === 'super_admin' && !demo;
+  const manageCustomers = resource === 'customers' && user.role === 'super_admin' && !demo;
+  const [creatingCustomer, setCreatingCustomer] = useState(false);
+  const [createdCustomer, setCreatedCustomer] = useState(null);
   const [creatingProduct, setCreatingProduct] = useState(false);
   const [createdProduct, setCreatedProduct] = useState(null);
   const explorer = user.role === 'supervisor';
@@ -141,8 +145,16 @@ export function RecordList({ resource, selectedId }) {
     { key:'total', label:'Total', sortable:true, render:row => money(row.total) },
   ];
   return <>
-    <PageHeading title={title} action={manageProducts &&
-      <button className="button primary" onClick={() => setCreatingProduct(true)}><Plus size={17}/> Create product</button>}/>
+    <PageHeading title={title} action={manageProducts
+      ? <button className="button primary" onClick={() => setCreatingProduct(true)}><Plus size={17}/> Create product</button>
+      : manageCustomers && <button className="button primary" onClick={() => setCreatingCustomer(true)}><Plus size={17}/> Create customer</button>}/>
+    {createdCustomer && <p className="success-box" role="status">Customer created.{' '}
+      <Link to={`/app/customers/${createdCustomer.customer_id}`}>View created customer</Link></p>}
+    {creatingCustomer && <CustomerDialog onClose={() => setCreatingCustomer(false)} onSaved={row => {
+      setCreatingCustomer(false);
+      setCreatedCustomer(row);
+      state.retry();
+    }}/>}
     {createdProduct && <p className="success-box" role="status">Product created as inactive.{' '}
       <Link to={`/app/products/${createdProduct.product_id}`}>View created product</Link></p>}
     {creatingProduct && <ProductDialog mode="create" onClose={() => setCreatingProduct(false)} onSaved={row => {
@@ -214,8 +226,9 @@ function RecordFields({ resource, row }) {
     </dl>
   </>;
   if (resource === 'customers') return <dl>
-    {['original_customer_id', 'email', 'phone', 'country'].map(field =>
+    {['original_customer_id', 'email', 'phone', 'country', 'city', 'address'].map(field =>
       <React.Fragment key={field}><dt>{field.replaceAll('_', ' ')}</dt><dd>{row[field] || 'Not provided'}</dd></React.Fragment>)}
+    <dt>Account link</dt><dd>{row.has_account ? 'Linked account' : 'No linked account'}</dd>
   </dl>;
   return <>
     <dl>
@@ -237,10 +250,12 @@ function RecordFields({ resource, row }) {
 }
 
 function ExplorerDetail({ resource, id }) {
+  const { demo } = useApp();
   const state = useResource(resource, { id });
   const row = state.data;
   return <ResourceState state={state}>
-    {row && <><h3>{recordTitle(resource, row)}</h3><RecordFields resource={resource} row={row}/></>}
+    {row && <><h3>{recordTitle(resource, row)}</h3><RecordFields resource={resource} row={row}/>
+      {resource === 'customers' && !demo && <CustomerHistory key={id} id={id}/>}</>}
   </ResourceState>;
 }
 
@@ -250,6 +265,7 @@ export function RecordDetail({ resource }) {
   const state = useResource(resource, { id });
   const row = state.data;
   const manageProduct = resource === 'products' && user.role === 'super_admin' && !demo;
+  const manageCustomer = resource === 'customers' && user.role === 'super_admin' && !demo;
   const [dialog, setDialog] = useState(null);
   const [notice, setNotice] = useState('');
   return <>
@@ -257,15 +273,19 @@ export function RecordDetail({ resource }) {
     {notice && <p className="success-box" role="status">{notice}</p>}
     <ResourceState state={state}>{row && <>
       <PageHeading title={recordTitle(resource, row)}
-        action={manageProduct && <div className="button-group">
+        action={manageProduct ? <div className="button-group">
           <Link className="button secondary" to="/app/inventory">Manage stock</Link>
           <button className="button secondary" disabled={row.catalog_revision == null}
             onClick={() => setDialog('edit')}>Edit product</button>
           <button className="button secondary" disabled={row.catalog_revision == null}
             onClick={() => setDialog('status')}>{row.is_active ? 'Deactivate' : 'Reactivate'} product</button>
-        </div>}/>
+        </div> : manageCustomer && <button className="button secondary" disabled={row.customer_revision == null}
+          onClick={() => setDialog('customer')}>Edit customer</button>}/>
+      {manageCustomer && row.customer_revision == null && <p className="notice">Customer editing requires the customer management migration.</p>}
+      {dialog === 'customer' && <CustomerDialog customer={row} onClose={() => { setDialog(null); state.retry(); }}
+        onSaved={() => { setDialog(null); setNotice('Customer updated.'); state.retry(); }}/>}
       {manageProduct && row.catalog_revision == null && <p className="notice">Product editing requires the catalog migration.</p>}
-      {dialog && <ProductDialog mode={dialog} product={row} onClose={() => {
+      {dialog && manageProduct && <ProductDialog mode={dialog} product={row} onClose={() => {
         setDialog(null);
         state.retry();
       }} onSaved={(_, message) => {
@@ -274,6 +294,7 @@ export function RecordDetail({ resource }) {
         state.retry();
       }}/>}
       <section className="panel detail-panel"><RecordFields resource={resource} row={row}/></section>
+      {resource === 'customers' && !demo && <CustomerHistory key={id} id={id}/>}
     </>}</ResourceState>
   </>;
 }

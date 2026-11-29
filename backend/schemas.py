@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator, model_validator
 
 
 class Product(BaseModel):
@@ -59,6 +59,70 @@ class Customer(BaseModel):
     country: str | None
 
 
+class CustomerDetail(Customer):
+    city: str | None
+    address: str | None
+    has_account: bool
+    customer_revision: str | None = None
+
+
+class CustomerInput(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    email: str | None = Field(default=None, max_length=255, pattern=r'^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$')
+    phone: str | None = Field(default=None, max_length=30, pattern=r'^[+]?[0-9][0-9 .()/-]*$')
+    country: str | None = Field(default=None, min_length=1, max_length=100)
+    city: str | None = Field(default=None, min_length=1, max_length=120)
+    address: str | None = Field(default=None, min_length=1, max_length=500)
+
+    @field_validator('*')
+    @classmethod
+    def reject_control_characters(cls, value):
+        if isinstance(value, str) and any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError('Control characters are not allowed.')
+        return value
+
+    @model_validator(mode='after')
+    def names_together(self):
+        if (self.first_name is None) != (self.last_name is None):
+            raise ValueError('Provide both names or leave both blank.')
+        return self
+
+
+class CustomerCreate(CustomerInput):
+    original_customer_id: str | None = Field(default=None, min_length=1, max_length=40)
+
+    @model_validator(mode='after')
+    def identifiable(self):
+        if self.first_name is None and self.original_customer_id is None:
+            raise ValueError('Provide a name or source ID.')
+        return self
+
+
+class CustomerEdit(CustomerInput):
+    expected_revision: str = Field(pattern=r'^(0|[1-9][0-9]{0,18})$')
+
+    @model_validator(mode='after')
+    def explicit_contact_values(self):
+        if not CustomerInput.model_fields.keys() <= self.model_fields_set:
+            raise ValueError('Provide every contact field. Use null to clear an optional field.')
+        return self
+
+
+class CustomerOrderEntry(BaseModel):
+    order_id: str
+    created_at: datetime
+    total: Decimal
+
+
+class CustomerInvoiceEntry(BaseModel):
+    invoice_id: int
+    invoice_no: str
+    invoice_date: datetime
+    total: Decimal
+
+
 class Invoice(BaseModel):
     invoice_id: int
     invoice_no: str
@@ -87,6 +151,14 @@ class Page(BaseModel, Generic[T]):
     total: int
     page: int
     page_size: int
+
+class CustomerHistory(BaseModel):
+    order_count: int
+    recorded_order_value: Decimal
+    last_order_at: datetime | None
+    orders: Page[CustomerOrderEntry]
+    invoices: Page[CustomerInvoiceEntry]
+
 
 
 class ErrorDetail(BaseModel):

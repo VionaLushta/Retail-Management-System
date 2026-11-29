@@ -19,6 +19,48 @@ function mount(path='/app/overview', demo=true, apiFactory=forbiddenApi) {
   return render(<MemoryRouter initialEntries={[path]}><AppProvider initialDemo={demo} apiFactory={makeApi}><AppRoutes/></AppProvider></MemoryRouter>);
 }
 
+test('customer create and edit persist in the staff detail while Supervisor sees history read-only', async () => {
+  let row;
+  let role = 'super_admin';
+  const apiFactory = () => ({
+    me: async () => demoUser(role),
+    list: async () => ({items:row ? [row] : [],total:row ? 1 : 0}),
+    detail: async () => row,
+    createCustomer: async values => row = { ...values, customer_id:401, has_account:false, customer_revision:'0' },
+    updateCustomer: async (id, values) => {
+      assert.equal(id, 401);
+      assert.equal(values.expected_revision, '0');
+      const {expected_revision,...fields}=values;
+      return row = {...row,...fields,customer_revision:'1'};
+    },
+    customerHistory: async (id, options) => {
+      assert.equal(String(id),'401');
+      assert.equal(options.orderPage,1);
+      return {order_count:0,recorded_order_value:'0.00',last_order_at:null,
+        orders:{items:[],total:0},invoices:{items:[{invoice_id:1,invoice_no:'TEST-INV',
+          total:'12.50',invoice_date:'2026-11-01T12:00:00'}],total:1}};
+    },
+  });
+  mount('/app/customers',false,apiFactory);
+  fireEvent.click(await screen.findByRole('button',{name:'Create customer'}));
+  fireEvent.change(screen.getByLabelText('Source ID'),{target:{value:'TEST-401'}});
+  fireEvent.change(screen.getByLabelText('First name'),{target:{value:'Synthetic'}});
+  fireEvent.change(screen.getByLabelText('Last name'),{target:{value:'Customer'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save customer'}));
+  fireEvent.click(await screen.findByRole('link',{name:'View created customer'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit customer'}));
+  fireEvent.change(screen.getByLabelText('City'),{target:{value:'Test City'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save customer'}));
+  await screen.findByText('Test City');
+  await screen.findByText('No recorded orders.');
+  cleanup();
+  role='supervisor';
+  mount('/app/customers/401',false,apiFactory);
+  await screen.findByText('Test City');
+  assert.ok(await screen.findByRole('link',{name:'TEST-INV'}));
+  assert.equal(screen.queryByRole('button',{name:'Edit customer'}),null);
+});
+
 test('inventory refreshes low-stock results after a manual correction and remount', async () => {
   let quantity = 4;
   const product = { product_id: 700, stock_code: 'TEST-STOCK', description: 'Synthetic fixture',

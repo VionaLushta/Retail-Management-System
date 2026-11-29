@@ -35,7 +35,11 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/catalog/products` | GET | 200 Page<StockProduct> | Authenticated customer/staff read-only catalog |
 | `/api/catalog/products/{product_id}` | GET | 200 StockProduct | One catalog product; product fields only |
 | `/api/customers` | GET | 200 Page<Customer> | Customer listing |
-| `/api/customers/{customer_id}` | GET | 200 Customer | One customer |
+| `/api/customers/{customer_id}` | GET | 200 CustomerDetail | Staff record with contact details and account-link indicator |
+| `/api/customers` | POST | 201 CustomerDetail | Super Admin creates an unlinked commercial record |
+| `/api/customers/{customer_id}` | PATCH | 200 CustomerDetail | Super Admin updates contact fields with the expected revision |
+| `/api/customers/{customer_id}/history` | GET | 200 CustomerHistory | Staff reads independently paged orders and invoices |
+| `/api/my/customer` | GET | 200 CustomerDetail or null | Customer reads the record linked to their own authenticated account |
 | `/api/invoices` | GET | 200 Page<Invoice> | All-invoice listing for staff |
 | `/api/invoices/{invoice_id}` | GET | 200 InvoiceDetail | Header, linked customer, full line occurrences |
 | `/api/my/invoices` | GET | 200 Page<Invoice> | Customer's linked invoices only |
@@ -83,6 +87,15 @@ latest staff detail response. A stale revision returns `412`. Catalog mutations 
 not change stock or historical line prices. The products table has no category
 field. Public and authenticated storefront catalogs only return available
 products. The legacy `available_only` query parameter remains accepted.
+
+Customer writes require [009_customer_management.sql](../database/migrations/009_customer_management.sql).
+A supplied source ID must be unique. It is immutable after creation, and
+customer writes never set an account link. Edits include every contact field and
+use null to clear an optional field. An outdated revision returns
+`412`. History matches orders through the existing account link and invoices
+through the existing customer ID. Unlinked historical customers can have
+invoices, and their order count and value remain zero. Recorded order value
+includes all statuses and does not represent confirmed payment.
 
 Inventory writes and order stock reservations require
 [007_product_inventory.sql](../database/migrations/007_product_inventory.sql).

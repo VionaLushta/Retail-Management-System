@@ -35,6 +35,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       throw new ApiError(0);
     } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort); }
   }
+  function customerPath(id) {
+    if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+    return `/customers/${id}`;
+  }
   function productPath(id) {
     if (!/^\d+$/.test(String(id))) throw new ApiError(404);
     return `/products/${id}`;
@@ -77,6 +81,12 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
     changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
     logout: () => request('/auth/logout', { method: 'POST' }),
+    createCustomer: body => request('/customers', { method: 'POST', body }),
+    updateCustomer: (id, body) => request(customerPath(id), { method: 'PATCH', body }),
+    customerHistory: (id, { orderPage, invoicePage, signal }) => {
+      const params = new URLSearchParams({ order_page: String(orderPage), invoice_page: String(invoicePage) });
+      return request(customerPath(id) + '/history?' + params, { signal });
+    },
     createProduct: body => request('/products', { method: 'POST', body }),
     updateProduct: (id, body) => request(productPath(id), { method: 'PATCH', body }),
     setProductStatus: (id, body) => request(productPath(id) + '/status', { method: 'PATCH', body }),

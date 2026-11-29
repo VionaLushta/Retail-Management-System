@@ -196,8 +196,10 @@ class PermissionTests(unittest.TestCase):
                 for role in ('super_admin', 'supervisor'):
                     user['role'] = role
                     self.assertEqual(client.get('/api/invoices/1').json()['customer']['customer_id'], 1)
-                # Customer and invoice routes remain read-only.
-                for resource in ('customers', 'invoices'):
+                # Payment Admin keeps its existing invoice-only access.
+                self.assertEqual(client.post('/api/customers', json={}).status_code, 403)
+                self.assertEqual(client.patch('/api/customers/1', json={}).status_code, 403)
+                for resource in ('invoices',):
                     self.assertEqual(client.post('/api/' + resource).status_code, 405)
                     for method in ('POST', 'PUT', 'PATCH', 'DELETE'):
                         self.assertEqual(client.request(method, '/api/' + resource + '/1').status_code, 405)
