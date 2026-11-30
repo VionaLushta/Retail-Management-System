@@ -650,7 +650,7 @@ export function Checkout() {
                 setRecipient({ ...recipient, last_name: event.target.value });
               }} maxLength={100} required/></label>
             </div>
-            <label>Phone number<input name="phone" type="tel" placeholder="+383 44 123456" pattern="\+383(?:[0-9] ?){8}" autoComplete="shipping tel" value={phone} onChange={event => { setSavedAddressId(''); setPhone(event.target.value); }} minLength={6} maxLength={31} required/></label>
+            <label>Phone number<input name="phone" type="tel" placeholder="+383 44 123456" pattern="\+383 ?(?:[0-9] ?){8}" autoComplete="shipping tel" value={phone} onChange={event => { setSavedAddressId(''); setPhone(event.target.value); }} minLength={6} maxLength={31} required/></label>
             <label>Street address<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
             <div className="form-grid">
               <label>City or village<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>
