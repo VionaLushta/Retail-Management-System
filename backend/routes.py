@@ -1,15 +1,17 @@
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from psycopg import Connection, sql
 
 from .database import get_connection
-from .schemas import Customer, Invoice, InvoiceDetail, Page, Product
+from .schemas import Customer, Invoice, InvoiceDetail, Page, Product, StoreProduct
 from .auth import get_current_user, require_permission
 
 def validate_query(request: Request):
     allowed = set() if request.path_params else {'page', 'page_size', 'search'}
+    if request.url.path in ('/api/catalog/products', '/api/public/products'):
+        allowed |= {'sort', 'min_price', 'max_price', 'availability'}
     keys = list(request.query_params.keys())
     if set(keys) - allowed or any(len(request.query_params.getlist(k)) != 1 for k in keys):
         raise HTTPException(422, 'Unexpected or repeated query parameters.')
@@ -63,24 +65,59 @@ def product(product_id: ID, db: DB):
     return row
 
 
-@router.get('/catalog/products', response_model=Page[Product], dependencies=[CATALOG_READ],
+Sort = Literal['default', 'low', 'high', 'name']
+Price = Annotated[Decimal | None, Query(ge=0, max_digits=12, decimal_places=2)]
+Availability = Literal['all', 'available', 'unavailable']
+STOCK_EXPRESSION = "CASE WHEN jsonb_typeof(to_jsonb(p)->'stock_quantity')='number' THEN (to_jsonb(p)->>'stock_quantity')::numeric > 0 END"
+PURCHASABLE = f'(is_active AND unit_price>0 AND scale(trim_scale(unit_price))<=2 AND coalesce(({STOCK_EXPRESSION}),true))'
+
+
+@router.get('/catalog/products', response_model=Page[StoreProduct], dependencies=[CATALOG_READ],
             description='Authenticated read-only catalog for customer, supervisor and super_admin. Historical records; no inventory or product-origin claims.')
-def catalog_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
-    return listing(db, 'products', PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size)
+def catalog_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+                     sort: Sort = 'default', min_price: Price = None, max_price: Price = None,
+                     availability: Availability = 'all'):
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(422, 'Minimum price must be at most the maximum price.')
+    conditions, params = [], []
+    if search and search.strip():
+        conditions.append("(stock_code ILIKE %s ESCAPE '!' OR description ILIKE %s ESCAPE '!')")
+        params.extend([pattern(search)] * 2)
+    for value, clause in ((min_price, 'unit_price >= %s'), (max_price, 'unit_price <= %s')):
+        if value is not None:
+            conditions.append(clause)
+            params.append(value)
+    if availability != 'all':
+        conditions.append(('NOT ' if availability == 'unavailable' else '') + 'coalesce(' + PURCHASABLE + ',false)')
+    where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
+    ordering = {'default': 'product_id', 'low': 'unit_price ASC NULLS LAST, product_id',
+                'high': 'unit_price DESC NULLS LAST, product_id', 'name': 'lower(description) NULLS LAST, product_id'}[sort]
+    source = ' FROM public.products p' + where
+    total = db.execute('SELECT count(*) AS total' + source, params).fetchone()['total']
+    rows = db.execute(f'SELECT {PRODUCT_COLUMNS}, {STOCK_EXPRESSION} AS in_stock' + source +
+                      f' ORDER BY {ordering} LIMIT %s OFFSET %s',
+                      [*params, page_size, (page - 1) * page_size]).fetchall()
+    return dict(items=rows, total=total, page=page, page_size=page_size)
 
 
-@router.get('/catalog/products/{product_id}', response_model=Product, dependencies=[CATALOG_READ],
+@router.get('/catalog/products/{product_id}', response_model=StoreProduct, dependencies=[CATALOG_READ],
             description='Read one catalog product. Does not expose customer, invoice or credential data.')
 def catalog_product(product_id: ID, db: DB):
-    return product(product_id, db)
+    row = db.execute(f'SELECT {PRODUCT_COLUMNS}, {STOCK_EXPRESSION} AS in_stock '
+                     'FROM public.products p WHERE product_id=%s', (product_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, 'Product not found.')
+    return row
 
 
-@public_catalog.get('/products', response_model=Page[Product])
-def public_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None):
-    return catalog_products(db, page, page_size, search)
+@public_catalog.get('/products', response_model=Page[StoreProduct])
+def public_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
+                    sort: Sort = 'default', min_price: Price = None, max_price: Price = None,
+                    availability: Availability = 'all'):
+    return catalog_products(db, page, page_size, search, sort, min_price, max_price, availability)
 
 
-@public_catalog.get('/products/{product_id}', response_model=Product)
+@public_catalog.get('/products/{product_id}', response_model=StoreProduct)
 def public_product(product_id: ID, db: DB):
     return catalog_product(product_id, db)
 

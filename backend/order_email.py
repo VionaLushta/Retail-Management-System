@@ -16,6 +16,7 @@ def send_order_status(email, order_id, status):
 
 
 def send_order_confirmation(customer, receipt, checkout, items):
+    currency = '€' if receipt.currency == 'EUR' else '£'
     delivery = checkout.delivery
     recipient = f'{delivery.first_name} {delivery.last_name}' if delivery else (
         f"{customer['first_name']} {customer['last_name']}"
@@ -34,16 +35,16 @@ def send_order_confirmation(customer, receipt, checkout, items):
     ]
     if receipt.courier:
         summary.append(f'Posta e testimit: {COURIER_NAMES[receipt.courier]}')
-    summary.append(f'Për t’u paguar në dorëzim: £{receipt.total:.2f} {payment}.')
+    summary.append(f'Për t’u paguar në dorëzim: {currency}{receipt.total:.2f} {payment}.')
 
     products = []
     for item in items:
         name = item['description'] or item['stock_code']
         price = Decimal(item['unit_price'])
         quantity = item['quantity']
-        products.append(f'{name} × {quantity} · £{price:.2f} për copë · £{price * quantity:.2f}')
+        products.append(f'{name} × {quantity} · {currency}{price:.2f} për copë · {currency}{price * quantity:.2f}')
 
-    total = f'Totali: £{receipt.total:.2f}'
+    total = f'Totali: {currency}{receipt.total:.2f}'
     subject = f'Konfirmimi i porosisë #{receipt.order_id}'
     body = '\n'.join([subject, '', *summary, '', 'Produktet', *products, '', total])
     html = f'<h1>{escape(subject)}</h1>'

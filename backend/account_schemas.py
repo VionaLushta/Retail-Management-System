@@ -48,11 +48,11 @@ class RegisterRequest(EmailRequest, ProfileRequest):
 
 def validate_password(value):
     text = value.get_secret_value()
-    if not 12 <= len(text) <= 128 or len(text.encode('utf-8')) > 512:
-        raise ValueError('Password must contain 12-128 characters, at most 512 UTF-8 bytes.')
+    if not 8 <= len(text) <= 128 or len(text.encode('utf-8')) > 512:
+        raise ValueError('Password must contain 8-128 characters, at most 512 UTF-8 bytes.')
 
 
-AccountRole = Literal['super_admin', 'supervisor', 'customer']
+AccountRole = Literal['super_admin', 'logistics_manager', 'customer']
 
 
 class StaffAccountRequest(RegisterRequest):

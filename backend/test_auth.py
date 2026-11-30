@@ -209,7 +209,7 @@ class AuthTests(unittest.TestCase):
         db = FixtureDB()
         self.addCleanup(db.close)
         app.dependency_overrides[get_connection] = lambda: db
-        for role,allowed in [('super_admin',{'products','customers','invoices'}),('supervisor',{'products','customers','invoices'}),('payment_admin',{'invoices'}),('customer',set())]:
+        for role,allowed in [('super_admin',{'products','customers','invoices'}),('supervisor',set()),('logistics_manager',set()),('payment_admin',{'invoices'}),('customer',set())]:
             self.users[100]['role']=role
             self.client.cookies.clear()
             self.assertEqual(self.login().status_code,200)

@@ -11,8 +11,8 @@ import { localProxy } from '../vite.config';
 import { imageFor, provenance } from '../src/services/product-images';
 import { ProductArt } from '../src/components/UI';
 import { existsSync } from 'node:fs';
-const { render, screen, fireEvent, waitFor, cleanup } = await import('@testing-library/react');
-afterEach(cleanup);
+const { render, screen, fireEvent, waitFor, cleanup, within } = await import('@testing-library/react');
+afterEach(() => { cleanup(); window.localStorage.clear(); });
 const denied = async () => { throw new ApiError(401); };
 const sampleApi = role => () => ({ ...createDemoApi(), me: async () => demoUser(role) });
 function mount(path='/app/overview', apiFactory=sampleApi('super_admin')) {
@@ -20,7 +20,7 @@ function mount(path='/app/overview', apiFactory=sampleApi('super_admin')) {
 }
 test('role boundaries match existing backend roles', () => {
   assert.equal(allowed('supervisor', 'users'), false);
-  assert.equal(allowed('supervisor', 'products'), true);
+  assert.equal(allowed('supervisor', 'products'), false);
   assert.equal(allowed('payment_admin', 'products'), false);
   assert.equal(allowed('payment_admin', 'invoices'), true);
   assert.equal(allowed('expense_demo', 'expenses'), false);
@@ -78,11 +78,19 @@ test('super admin overview renders synthetic metrics without network',async()=>{
   mount();assert.ok(await screen.findByRole('heading',{name:'Business overview'}));
   assert.ok(screen.getByRole('link',{name:'Team & access'}));
 });
-test('read-only admin navigation excludes users and modifications',async()=>{
-  mount('/app/overview', sampleApi('supervisor'));fireEvent.click(await screen.findByRole('link',{name:'Products'}));
-  assert.ok(await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER'));
-  assert.equal(screen.queryByRole('link',{name:'Team & access'}),null);
-  assert.equal(screen.queryByRole('button',{name:'Add record'}),null);
+test('logistics managers have a separate workspace and no historical catalogue access', async () => {
+  const apiFactory = () => ({
+    me: async () => demoUser('logistics_manager'),
+    logisticsList: async () => ({ incoming: { new_orders: 3, awaiting_assignment: 2 }, counts: { ready: 1 },
+      payments: { awaiting: 0, collected: 0 } }),
+  });
+  const workspace = mount('/logistics-manager', apiFactory);
+  assert.ok(await screen.findByRole('navigation', { name: 'Logistics workspace' }));
+  assert.ok(await screen.findByRole('link', { name: '3 New orders' }));
+  assert.equal(screen.queryByRole('link', { name: 'Products' }), null);
+  workspace.unmount();
+  mount('/app/products', apiFactory);
+  assert.ok(await screen.findByText('This space is not available to your account'));
 });
 test('expense manager interface is distinct and cannot navigate business records',async()=>{
   mount('/app/invoices', sampleApi('payment_admin'));assert.ok(await screen.findByRole('heading',{name:'Invoices'}));
@@ -100,11 +108,11 @@ test('cart quantities calculate correctly',async()=>{
     const api = sampleApi('customer')();
     return { ...api, detail: async (...args) => ({ ...await api.detail(...args), is_active: true }) };
   };
-  mount('/store', apiFactory);fireEvent.click(await screen.findByRole('link',{name:/85123A/}));
+  mount('/store', apiFactory);fireEvent.click((await screen.findAllByRole('link',{name:/WHITE HANGING HEART T-LIGHT HOLDER/}))[0]);
   fireEvent.click(await screen.findByRole('button',{name:'Add to bag'}));
   fireEvent.click(screen.getByRole('link',{name:'View bag'}));
   fireEvent.click(screen.getByRole('button',{name:'Increase WHITE HANGING HEART T-LIGHT HOLDER'}));
-  assert.ok(screen.getAllByText('£5.10').length>=1);
+  assert.ok(screen.getAllByText('€5.10').length>=1);
 });
 test('customer can add an available product directly from the catalog', async () => {
   const apiFactory = () => {
@@ -117,25 +125,19 @@ test('customer can add an available product directly from the catalog', async ()
   mount('/store/catalog', apiFactory);
   const add = await screen.findByRole('button', { name: 'Add WHITE HANGING HEART T-LIGHT HOLDER to bag' });
   const addInactive = screen.getByRole('button', { name: 'Add WHITE METAL LANTERN to bag' });
-  assert.equal(addInactive.disabled, false);
+  assert.equal(addInactive.disabled, true);
   fireEvent.click(add);
-  fireEvent.click(addInactive);
   fireEvent.click(screen.getByRole('link', { name: 'View bag' }));
   assert.ok(await screen.findByRole('button', { name: 'Increase WHITE HANGING HEART T-LIGHT HOLDER' }));
-  assert.ok(screen.getByRole('button', { name: 'Remove WHITE METAL LANTERN' }));
-  assert.ok(screen.getByText('You can review delivery details now. Remove unavailable products before placing your order.'));
-  fireEvent.click(screen.getByRole('button', { name: 'Review checkout' }));
-  assert.ok(screen.getByLabelText('First name'));
-  assert.equal(screen.getByRole('button', { name: 'Place order' }).disabled, true);
-  fireEvent.click(screen.getByRole('button', { name: 'Remove WHITE METAL LANTERN' }));
-  assert.equal(screen.queryByText('Remove unavailable products from your bag to place an order.'), null);
+  assert.equal(screen.queryByRole('button', { name: 'Remove WHITE METAL LANTERN' }), null);
+  assert.ok(screen.getByRole('link', { name: 'Proceed to checkout' }));
 });
 test('real API failure remains an error instead of displaying demo products',async()=>{
   const apiFactory=()=>({me:async()=>demoUser('super_admin'),list:async()=>{throw new ApiError(503);}});
   mount('/app/products',apiFactory);
   assert.ok(await screen.findByRole('alert'));assert.equal(screen.queryByText('WHITE HANGING HEART T-LIGHT HOLDER'),null);
 });
-test('guest sign-in preserves the bag and live checkout submits delivery details and card choice for the signed-in customer', async () => {
+test('guest sign-in preserves the bag and live checkout submits delivery details and a card-on-delivery preference for the signed-in customer', async () => {
   const requests = [];
   const apiFactory = () => ({
     me: async () => { throw new ApiError(401); },
@@ -143,74 +145,178 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
     detail: async () => ({ product_id: 444, stock_code: 'TEST', description: 'Test product', current_price: '7.77', is_active: true }),
     placeOrder: async body => {
       requests.push(body);
+      if (requests.length === 1) throw new ApiError(503);
       return { order_id: '42', customer_id: '9', payment_method: 'card', total: '7.77', courier: 'mali' };
     },
   });
-  mount('/store/products/444', apiFactory);
+  const initial = mount('/store/products/444', apiFactory);
   fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
-  fireEvent.click(screen.getByRole('link', { name: 'View bag' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Already have an account? Sign in' }));
+  initial.unmount();
+  mount('/store/cart', apiFactory);
+  fireEvent.click(await screen.findByRole('link', { name: 'Proceed to checkout' }));
   fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'guest@example.test' } });
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'A-strong-password' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: /Sign in securely/ }));
   await screen.findByRole('heading', { name: 'Checkout' });
-  assert.ok(screen.getByRole('heading', { name: 'Your shopping bag' }));
   const fields = {
     'First name': 'Test', 'Last name': 'Recipient', 'Delivery courier (test)': 'mali',
-    'Street address': '1 Test Street', City: 'Test City', 'Postal code': '10000',
-    Country: 'Test Country', 'Phone number': '+383 44123456', 'Payment on delivery': 'card',
+    'Street address': '1 Test Street', 'City or village': 'Test City', 'Postal code': '10000',
+    'House or building number': '1', 'Phone number': '+383 44123456',
   };
   for (const [label, value] of Object.entries(fields)) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
-  assert.equal(screen.getByRole('button', { name: 'Place order' }).disabled, true);
+  assert.equal(screen.queryByRole('button', { name: 'Place order' }), null);
+  fireEvent.change(screen.getByLabelText('Municipality'), { target: { value: 'Prishtinë' } });
   const mapUrl = new URL(screen.getByRole('link', { name: 'Check address in Google Maps' }).href);
-  assert.equal(mapUrl.searchParams.get('query'), '1 Test Street, Test City, 10000, Test Country');
+  assert.equal(mapUrl.searchParams.get('query'), '1 Test Street, Test City, 10000, Kosovo, Prishtinë, 1');
   fireEvent.click(screen.getByLabelText('Use this delivery address'));
   fireEvent.change(screen.getByLabelText('Street address'), { target: { value: '2 Test Street' } });
   assert.equal(screen.getByLabelText('Use this delivery address').checked, false);
   fireEvent.change(screen.getByLabelText('Street address'), { target: { value: fields['Street address'] } });
   fireEvent.click(screen.getByLabelText('Use this delivery address'));
+  fireEvent.click(screen.getByRole('button', { name: 'Continue to payment' }));
+  assert.ok(screen.getByRole('radio', { name: /Cash on Delivery/ }).checked);
+  assert.equal(screen.getByRole('radio', { name: /Credit or Debit Card/ }).disabled, false);
+  assert.ok(screen.getByText(/School project/));
+  assert.ok(screen.getByText('Total (EUR)'));
+  assert.equal(screen.queryByLabelText(/Card number|Security code/), null);
+  fireEvent.click(screen.getByRole('radio', { name: /Credit or Debit Card/ }));
+  assert.equal(screen.getByRole('button', { name: 'Review Order' }).disabled, true);
+  fireEvent.click(screen.getByRole('button', { name: 'Use sample card' }));
+  assert.equal(screen.getByLabelText('Card number').readOnly, true);
+  assert.equal(screen.getByLabelText('Card number').value, '4242 4242 4242 4242');
+  fireEvent.click(screen.getByRole('button', { name: 'Back to Delivery' }));
+  assert.equal(screen.getByLabelText('Street address').value, fields['Street address']);
+  fireEvent.click(screen.getByRole('button', { name: 'Continue to payment' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review Order' }));
+  assert.ok(screen.getByText('Test Recipient'));
+  assert.ok(screen.getByText(fields['Street address'] + ' 1'));
+  assert.ok(screen.getByText(fields['Phone number']));
+  assert.ok(screen.getByText(/4242/));
+  assert.equal(screen.queryByRole('region', { name: 'Test card details' }), null);
+  fireEvent.click(screen.getByRole('button', { name: 'Edit shipping method' }));
+  assert.equal(screen.getByLabelText('Street address').value, fields['Street address']);
+  fireEvent.click(screen.getByRole('button', { name: 'Continue to payment' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review Order' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit payment method' }));
+  assert.ok(screen.getByRole('radio', { name: /Credit or Debit Card/ }).checked);
+  fireEvent.click(screen.getByRole('button', { name: 'Review Order' }));
+  assert.equal(requests.length, 0);
   fireEvent.click(screen.getByRole('button', { name: 'Place order' }));
-  assert.ok(await screen.findByText('Order #42 · Customer #9'));
-  assert.ok(screen.getByRole('heading', { name: 'Your shopping bag' }));
-  assert.ok(screen.getByRole('heading', { name: 'Order placed' }));
-  assert.ok(screen.getByText('Test courier · Posta Mali'));
-  assert.equal(requests.length, 1);
+  await waitFor(() => assert.equal(screen.getByRole('button', { name: 'Place order' }).disabled, false));
+  assert.ok(screen.getByRole('alert'));
+  assert.ok(screen.getByText('Qty 1'));
+  fireEvent.click(screen.getByRole('button', { name: 'Place order' }));
+  assert.ok(await screen.findByRole('heading', { name: 'Thank you for your order!' }));
+  assert.ok(screen.getByRole('link', { name: 'View my order' }).href.endsWith('/store/orders'));
+  assert.ok(screen.getByText('Order #42'));
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0], requests[1]);
   const { request_id, ...body } = requests[0];
   assert.match(request_id, /^[a-f0-9-]{36}$/);
   assert.deepEqual(body, {
-    address: fields['Street address'], city: fields.City, postal_code: fields['Postal code'],
-    country: fields.Country, phone: fields['Phone number'], payment_method: 'card',
+    address: fields['Street address'], city: fields['City or village'], postal_code: fields['Postal code'],
+    country: 'Kosovo',
+    address_details: { municipality: 'Prishtinë', neighborhood: '', house_number: '1', entrance: '', floor: '', apartment: '', instructions: '' }, phone: fields['Phone number'], payment_method: 'card',
     items: [{ product_id: 444, unit_price: '7.77', quantity: 1 }],
     delivery: { first_name: 'Test', last_name: 'Recipient', courier: 'mali' },
   });
 });
-test('my order history shows the saved status and opens the matching order details', async () => {
+test('order filters, saved tracking and Buy Again use historical and live data separately', async () => {
+  const item = { product_id: 2, stock_code: 'TEST', description: 'Test product', quantity: 2, unit_price: '2.50' };
   const order = { order_id: '42', user_id: '9', status: 'shipped', total: '5.00',
-    created_at: '2026-11-28T12:00:00Z' };
+    created_at: '2026-11-28T12:00:00Z', address: '1 Test Street', city: 'Pristina', postal_code: '10000',
+    delivery_latitude: 42.66, delivery_longitude: 21.16, country: 'Kosovo', phone: '+383 44123456',
+    payment_method: 'cash', items: [item],
+    status_history: [{ status: 'shipped', occurred_at: '2026-11-29T12:00:00Z' }] };
+  const requests = [];
   const apiFactory = () => ({
     me: async () => demoUser('customer'),
-    list: async resource => {
-      assert.equal(resource, 'my/orders');
-      return { items: [order], total: 1 };
+    list: async (resource, options) => {
+      requests.push([resource, options.filters]);
+      return { items: resource === 'my/orders/purchases'
+        ? [{ order_id: order.order_id, created_at: order.created_at, product: item }]
+        : resource === 'my/orders' ? [order] : [], total: 1 };
     },
     detail: async (resource, id) => {
       assert.equal(resource, 'my/orders');
       assert.equal(id, '42');
-      return { ...order, address: '1 Test Street', city: 'Pristina', postal_code: '10000',
-        delivery_latitude: 42.66, delivery_longitude: 21.16,
-        country: 'Kosovo', phone: '+383 44123456', payment_method: 'cash',
-        items: [{ product_id: 2, description: 'Test product', quantity: 2, unit_price: '2.50' }] };
+      return order;
+    },
+    reorderProduct: async (id, productId) => {
+      assert.deepEqual([id, productId], ['42', 2]);
+      return { ...item, description: 'Current product', is_active: true, current_price: '3.70' };
     },
   });
   mount('/store/orders', apiFactory);
   assert.ok(await screen.findByText('Shipped'));
-  fireEvent.click(screen.getByRole('link', { name: 'View order' }));
+  fireEvent.change(screen.getByLabelText('Product name'), { target: { value: 'Test' } });
+  fireEvent.change(screen.getByLabelText('Order status'), { target: { value: 'shipped' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
+  await waitFor(() => assert.equal(requests.at(-1)[1]?.status, 'shipped'));
+  assert.equal(requests.at(-1)[1].search, 'Test');
+  fireEvent.click(await screen.findByRole('link', { name: 'View order' }));
   assert.ok(await screen.findByText('Test product'));
-  assert.ok(screen.getByText('1 Test Street, Pristina, 10000, Kosovo'));
+  assert.ok(screen.getByText('1 Test Street'));
+  assert.ok(screen.getByRole('list', { name: 'Order tracking' }).textContent.includes('Shipped'));
   assert.equal(new URL(screen.getByRole('link', { name: 'View delivery location in Google Maps' }).href)
     .searchParams.get('query'), '42.66,21.16');
+  fireEvent.click(screen.getByRole('link', { name: 'Back to my orders' }));
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Order history' })).getByRole('link', { name: 'Purchase history' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Buy again' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Added. View bag' }));
+  assert.ok(await screen.findByRole('link', { name: 'Current product' }));
+  assert.ok(screen.getAllByText(/€3\.70/).length);
+});
+
+test('customer dashboard edits profile and manages private addresses and wishlist', async () => {
+  const customer = demoUser('customer');
+  let profile = { phone: null, birth_date: null, language: 'en', remember_views: false };
+  const addresses = [];
+  let wishlist = [{ product_id: 8, stock_code: 'FAV', description: 'Saved product',
+    current_price: '8.00', is_active: true, in_stock: true }];
+  const apiFactory = () => ({
+    me: async () => customer,
+    accountOverview: async () => ({ member_since: '2024-01-01T12:00:00Z', counts: { pending: 2 }, recent_orders: [] }),
+    accountPreferences: async () => ({ enabled: true, profile, addresses }),
+    updatePreferences: async ({ first_name, last_name, ...details }) => {
+      profile = details;
+      return { ...customer, first_name, last_name };
+    },
+    saveAddress: async (_, body) => addresses.push({ ...body, id: 'home-fixture' }),
+    wishlist: async () => wishlist,
+    setWishlistProduct: async (id, saved) => {
+      assert.deepEqual([id, saved], [8, false]);
+      wishlist = [];
+    },
+  });
+  mount('/store/account', apiFactory);
+  assert.ok(await screen.findByText('Member since January 2024'));
+  assert.equal((await screen.findByRole('link', { name: /2 Pending/ })).getAttribute('href'), '/store/orders?status=pending');
+  fireEvent.click(screen.getByRole('link', { name: 'Edit profile' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit profile' }));
+  fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Updated' } });
+  fireEvent.click(screen.getByLabelText('Remember recently viewed products'));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  assert.ok(await screen.findByText('Profile saved.'));
+  assert.equal(profile.remember_views, true);
+  const accountNav = within(screen.getByRole('navigation', { name: 'Customer account' }));
+  fireEvent.click(accountNav.getByRole('link', { name: 'My Addresses' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add address' }));
+  for (const [label, value] of Object.entries({
+    'Street address': '20 Test Street', 'City or village': 'Pristina', 'House or building number': '20',
+    'Postal code': '10000', 'Phone number': '+383 44 123456',
+  })) fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.change(screen.getByLabelText('Municipality'), { target: { value: 'Prishtinë' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+  assert.ok(await screen.findByText('Address saved.'));
+  assert.equal(addresses[0].address, '20 Test Street');
+  assert.equal(addresses[0].default_shipping, true);
+  fireEvent.click(accountNav.getByRole('link', { name: 'My Wishlist' }));
+  assert.ok(await screen.findByRole('link', { name: 'Saved product' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove from wishlist' }));
+  assert.ok(await screen.findByRole('heading', { name: 'Your wishlist is empty' }));
 });
 
 test('real customer catalog uses only the dedicated read-only catalog and API prices',async()=>{
@@ -221,7 +327,7 @@ test('real customer catalog uses only the dedicated read-only catalog and API pr
   mount('/store/catalog',apiFactory);
   await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');
   assert.deepEqual(resources,['catalog/products']);
-  assert.ok(screen.getByText('\u00a37.77'));
+  assert.ok(screen.getByText('\u20ac7.77'));
   assert.equal(screen.queryByText('\u00a32.55'),null);
 });
 test('real customer invoices use own-invoice endpoint only',async()=>{
@@ -244,10 +350,10 @@ test('Team & access lets a Super Admin update an existing account by email', asy
   fireEvent.click(await screen.findByRole('link', { name: 'Change account role' }));
   assert.equal(screen.queryByRole('option', { name: 'Expense Manager' }), null);
   fireEvent.change(screen.getByLabelText('Account email'), { target: { value: 'user@example.test' } });
-  fireEvent.change(screen.getByLabelText('New role'), { target: { value: 'supervisor' } });
+  fireEvent.change(screen.getByLabelText('New role'), { target: { value: 'logistics_manager' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save role' }));
-  assert.match((await screen.findByRole('status')).textContent, /Read-Only Admin/);
-  assert.deepEqual(submitted, { email: 'user@example.test', role: 'supervisor' });
+  assert.match((await screen.findByRole('status')).textContent, /Logistics Manager/);
+  assert.deepEqual(submitted, { email: 'user@example.test', role: 'logistics_manager' });
 });
 test('Read-Only Admin cannot open the role change form directly', async () => {
   mount('/app/users/change-role', sampleApi('supervisor'));
@@ -293,7 +399,7 @@ test('successful real login redirects to role home and logout clears the UI sess
   assert.equal(logoutCalls,1);
 });
 test('a live 401 during record loading revokes the frontend session',async()=>{
-  const apiFactory=({onExpired})=>({me:async()=>demoUser('supervisor'),list:async()=>{onExpired();throw new ApiError(401);}});
+  const apiFactory=({onExpired})=>({me:async()=>demoUser('super_admin'),list:async()=>{onExpired();throw new ApiError(401);}});
   mount('/app/products',apiFactory);
   await screen.findByRole('heading',{name:'Choose your role'});
   assert.equal(screen.queryByRole('navigation',{name:'Workspace navigation'}),null);

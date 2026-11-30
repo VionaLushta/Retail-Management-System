@@ -32,12 +32,12 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         data=response.json()
         self.assertGreater(data['total'],0)
-        self.assertEqual(set(data['items'][0]),{'product_id','stock_code','description','current_price','is_active'})
+        self.assertEqual(set(data['items'][0]),{'product_id','stock_code','description','current_price','is_active','in_stock'})
         self.assertIsInstance(data['items'][0]['current_price'],str)
         self.assertEqual(self.client.get('/api/catalog/products/3').json()['current_price'],'9')
 
     def test_staff_and_payment_role_boundaries(self):
-        for role,expected in [('super_admin',200),('supervisor',200),('payment_admin',403)]:
+        for role,expected in [('super_admin',200),('supervisor',403),('payment_admin',403)]:
             self.user['role']=role
             for suffix in ('','/3'):
                 self.assertEqual(self.client.get('/api/catalog/products'+suffix).status_code,expected)
@@ -59,7 +59,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         detail = self.client.get('/api/public/products/3')
         self.assertEqual(detail.status_code, 200)
-        self.assertEqual(set(detail.json()), {'product_id', 'stock_code', 'description', 'current_price', 'is_active'})
+        self.assertEqual(set(detail.json()), {'product_id', 'stock_code', 'description', 'current_price', 'is_active', 'in_stock'})
         self.assertEqual(self.client.get('/api/my/orders').status_code, 401)
 
     def test_catalog_has_no_write_operations(self):
@@ -74,5 +74,16 @@ class CatalogTests(unittest.TestCase):
 
     def test_literal_search_does_not_become_sql_wildcard(self):
         self.assertEqual(self.client.get('/api/catalog/products',params={'search':"%' OR 1=1 --"}).json()['items'],[])
+
+    def test_filters_and_sort_apply_before_pagination(self):
+        response = self.client.get('/api/public/products', params={
+            'availability': 'available', 'min_price': '8', 'max_price': '9',
+            'sort': 'name', 'page_size': 1,
+        })
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.assertGreater(result['total'], 1)
+        self.assertEqual(result['items'][0]['description'], 'Fixture product')
+        self.assertEqual(self.client.get('/api/public/products?min_price=10&max_price=2').status_code, 422)
 
 if __name__=='__main__':unittest.main()

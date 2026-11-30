@@ -13,6 +13,10 @@ class Product(BaseModel):
     is_active: bool
 
 
+class StoreProduct(Product):
+    in_stock: bool | None = None
+
+
 class Customer(BaseModel):
     customer_id: int
     original_customer_id: str | None

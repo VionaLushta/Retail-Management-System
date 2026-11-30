@@ -54,6 +54,9 @@ class FixtureDB:
         query = query if isinstance(query, str) else query.as_string()
         if not query.lstrip().upper().startswith('SELECT '):
             raise AssertionError('Fixture accepts SELECT only')
+        from .routes import STOCK_EXPRESSION
+        query = query.replace(STOCK_EXPRESSION, 'NULL')
+        query = query.replace('scale(trim_scale(unit_price))<=2', 'round(unit_price, 2)=unit_price')
         query = query.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
         values = []
         # Expand PostgreSQL array parameters only in test SQL.
@@ -66,7 +69,8 @@ class FixtureDB:
                 values.extend(array)
             elif part == '%s':
                 parts[i] = '?'
-                values.append(next(parameters))
+                value = next(parameters)
+                values.append(float(value) if isinstance(value, Decimal) else value)
         cursor = self.connection.execute(''.join(parts), values)
         result = []
         for raw in cursor.fetchall():

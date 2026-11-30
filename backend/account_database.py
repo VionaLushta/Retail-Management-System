@@ -15,7 +15,7 @@ WRITER_ROLE = 'retail_account_writer'
 ORDER_INSERT_COLUMNS = {'user_id', 'request_id', 'request_hash', 'address', 'city',
                         'postal_code', 'country', 'phone', 'payment_method', 'items', 'total'}
 DELIVERY_INSERT_COLUMNS = {'recipient_first_name', 'recipient_last_name', 'courier',
-                           'delivery_latitude', 'delivery_longitude'}
+                           'delivery_latitude', 'delivery_longitude', 'currency', 'delivery_address_details'}
 
 
 def account_settings():
@@ -42,7 +42,8 @@ def verify_writer(db, kwargs):
         EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
             AND c.relkind IN ('r','p','v','m','f') AND
-            (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders')) AND
+            (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders',
+                'logistics_couriers','logistics_zones','logistics_shipments')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
              OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES'))) AS unrelated_writes
         ''').fetchone()
@@ -64,6 +65,8 @@ def verify_writer(db, kwargs):
     profile_columns = {'first_name', 'last_name'}
     if any(row['relname'] == 'users' and row['attname'] in profile_columns and row['upd'] for row in columns):
         allowed_update['users'] |= profile_columns
+    if any(row['relname'] == 'users' and row['attname'] == 'storefront_preferences' and row['upd'] for row in columns):
+        allowed_update['users'].add('storefront_preferences')
     if any(row['relname'] == 'customer_orders' for row in columns):
         delivery_columns = {row['attname'] for row in columns if row['relname'] == 'customer_orders'}
         allowed_insert['customer_orders'] = ORDER_INSERT_COLUMNS | (DELIVERY_INSERT_COLUMNS & delivery_columns)
@@ -92,6 +95,21 @@ def verify_writer(db, kwargs):
         WHERE n.nspname='public' AND c.relname='customer_orders' ''').fetchone()
     if order_grants and order_grants['forbidden']:
         raise DatabaseAccessError('Order writer table grants rejected.')
+    logistics = db.execute('''SELECT EXISTS (
+        SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname IN ('logistics_couriers','logistics_zones','logistics_shipments')
+        AND (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+          OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
+          OR EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+            AND ((has_column_privilege(current_user,c.oid,a.attnum,'INSERT') AND NOT (
+                (c.relname='logistics_couriers' AND a.attname='name') OR
+                (c.relname='logistics_zones' AND a.attname IN ('courier_id','country','city')) OR
+                (c.relname='logistics_shipments' AND a.attname IN ('order_id','courier_id','tracking_code','history'))))
+              OR (has_column_privilege(current_user,c.oid,a.attnum,'UPDATE') AND NOT
+                (c.relname='logistics_shipments' AND a.attname IN ('status','collection_status','collected_at','history'))))))
+        ) AS forbidden''').fetchone()
+    if logistics['forbidden']:
+        raise DatabaseAccessError('Logistics writer grants rejected.')
 
 
 @contextmanager

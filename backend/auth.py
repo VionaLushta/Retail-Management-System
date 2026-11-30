@@ -31,8 +31,8 @@ login_slots = BoundedSemaphore(2)
 
 
 def hash_password(password):
-    if not 12 <= len(password) <= 128 or len(password.encode('utf-8')) > 512:
-        raise ValueError('New passwords must contain 12-128 characters, at most 512 UTF-8 bytes.')
+    if not 8 <= len(password) <= 128 or len(password.encode('utf-8')) > 512:
+        raise ValueError('New passwords must contain 8-128 characters, at most 512 UTF-8 bytes.')
     return hasher.hash(password)
 
 
@@ -133,6 +133,10 @@ def require_roles(*allowed):
 def same_origin(request: Request):
     if request.query_params:
         raise HTTPException(422, 'Query parameters are not accepted here.')
+    same_origin_with_query(request)
+
+
+def same_origin_with_query(request: Request):
     origin = request.headers.get('origin')
     if origin is not None and origin != str(request.base_url).rstrip('/'):
         raise HTTPException(403, 'Cross-origin authentication request denied.')

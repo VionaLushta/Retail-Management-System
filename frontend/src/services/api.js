@@ -47,6 +47,68 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     },
     register: body => request('/auth/register', { method: 'POST', body }),
     placeOrder: body => request('/my/orders', { method: 'POST', body }),
+    logisticsList: (resource, params, signal) => {
+      if (!['overview', 'orders', 'couriers', 'shipments'].includes(resource)) throw new ApiError(404);
+      const query = new URLSearchParams(params).toString();
+      return request(`/logistics/${resource}${query ? '?' + query : ''}`, { signal });
+    },
+    logisticsSave: (resource, body, id) => {
+      if (['couriers', 'zones'].includes(resource)) return request(`/logistics/${resource}`, { method: 'POST', body });
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      if (resource === 'confirm') return request(`/logistics/orders/${id}/confirm`, { method: 'POST' });
+      if (resource === 'register' || resource === 'update') return request(`/logistics/shipments/${id}`, {
+        method: resource === 'register' ? 'POST' : 'PATCH', body,
+      });
+      throw new ApiError(404);
+    },
+    accountOverview: ({ signal } = {}) => request('/my/orders/overview', { signal }),
+    askAssistant: (message, signal) => request('/my/account/assistant', { method: 'POST', body: { message }, signal }),
+    accountPreferences: ({ signal } = {}) => request('/my/account', { signal }),
+    updatePreferences: body => request('/my/account/preferences', { method: 'PUT', body }),
+    saveAddress: (id, body) => request(id ? `/my/account/addresses/${encodeURIComponent(id)}` : '/my/account/addresses',
+      { method: id ? 'PUT' : 'POST', body }),
+    deleteAddress: id => request(`/my/account/addresses/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    wishlist: ({ signal } = {}) => request('/my/account/wishlist', { signal }),
+    recentlyViewed: ({ signal } = {}) => request('/my/account/recent', { signal }),
+    clearRecentlyViewed: () => request('/my/account/recent', { method: 'DELETE' }),
+    removeRecentlyViewed: id => {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request(`/my/account/recent/${id}`, { method: 'DELETE' });
+    },
+    purchaseReviews: ({ signal } = {}) => request('/my/account/reviews', { signal }),
+    submitReview: (orderId, productId, body) => {
+      if (![orderId, productId].every(id => /^\d+$/.test(String(id)))) throw new ApiError(404);
+      return request(`/my/account/reviews/${orderId}/${productId}`, { method: 'POST', body });
+    },
+    changeReview: (orderId, productId, body) => {
+      if (![orderId, productId].every(id => /^\d+$/.test(String(id)))) throw new ApiError(404);
+      return request(`/my/account/reviews/${orderId}/${productId}`, { method: body ? 'PUT' : 'DELETE', body });
+    },
+    productReviews: (id, sort, page, signal) => {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request(`/public/products/${id}/reviews?${new URLSearchParams({ sort, page })}`, { signal });
+    },
+    accountNotifications: ({ signal } = {}) => request('/my/account/notifications', { signal }),
+    markNotificationsRead: id => {
+      if (id != null && !/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request(id == null ? '/my/account/notifications/read' : `/my/account/notifications/${id}/read`, { method: 'PUT' });
+    },
+    recordProductView: id => {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request(`/my/account/recent/${id}`, { method: 'PUT' });
+    },
+    setWishlistProduct: (id, saved) => {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request(`/my/account/wishlist/${id}`, { method: saved ? 'PUT' : 'DELETE' });
+    },
+    cancelOrder: id => {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request(`/my/orders/${id}/cancel`, { method: 'POST' });
+    },
+    reorderProduct: (id, productId) => {
+      if (![id, productId].every(value => /^\d+$/.test(String(value)))) throw new ApiError(404);
+      return request(`/my/orders/${id}/products/${productId}`);
+    },
     updateProfile: body => request('/auth/me', { method: 'PATCH', body }),
     updateOrderStatus: (id, status) => {
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
@@ -58,10 +120,20 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
     changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
     logout: () => request('/auth/logout', { method: 'POST' }),
-    list(resource, { page = 1, search = '', signal } = {}) {
-      if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','staff/orders'].includes(resource)) throw new ApiError(404);
+    list(resource, { page = 1, search = '', filters, signal } = {}) {
+      if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','my/orders/purchases','staff/orders'].includes(resource)) throw new ApiError(404);
       const params = new URLSearchParams({ page: String(page), page_size: '12' });
       if (search) params.set('search', search);
+      if (filters && ['catalog/products', 'public/products'].includes(resource)) {
+        for (const key of ['sort', 'min_price', 'max_price', 'availability']) {
+          if (filters[key]) params.set(key, filters[key]);
+        }
+      }
+      if (filters && ['my/orders', 'my/orders/purchases'].includes(resource)) {
+        for (const key of ['search', 'order_number', 'status', 'payment_method', 'from_date', 'to_date', 'sort']) {
+          if (filters[key]) params.set(key, filters[key]);
+        }
+      }
       return request(`/${resource}?${params}`, { signal });
     },
     detail(resource, id, { signal } = {}) {

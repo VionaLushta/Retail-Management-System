@@ -36,7 +36,7 @@ class MemoryAccounts:
             CREATE TABLE password_reset_tokens(token_hash TEXT PRIMARY KEY,user_id INTEGER,
                 credential_version INTEGER,created_at TEXT,expires_at TEXT,consumed_at TEXT);
         ''')
-        for uid, role in enumerate(('super_admin','supervisor','payment_admin','customer'), 100):
+        for uid, role in enumerate(('super_admin','supervisor','payment_admin','customer','logistics_manager'), 100):
             self.connection.execute('INSERT INTO users VALUES (?,?,?,?,?,?,?,?)',
                 (uid,'Synthetic','User',role+'@example.test',encoded,role,True,0))
         self.connection.commit()
@@ -131,14 +131,14 @@ class AccountTests(unittest.TestCase):
         self.mail.assert_not_called()
 
     def test_staff_creation_requires_superadmin_and_notifies_each_assignable_role(self):
-        body=dict(first_name='Test',last_name='New',email='staff@example.test',password=self.password,role='supervisor')
+        body=dict(first_name='Test',last_name='New',email='staff@example.test',password=self.password,role='logistics_manager')
         self.assertEqual(self.client.post('/api/auth/accounts',json=body).status_code,401)
         self.assertEqual(self.login('supervisor').status_code,200)
         self.assertEqual(self.client.post('/api/auth/accounts',json=body).status_code,403)
         self.assertEqual(self.login('super_admin').status_code,200)
         self.mail.reset_mock()
         self.assertEqual(self.client.post('/api/auth/accounts', json=dict(body, role='payment_admin')).status_code, 422)
-        for role in ('super_admin', 'supervisor', 'customer'):
+        for role in ('super_admin', 'logistics_manager', 'customer'):
             body.update(email='new-'+role+'@example.test',role=role)
             response=self.client.post('/api/auth/accounts',json=body)
             self.assertEqual(response.status_code,201,response.text)
@@ -151,11 +151,11 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(self.mail.call_args.args,({'email':role+'@example.test','role':role},'login'))
             self.assertEqual(self.client.get('/api/auth/me').status_code,200)
             self.assertEqual(self.login(role,password='wrong').status_code,401)
-        self.assertEqual(self.mail.call_count,4)
+        self.assertEqual(self.mail.call_count,5)
 
     def test_role_change_requires_super_admin_and_replaces_target_session(self):
         path = '/api/auth/accounts/role'
-        body = {'email': 'customer@example.test', 'role': 'supervisor'}
+        body = {'email': 'customer@example.test', 'role': 'logistics_manager'}
         self.assertEqual(self.client.patch(path, json=body).status_code, 401)
         self.assertEqual(self.login().status_code, 200)
         old_session = self.client.cookies.get(auth.COOKIE)
@@ -168,7 +168,7 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.client.patch(path, json=dict(body, email='missing@example.test')).status_code, 404)
         changed = self.client.patch(path, json=body)
         self.assertEqual(changed.status_code, 200)
-        self.assertEqual(changed.json()['role'], 'supervisor')
+        self.assertEqual(changed.json()['role'], 'logistics_manager')
         self.assertEqual(self.client.get('/api/auth/me').json()['role'], 'super_admin')
         self.assertEqual(self.client.patch(path, json=body).status_code, 200)
         self.assertEqual(self.db.execute('SELECT credential_version FROM users WHERE email=%s',
@@ -177,7 +177,7 @@ class AccountTests(unittest.TestCase):
         self.client.cookies.clear()
         self.client.cookies.set(auth.COOKIE, old_session)
         self.assertEqual(self.client.get('/api/auth/me').status_code, 401)
-        self.assertEqual(self.login().json()['role'], 'supervisor')
+        self.assertEqual(self.login().json()['role'], 'logistics_manager')
         self.mail.assert_called_once()
 
     def test_change_requires_current_password_and_revokes_sessions(self):

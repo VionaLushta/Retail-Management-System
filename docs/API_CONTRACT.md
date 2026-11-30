@@ -35,10 +35,58 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/public/products` | GET | 200 Page<Product> | Guest catalog with product fields only |
 | `/api/public/products/{product_id}` | GET | 200 Product | Guest product detail |
 | `/api/auth/me` | PATCH | 200 AuthUser | Update the authenticated user's first and last names |
-| `/api/my/orders` | GET | 200 Page<OrderSummary> | Customer's own orders |
+| `/api/my/orders` | GET | 200 Page<OrderDetail> | Customer's own orders with saved product snapshots |
 | `/api/my/orders/{order_id}` | GET | 200 OrderDetail | Customer's own order detail |
+| `/api/my/orders/purchases` | GET | 200 Page<PurchaseEntry> | Customer's own purchase lines |
+| `/api/my/orders/{order_id}/products/{product_id}` | GET | 200 Product | Current price and availability for a product on an owned order |
+| `/api/my/orders/{order_id}/cancel` | POST | 200 OrderSummary | Cancel an owned pending order |
 | `/api/staff/orders` | GET | 200 Page<OrderSummary> | Order list for Super Admin |
 | `/api/staff/orders/{order_id}/status` | PATCH | 200 OrderSummary | Advance or cancel an order as Super Admin |
+
+Customer order and purchase lists accept `page`, `page_size`, `search` (product
+name or stock code), `order_number`, `status`, `payment_method`, `from_date`,
+`to_date` and `sort`. Date filters are inclusive UTC calendar dates. Purchase entries retain
+order-time names, quantities and prices. Orders are sorted newest first.
+
+Migration `007_order_status_history.sql` records new status changes transactionally.
+For orders placed before the migration, it records the known placement time.
+Earlier transitions cannot be reconstructed. A delivered status alone does not
+prove payment was collected.
+
+Public and customer catalog lists accept `sort` (`default`, `low`, `high`, `name`),
+`min_price`, `max_price` and `availability` (`all`, `available`, `unavailable`).
+Filters and sorting apply before pagination. Catalog products report `in_stock`
+as true, false or null when inventory is unavailable.
+`GET /api/public/products/{product_id}/reviews` returns a rating average,
+distribution and paginated verified reviews, without account identity fields.
+It accepts `page` and `sort` (`recent`, `highest`, `lowest`).
+
+Customer account endpoints require a customer session and derive ownership from it.
+
+| Endpoint | Methods | Purpose |
+| --- | --- | --- |
+| `/api/my/orders/overview` | GET | Membership date, order counts by status, three most recent orders |
+| `/api/my/account` | GET | Account preferences and saved addresses |
+| `/api/my/account/preferences` | PUT | Update names and profile preferences together |
+| `/api/my/account/addresses` | POST | Save a new address |
+| `/api/my/account/addresses/{address_id}` | PUT, DELETE | Update or remove an owned address |
+| `/api/my/account/wishlist` | GET | Read current product information for saved items |
+| `/api/my/account/wishlist/{product_id}` | PUT, DELETE | Save or remove a product |
+| `/api/my/account/recent` | GET, DELETE | Read or clear opted-in view history |
+| `/api/my/account/recent/{product_id}` | PUT, DELETE | Record a timestamped view when enabled or remove one product from history |
+| `/api/my/account/reviews` | GET | List the customer's saved verified-purchase reviews |
+| `/api/my/account/reviews/{order_id}/{product_id}` | POST, PUT, DELETE | Create once, edit, or delete an owned verified-purchase review |
+| `/api/my/account/notifications` | GET | List saved order events and total unread |
+| `/api/my/account/notifications/read` | PUT | Mark current order notifications read |
+| `/api/my/account/notifications/{event_id}/read` | PUT | Mark one owned order notification read |
+| `/api/my/account/assistant` | POST | Read-only order assistance for the authenticated customer |
+
+Migration `008_customer_account_preferences.sql` enables account preferences,
+addresses, wishlists, view history, reviews and notification read states. Order
+notifications also require migration 007. Viewing products is tracked only
+after opt-in and stops when that preference is turned off.
+
+
 
 Account lifecycle routes are documented in [Account security](ACCOUNT_SECURITY.md):
 registration, restricted staff creation, password change and one-use reset. They
@@ -243,3 +291,44 @@ provisioning or migrations are enabled; the provisioning version gate remains
 180006. Offline tests do not establish live connectivity or prove current Windows
 DPAPI/NTFS/certificate/grant behavior. A separately authorized live local startup
 of the new path is still required.
+
+
+## Logistics workspace
+
+Migration `009_logistics_workspace.sql` adds the logistics application role and
+operational tables. Apply it as the database owner on the intended branch. It
+does not transfer existing supervisor accounts or change historical reporting
+grants. Supervisor accounts retain their identities and lose staff access in the
+new application. A Super Admin can explicitly assign Logistics Manager through
+Team & access after migration, which invalidates the target's existing sessions.
+
+| Endpoint | Methods | Purpose |
+| --- | --- | --- |
+| `/api/logistics/overview` | GET | Shipment stage counts and cash collection totals |
+| `/api/logistics/orders` | GET | Incoming orders without a shipment |
+| `/api/logistics/orders/{order_id}/confirm` | POST | Confirm a pending order |
+| `/api/logistics/couriers` | GET, POST | List coverage and companies or register a courier company |
+| `/api/logistics/zones` | POST | Register city and country coverage for a courier |
+| `/api/logistics/shipments` | GET | List shipments with optional status filter and pagination |
+| `/api/logistics/shipments/{order_id}` | POST, PATCH | Register a shipment or record an authorized transition |
+
+Logistics Manager and Super Admin can use these endpoints. Courier registration
+is recorded internally. The system does not call a carrier API. Successful cash
+collection must be confirmed when marking a cash shipment delivered. Payment by
+card remains unverified. Customers see tracking only on orders they own.
+
+
+## Kosovo storefront
+
+New checkout requests require a Kosovo municipality, locality, street, house
+number, five-digit postal code and a +383 phone number. The structured address
+snapshot is saved separately from the existing address fields. New delivery zones
+accept only Kosovo municipalities. Courier recommendations select the first
+configured provider by name among providers covering the municipality.
+
+Migration `010_kosovo_storefront.sql` preserves GBP for earlier storefront orders
+and stores EUR with new orders. The storefront currently uses the existing
+numeric catalog price as its EUR list price. No exchange-rate conversion is
+performed. Historical Online Retail invoices retain GBP. Logistics totals group
+cash collections by currency. Existing international orders remain visible for
+historical reference and cannot be registered as new shipments.

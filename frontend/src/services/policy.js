@@ -1,19 +1,21 @@
 export const roles = {
   super_admin: { title: 'Super Admin', home: '/app/overview', pages: ['overview','products','customers','invoices','users','reports'] },
-  supervisor: { title: 'Read-Only Admin', home: '/app/overview', pages: ['overview','products','customers','invoices','reports'] },
+  supervisor: { title: 'Awaiting role assignment', home: '/unauthorized', pages: [] },
+  logistics_manager: { title: 'Logistics Manager', home: '/logistics-manager', pages: [] },
   payment_admin: { title: 'Expense Manager', home: '/app/invoices', pages: ['invoices'] },
   customer: { title: 'Customer', home: '/store', pages: [] },
 };
-export const assignableRoles = ['customer', 'supervisor', 'super_admin'];
+export const assignableRoles = ['customer', 'logistics_manager', 'super_admin'];
 
 export function allowed(role, page) {
   return Object.hasOwn(roles, role) && roles[role].pages.includes(page);
 }
 export const unavailable = 'Unavailable: no approved backend endpoint. No database changes will be made.';
-export function money(value) {
+export function money(value, currency = 'GBP') {
   if (value === null || value === undefined || value === '') return 'Price unavailable';
-  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', maximumFractionDigits:6 }).format(Number(value));
+  return new Intl.NumberFormat('en-GB', { style: 'currency', currency, maximumFractionDigits:6 }).format(Number(value));
 }
+export const storefrontMoney = value => money(value, 'EUR');
 export function cartCompatiblePrice(value) {
   return /^\d+(\.\d{1,2})?$/.test(String(value)) && Number(value)>0;
 }

@@ -10,7 +10,7 @@ const server = await createServer({
 });
 const roles = [
   ['Super Admin', 'super_admin', '/app/overview'],
-  ['Read-Only Admin', 'supervisor', '/app/overview'],
+  ['Logistics Manager', 'logistics_manager', '/logistics-manager'],
   ['Customer', 'customer', '/store'],
 ];
 const account = role => ({
@@ -20,6 +20,15 @@ const product = {
   product_id: 1, stock_code: '85123A', description: 'WHITE HANGING HEART T-LIGHT HOLDER',
   current_price: '2.55', is_active: true,
 };
+const historyItem = { product_id: 1, stock_code: product.stock_code, description: product.description,
+  unit_price: '2.55', quantity: 1 };
+const historyOrder = {
+  order_id: '42', user_id: '1', status: 'pending', created_at: '2026-11-29T12:00:00Z',
+  payment_method: 'card', total: '2.55', items: [historyItem], courier: 'mali',
+  address: '1 Test Street', city: 'Pristina', postal_code: '10000', country: 'Kosovo', phone: '+383 44 123456',
+  status_history: [{ status: 'pending', occurred_at: '2026-11-29T12:00:00Z' }],
+};
+const historyPage = items => ({ items, total: items.length, page: 1, page_size: 12 });
 const syntheticCookie = 'retail_test=session; HttpOnly; SameSite=Strict; Path=/api';
 let browser;
 try {
@@ -53,6 +62,29 @@ try {
     }
     if (!hasSession) return route.fulfill({ status: 401, json: {} });
     if (path === '/api/auth/me') return route.fulfill({ json: account(signedInRole) });
+    if (path === '/api/logistics/overview') return route.fulfill({ json: {
+      incoming: { new_orders: 1, awaiting_assignment: 0 },
+      counts: { ready: 2 }, payments: { awaiting: '8.29', collected: '0' },
+    } });
+    if (path === '/api/my/orders' && request.method() === 'POST') {
+      const order = request.postDataJSON();
+      assert.deepEqual(order.items, [{ product_id: 1, unit_price: '2.55', quantity: 1 }]);
+      assert.equal(order.payment_method, 'card');
+      return route.fulfill({ status: 201, json: {
+        order_id: '42', customer_id: '1', total: '2.55', payment_method: 'card', courier: 'mali',
+      } });
+    }
+    if (path === '/api/my/orders/overview') return route.fulfill({ json: {
+      member_since: '2024-01-01T12:00:00Z', counts: { pending: 1 }, recent_orders: [historyOrder],
+    } });
+    if (path === '/api/my/account') return route.fulfill({ json: { enabled: false, profile: {}, addresses: [] } });
+    if (path === '/api/my/account/wishlist') return route.fulfill({ json: [] });
+    if (path === '/api/my/orders') return route.fulfill({ json: historyPage([historyOrder]) });
+    if (path === '/api/my/orders/42') return route.fulfill({ json: historyOrder });
+    if (path === '/api/my/orders/purchases') return route.fulfill({ json: historyPage([
+      { order_id: '42', created_at: historyOrder.created_at, product: historyItem },
+    ]) });
+    if (path === '/api/my/orders/42/products/1') return route.fulfill({ json: { ...product, current_price: '3.70' } });
     if (path === '/api/auth/logout') {
       signedInRole = null;
       return route.fulfill({ status: 204, headers: { 'set-cookie': `${syntheticCookie}; Max-Age=0` } });
@@ -114,11 +146,83 @@ try {
     await page.getByRole('button', { name: 'Sign in securely' }).click();
     await page.waitForURL(base + home);
     await page.reload();
-    const signOut = page.getByRole('button', { name: 'Sign out' });
+    if (role === 'logistics_manager') {
+      await page.getByRole('navigation', { name: 'Logistics workspace' }).waitFor();
+      await page.getByRole('link', { name: '1 New orders' }).waitFor();
+    }
+    if (role === 'customer') {
+      await page.getByRole('button', { name: 'Add WHITE HANGING HEART T-LIGHT HOLDER to bag' }).click();
+      await page.getByRole('link', { name: 'View bag' }).click();
+      await page.getByRole('link', { name: 'Proceed to checkout' }).click();
+      await page.getByLabel('Phone number').fill('+383 44 123456');
+      await page.getByLabel('Street address').fill('1 Test Street');
+      await page.getByLabel('City or village').fill('Pristina');
+      await page.getByLabel('Postal code').fill('10000');
+      await page.getByLabel('Municipality').selectOption('Prishtinë');
+      await page.getByLabel('House or building number').fill('1');
+      await page.getByLabel('Use this delivery address').check();
+      await page.getByLabel('Delivery courier (test)').selectOption('mali');
+      await page.getByRole('button', { name: 'Continue to payment' }).click();
+      assert.equal(await page.getByRole('radio', { name: /Cash on Delivery/ }).isChecked(), true);
+      await page.getByRole('button', { name: 'Review Order' }).click();
+      await page.getByText('Pay when your order arrives.', { exact: false }).waitFor();
+      await page.getByRole('button', { name: 'Edit payment method' }).click();
+      await page.getByRole('radio', { name: /Credit or Debit Card/ }).check();
+      assert.equal(await page.getByRole('button', { name: 'Review Order' }).isDisabled(), true);
+      await page.getByRole('button', { name: 'Use sample card' }).click();
+      for (const width of [320, 390, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      }
+      await page.getByRole('button', { name: 'Review Order' }).click();
+      await page.getByRole('heading', { name: 'Review your order' }).waitFor();
+      for (const width of [320, 390, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      }
+      await page.getByRole('button', { name: 'Edit payment method' }).click();
+      assert.equal(await page.getByRole('radio', { name: /Credit or Debit Card/ }).isChecked(), true);
+      await page.getByRole('button', { name: 'Review Order' }).click();
+      await page.getByRole('button', { name: 'Place order' }).click();
+      await page.getByRole('heading', { name: 'Thank you for your order!' }).waitFor();
+      assert.equal(await page.getByRole('link', { name: 'View my order' }).getAttribute('href'), '/store/orders');
+      for (const width of [320, 390, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      }
+      await page.getByRole('link', { name: 'View my order' }).click();
+      await page.getByRole('link', { name: 'View order', exact: true }).click();
+      await page.getByRole('heading', { name: 'Purchased items' }).waitFor();
+      await page.getByRole('list', { name: 'Order tracking' }).getByText('Order placed').waitFor();
+      await page.getByRole('link', { name: 'Back to my orders' }).click();
+      await page.getByRole('navigation', { name: 'Order history' }).getByRole('link', { name: 'Purchase history' }).click();
+      await page.getByRole('heading', { name: 'Purchase history' }).waitFor();
+      for (const width of [320, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      }
+      await page.getByRole('button', { name: 'Buy again' }).click();
+      await page.getByRole('link', { name: 'Added. View bag' }).waitFor();
+      await page.getByRole('link', { name: 'Open my account' }).click();
+      await page.getByRole('heading', { name: 'Welcome back, Test' }).waitFor();
+      await page.getByRole('heading', { name: 'Recent orders' }).waitFor();
+      for (const width of [320, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      }
+      await page.getByRole('link', { name: 'Discover', exact: true }).click();
+      await page.waitForURL(base + '/store');
+    }
+    const signOut = (role === 'customer' ? page.getByRole('contentinfo') : page)
+      .getByRole('button', { name: 'Sign out' });
     await signOut.click();
     await page.waitForURL(base + '/login');
     await page.goto(base + home);
-    if (role === 'customer') await page.getByRole('link', { name: /85123A/ }).waitFor();
+    if (role === 'customer') await page.getByRole('link', { name: /WHITE HANGING HEART T-LIGHT HOLDER/ }).first().waitFor();
+    else if (role === 'logistics_manager') {
+      await page.waitForURL(base + '/login/logistics-manager');
+      await page.getByRole('link', { name: 'Change role' }).click();
+    }
     else await page.waitForURL(base + '/login');
     console.log(`PASS: ${title} login, reload and logout`);
   }

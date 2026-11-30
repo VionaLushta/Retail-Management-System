@@ -7,7 +7,8 @@ import AuthLayout from '../components/AuthLayout';
 
 const choices = [
   { slug: 'super-admin', role: 'super_admin', icon: ShieldCheck, description: 'Manage team accounts and view business records.' },
-  { slug: 'read-only-admin', role: 'supervisor', icon: Eye, description: 'View products, customers and invoices.' },
+  { slug: 'logistics-manager', role: 'logistics_manager', icon: Eye, description: 'Manage couriers, shipments and payment collection.' },
+  { slug: 'expense-manager', role: 'payment_admin', icon: Eye, description: 'Open the expense management workspace.' },
   { slug: 'customer', role: 'customer', icon: ShoppingBag, description: 'Browse the catalog and view your invoices.' },
 ];
 
@@ -17,6 +18,7 @@ function RoleSignIn({ choice, loading }) {
   const { state } = useLocation();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [showAccess, setShowAccess] = useState(false);
   const title = roles[choice.role].title;
 
@@ -29,8 +31,11 @@ function RoleSignIn({ choice, loading }) {
     setError('');
     try {
       const user = await login(data.get('email'), data.get('password'), data.has('remember_me'));
-      navigate(user.role === "customer" && state?.checkout ? "/store/cart" : roles[user.role].home,
-        { replace: true, state: state?.checkout ? { reviewCheckout: true } : undefined });
+      const productId = state?.wishlistProduct;
+      const destination = user.role === 'customer' && /^\d+$/.test(String(productId))
+        ? `/store/products/${productId}`
+        : user.role === 'customer' && state?.checkout ? '/store/checkout' : roles[user.role].home;
+      navigate(destination, { replace: true });
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -44,7 +49,10 @@ function RoleSignIn({ choice, loading }) {
     <h1>{title} sign in</h1>
     <form onSubmit={submit}>
       <label>Email address<input name="email" type="email" autoComplete="username" maxLength={255} required/></label>
-      <label>Password<input name="password" type="password" autoComplete="current-password" maxLength={128} required/></label>
+      <label>Password<input name="password" type={showPassword ? "text" : "password"} autoComplete="current-password" maxLength={128} required/></label>
+      <button type="button" className="text-link" onClick={() => setShowPassword(value => !value)}>
+        {showPassword ? 'Hide password' : 'Show password'}
+      </button>
       {choice.role === 'customer' && <label className="checkout-address-confirm">
         <input name="remember_me" type="checkbox"/> Keep me signed in for 7 days
       </label>}
@@ -69,8 +77,15 @@ function RoleSignIn({ choice, loading }) {
 export default function Login() {
   const { user, notice, loading } = useApp();
   const { role } = useParams();
+  const { state } = useLocation();
   const choice = choices.find(item => item.slug === role);
-  if (user) return <Navigate to={roles[user.role].home} replace/>;
+  if (user) {
+    const productId = state?.wishlistProduct;
+    const destination = user.role === 'customer' && /^\d+$/.test(String(productId))
+      ? `/store/products/${productId}`
+      : user.role === 'customer' && state?.checkout ? '/store/checkout' : roles[user.role].home;
+    return <Navigate to={destination} replace/>;
+  }
   if (role && !choice) return <Navigate to="/login" replace/>;
 
   return <AuthLayout>

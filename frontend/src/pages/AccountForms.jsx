@@ -63,7 +63,7 @@ export default function AccountForm({ mode }) {
           {(creation || mode === 'forgot') && <label>Email address<input name="email" type="email" autoComplete="email" maxLength={255} required/></label>}
           {mode === 'staff' && <label>Role<select name="role">{assignableRoles.map(role => <option key={role} value={role}>{roles[role].title}</option>)}</select></label>}
           {mode === 'change' && <label>Current password<input name="current_password" type="password" autoComplete="current-password" maxLength={128} required/></label>}
-          {mode !== 'forgot' && <><label>{creation ? 'Password' : 'New password'}<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></label><label>Confirm password<input name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></label><p className="muted">Use 12–128 characters. Password changes sign out existing sessions.</p></>}
+          {mode !== 'forgot' && <><label>{creation ? 'Password' : 'New password'}<input name="password" type="password" autoComplete="new-password" minLength={8} maxLength={128} required/></label><label>Confirm password<input name="confirmation" type="password" autoComplete="new-password" minLength={8} maxLength={128} required/></label><p className="muted">Use 12–128 characters. Password changes sign out existing sessions.</p></>}
           <button className="button primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'forgot' ? 'Send reset link' : titles[mode]}</button>
         </fieldset>
       </form>}

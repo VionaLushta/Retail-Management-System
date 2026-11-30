@@ -84,11 +84,80 @@ class OrderTests(TestCase):
 
     def test_checkout_rejects_anonymous_and_staff_requests(self):
         with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
-            body = self.payload.model_dump(mode='json')
+            body = self.payload.model_dump(mode='json', exclude={'address_details'})
+            body.update(country='Kosovo', address_details={'municipality':'Prishtinë','house_number':'1'})
             self.assertEqual(client.post('/api/my/orders', json=body).status_code, 401)
             app.dependency_overrides[auth.get_current_user] = lambda: {'role': 'super_admin'}
             try:
                 self.assertEqual(client.post('/api/my/orders', json=body).status_code, 403)
+            finally:
+                del app.dependency_overrides[auth.get_current_user]
+
+    def test_kosovo_checkout_rejects_international_addresses(self):
+        from pydantic import ValidationError
+        body = self.payload.model_dump(mode='json', exclude={'address_details'})
+        body.update(country='Kosovo', address_details={'municipality':'Prishtinë','house_number':'1'})
+        accepted = orders.KosovoCheckoutRequest.model_validate(body)
+        self.assertEqual(accepted.phone, '+38344123456')
+        for change in (
+            {'country': 'Germany'}, {'phone': '+491234567890'}, {'postal_code': '1234'},
+            {'address_details': {'municipality': 'Berlin', 'house_number': '1'}},
+        ):
+            with self.assertRaises(ValidationError):
+                orders.KosovoCheckoutRequest.model_validate({**body, **change})
+
+    def test_history_parameters_are_scoped_and_purchase_search_uses_snapshots(self):
+        self.db.execute.side_effect = [Mock(fetchone=lambda: {'present': False}), Mock(fetchone=lambda: {'total': 0}), Mock(fetchall=lambda: [])]
+        filters = orders.HistoryFilters(search="X%'", order_number=12, status='pending',
+                                        payment_method='cash', from_date='2026-11-01')
+        with patch.object(orders, 'account_connection') as connection:
+            connection.return_value.__enter__.return_value = self.db
+            self.assertEqual(orders.customer_history(91, filters, purchases=True)['items'], [])
+        query, params = self.db.execute.call_args.args
+        self.assertIn('o.user_id=%s', query)
+        self.assertIn("item->>'description'", query)
+        self.assertNotIn(filters.search, query)
+        self.assertEqual(params[:4], (91, 12, 'pending', 'cash'))
+
+    def test_customer_cannot_access_or_cancel_another_customers_order(self):
+        self.db.execute.return_value.fetchone.return_value = None
+        with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            app.dependency_overrides[auth.get_current_user] = lambda: {'role': 'customer', 'user_id': 91}
+            try:
+                with patch.object(orders, 'account_connection') as connection:
+                    connection.return_value.__enter__.return_value = self.db
+                    self.assertEqual(client.get('/api/my/orders/12').status_code, 404)
+                    self.assertEqual(client.post('/api/my/orders/12/cancel').status_code, 404)
+            finally:
+                del app.dependency_overrides[auth.get_current_user]
+        for call in self.db.execute.call_args_list:
+            self.assertIn('user_id=%s', call.args[0])
+            self.assertEqual(call.args[1], (12, 91))
+
+    def test_history_accepts_filters_without_relaxing_same_origin(self):
+        page = dict(items=[], total=0, page=1, page_size=12)
+        with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            app.dependency_overrides[auth.get_current_user] = lambda: {'role': 'customer', 'user_id': 91}
+            try:
+                with patch.object(orders, 'customer_history', return_value=page) as history:
+                    path = '/api/my/orders/purchases?status=shipped&from_date=2026-11-01'
+                    self.assertEqual(client.get(path).json(), page)
+                    self.assertEqual(history.call_args.args[0], 91)
+                    self.assertEqual(history.call_args.args[1].status, 'shipped')
+                    self.assertTrue(history.call_args.kwargs['purchases'])
+                    self.assertEqual(client.get(path, headers={'Origin': 'https://other.example'}).status_code, 403)
+            finally:
+                del app.dependency_overrides[auth.get_current_user]
+
+    def test_retired_supervisor_cannot_list_or_update_storefront_orders(self):
+        with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            app.dependency_overrides[auth.get_current_user] = lambda: {'role': 'supervisor'}
+            try:
+                self.assertEqual(client.get('/api/staff/orders').status_code, 403)
+                response = client.patch('/api/staff/orders/9/status', json={'status': 'confirmed'})
+                self.assertEqual(response.status_code, 403)
+                app.dependency_overrides[auth.get_current_user] = lambda: {'role': 'payment_admin'}
+                self.assertEqual(client.get('/api/staff/orders').status_code, 403)
             finally:
                 del app.dependency_overrides[auth.get_current_user]
 
@@ -150,6 +219,7 @@ class OrderTests(TestCase):
         tasks.add_task.side_effect = lambda *args: events.append('email')
         self.db.execute.side_effect = [
             Mock(fetchone=lambda: row),
+            Mock(fetchone=lambda: {'present': False}),
             Mock(fetchone=lambda: updated),
             Mock(fetchone=lambda: {'email': 'customer@example.test'}),
             Mock(fetchone=lambda: updated),
