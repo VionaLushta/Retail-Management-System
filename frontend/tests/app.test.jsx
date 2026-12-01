@@ -276,6 +276,38 @@ test('catalog quick add enforces availability and the current stock limit', asyn
   assert.equal(screen.queryByRole('button',{name:'Remove Synthetic inactive product'}),null);
   assert.ok(screen.getByRole('link',{name:'Shopping bag, 1 items'}));
 });
+test('live bag survives reload, stays isolated by account and remembers removals', async () => {
+  let signedIn = { ...demoUser('customer'), user_id: 81 };
+  const product = { product_id: 444, stock_code: 'TEST-BAG', description: 'Synthetic bag product',
+    current_price: '2.50', is_active: true, stock_quantity: 4 };
+  const api = () => ({
+    me: async () => { if (!signedIn) throw new ApiError(401); return signedIn; },
+    list: async () => ({items:[product],total:1}),
+  });
+  mount('/store/catalog', false, api);
+  fireEvent.click(await screen.findByRole('button', {name:'Add Synthetic bag product to bag'}));
+  fireEvent.click(screen.getByRole('link', {name:'View bag'}));
+  fireEvent.click(await screen.findByRole('button', {name:'Increase Synthetic bag product'}));
+  cleanup();
+  mount('/store/cart', false, api);
+  await screen.findByRole('link', {name:'Shopping bag, 2 items'});
+  cleanup();
+  signedIn = { ...signedIn, user_id:82 };
+  mount('/store/cart', false, api);
+  await screen.findByText('Your bag is waiting');
+  cleanup();
+  signedIn = null;
+  mount('/store/cart', false, api);
+  await screen.findByText('Your bag is waiting');
+  cleanup();
+  signedIn = { ...demoUser('customer'), user_id:81 };
+  mount('/store/cart', false, api);
+  fireEvent.click(await screen.findByRole('button', {name:'Remove Synthetic bag product'}));
+  cleanup();
+  mount('/store/cart', false, api);
+  await screen.findByText('Your bag is waiting');
+});
+
 test('real API failure remains an error instead of displaying demo products',async()=>{
   const apiFactory=()=>({me:async()=>demoUser('super_admin'),list:async()=>{throw new ApiError(503);}});
   mount('/app/products',false,apiFactory);
@@ -295,7 +327,9 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
   });
   mount('/store/products/444', false, apiFactory);
   fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
-  fireEvent.click(screen.getByRole('link', { name: 'View bag' }));
+  cleanup();
+  mount('/store/cart', false, apiFactory);
+  await screen.findByRole('link', { name: 'Shopping bag, 1 items' });
   fireEvent.click(screen.getByRole('button', { name: 'Already have an account? Sign in' }));
   fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'guest@example.test' } });
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'A-strong-password' } });
