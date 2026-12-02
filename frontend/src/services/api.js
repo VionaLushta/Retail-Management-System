@@ -80,6 +80,20 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     forgotPassword: email => request('/auth/forgot-password', { method: 'POST', body: { email } }),
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
     changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
+    logisticsList: (resource, params, signal) => {
+      if (!['overview', 'orders', 'couriers', 'shipments'].includes(resource)) throw new ApiError(404);
+      const query = new URLSearchParams(params).toString();
+      return request(`/logistics/${resource}${query ? '?' + query : ''}`, { signal });
+    },
+    logisticsSave: (resource, body, id) => {
+      if (['couriers', 'zones'].includes(resource)) return request(`/logistics/${resource}`, { method: 'POST', body });
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      if (resource === 'confirm') return request(`/logistics/orders/${id}/confirm`, { method: 'POST' });
+      if (resource === 'register' || resource === 'update') return request(`/logistics/shipments/${id}`, {
+        method: resource === 'register' ? 'POST' : 'PATCH', body,
+      });
+      throw new ApiError(404);
+    },
     logout: () => request('/auth/logout', { method: 'POST' }),
     createCustomer: body => request('/customers', { method: 'POST', body }),
     updateCustomer: (id, body) => request(customerPath(id), { method: 'PATCH', body }),

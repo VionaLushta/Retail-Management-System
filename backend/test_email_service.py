@@ -63,13 +63,14 @@ class EmailTests(unittest.TestCase):
         self.smtp.assert_not_called()
 
     def test_welcome_and_password_confirmations_for_every_real_role(self):
+        events = ('registered', 'password_changed', 'password_reset')
         for role in mail.ENABLED_ROLES:
-            for event in ('registered', 'password_changed', 'password_reset'):
+            for event in events:
                 self.assertTrue(mail.notify_account_event(dict(self.user, role=role), event))
                 message = self.smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
                 self.assertEqual(message['To'], self.user['email'])
                 self.assertNotIn('synthetic-password', message.as_string())
-        self.assertEqual(self.smtp.call_count, 12)
+        self.assertEqual(self.smtp.call_count, len(mail.ENABLED_ROLES) * len(events))
 
     def test_disabled_and_incomplete_configuration(self):
         for config in ({}, {'SMTP_ENABLED': 'false'}, {'SMTP_ENABLED': 'true'}):

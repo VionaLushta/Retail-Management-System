@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Package, Users, Receipt, ChartNoAxesCombined, ShieldCheck, Wallet, PanelLeftClose, Menu, LogOut, ArrowUpRight, ClipboardList } from 'lucide-react';
+import { LayoutDashboard, Package, Users, Receipt, ChartNoAxesCombined, ShieldCheck, Wallet, PanelLeftClose, Menu, LogOut, ArrowUpRight, ClipboardList, Truck } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { allowed, roles } from '../services/policy';
 import { Badge } from '../components/UI';
@@ -32,6 +32,7 @@ export default function AdminLayout() {
             })}
           </div>;
         })}
+        {!demo && user.role === "super_admin" && <NavLink to="/logistics-manager" title="Logistics" aria-label="Logistics" onClick={() => setMobile(false)}><Truck size={19}/><span>Logistics</span></NavLink>}
       </nav>
       <div className="sidebar-bottom"><button className="collapse-button" onClick={() => collapse(!collapsed)} aria-label="Toggle compact sidebar"><PanelLeftClose size={18}/><span>Collapse sidebar</span></button></div>
     </aside>

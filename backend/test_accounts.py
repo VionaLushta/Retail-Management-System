@@ -38,7 +38,7 @@ class MemoryAccounts:
             CREATE TABLE password_reset_tokens(token_hash TEXT PRIMARY KEY,user_id INTEGER,
                 credential_version INTEGER,created_at TEXT,expires_at TEXT,consumed_at TEXT);
         ''')
-        for uid, role in enumerate(('super_admin','supervisor','payment_admin','customer'), 100):
+        for uid, role in enumerate(('super_admin','supervisor','payment_admin','customer','logistics_manager'), 100):
             self.connection.execute('INSERT INTO users VALUES (?,?,?,?,?,?,?,?)',
                 (uid,'Synthetic','User',role+'@example.test',encoded,role,True,0))
         self.connection.commit()
@@ -189,7 +189,7 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(self.mail.call_args.args,({'email':role+'@example.test','role':role},'login'))
             self.assertEqual(self.client.get('/api/auth/me').status_code,200)
             self.assertEqual(self.login(role,password='wrong').status_code,401)
-        self.assertEqual(self.mail.call_count,4)
+        self.assertEqual(self.mail.call_count, len(email_service.ENABLED_ROLES))
 
     def test_credential_login_uses_gmail_template_and_survives_smtp_failure(self):
         with patch.object(auth, 'notify_account_event', email_service.notify_account_event), \

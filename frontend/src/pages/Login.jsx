@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Eye, LockKeyhole, ShieldCheck, ShoppingBag } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, LockKeyhole, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { roles } from '../services/policy';
 import AuthLayout from '../components/AuthLayout';
@@ -8,6 +8,7 @@ import AuthLayout from '../components/AuthLayout';
 const choices = [
   { slug: 'super-admin', role: 'super_admin', icon: ShieldCheck, description: 'Manage team accounts and view business records.' },
   { slug: 'read-only-admin', role: 'supervisor', icon: Eye, description: 'View products, customers and invoices.' },
+  { slug: 'logistics-manager', role: 'logistics_manager', icon: Truck, description: 'Manage couriers, shipments and payment collection.' },
   { slug: 'customer', role: 'customer', icon: ShoppingBag, description: 'Browse the catalog and view your invoices.' },
 ];
 

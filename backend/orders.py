@@ -142,6 +142,12 @@ DETAIL_COLUMNS = SUMMARY_COLUMNS + (', payment_method, address, city, postal_cod
                                     'delivery_latitude, delivery_longitude')
 
 
+def kosovo_columns(db):
+    return db.execute("""SELECT EXISTS(SELECT 1 FROM pg_attribute
+        WHERE attrelid='public.customer_orders'::regclass AND attname='currency' AND NOT attisdropped)
+        AS present""").fetchone()['present']
+
+
 def order_history(page, page_size, user_id=None, *, status=None, sort='order_id', direction='desc'):
     conditions, params = [], []
     if user_id is not None:

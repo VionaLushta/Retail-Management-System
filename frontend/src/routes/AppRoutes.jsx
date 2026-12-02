@@ -13,6 +13,7 @@ import ChangeAccountRole from '../pages/ChangeAccountRole';
 import { Overview, RecordList, RecordDetail, TeamAccounts, Reports } from '../pages/AdminPages';
 import { StoreHome, Catalog, StoreProduct, Cart, Checkout, Account, Orders, OrderDetails, StaffOrders, Invoices } from '../pages/StorePages';
 import { OrderHistory, OrderDetails as ReceiptDetails } from '../pages/OrderHistory';
+import { LogisticsLayout, LogisticsPage } from '../pages/Logistics';
 import { Empty } from '../components/UI';
 
 export function RequireSession({ store = false, children }) {
@@ -54,6 +55,9 @@ export default function AppRoutes() {
     <Route path="/" element={<Home/>}/><Route path="/login/:role?" element={<Login/>}/><Route path="/register" element={<AccountForm key="register" mode="register"/>}/>
     <Route path="/forgot-password" element={<AccountForm key="forgot" mode="forgot"/>}/><Route path="/reset-password" element={<AccountForm key="reset" mode="reset"/>}/>
     <Route path="/change-password" element={<AccountForm key="change" mode="change"/>}/><Route path="/create-account" element={<Navigate to="/app/users/create" replace/>}/>
+    <Route path="/logistics-manager" element={<LogisticsLayout/>}>
+      <Route index element={<LogisticsPage/>}/><Route path=":section" element={<LogisticsPage/>}/>
+    </Route>
     <Route path="/app" element={<RequireSession><WorkspaceLayout/></RequireSession>}>
       <Route index element={<Home/>}/><Route path="overview" element={<Access page="overview"><Overview/></Access>}/>
       <Route path="users" element={<Access page="users"><TeamAccounts/></Access>}/>

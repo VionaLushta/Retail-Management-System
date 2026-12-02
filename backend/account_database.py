@@ -17,7 +17,7 @@ WRITER_ROLE = 'retail_account_writer'
 ORDER_INSERT_COLUMNS = {'user_id', 'request_id', 'request_hash', 'address', 'city',
                         'postal_code', 'country', 'phone', 'payment_method', 'items', 'total'}
 DELIVERY_INSERT_COLUMNS = {'recipient_first_name', 'recipient_last_name', 'courier',
-                           'delivery_latitude', 'delivery_longitude'}
+                           'delivery_latitude', 'delivery_longitude', 'currency', 'delivery_address_details'}
 TEAM_UPDATE_COLUMNS = {'first_name', 'last_name', 'email', 'role', 'is_active'}
 EXPENSE_INSERT_COLUMNS = {'category', 'description', 'amount', 'expense_date', 'updated_by'}
 
@@ -54,7 +54,8 @@ def verify_writer(db, kwargs):
         EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
             AND c.relkind IN ('r','p','v','m','f') AND
-            (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses')) AND
+            (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses',
+                'logistics_couriers','logistics_zones','logistics_shipments')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
              OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
              OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
@@ -74,7 +75,8 @@ def verify_writer(db, kwargs):
         has_column_privilege(current_user,c.oid,a.attnum,'UPDATE') AS upd
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses')''').fetchall()
+        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses',
+            'logistics_couriers','logistics_zones','logistics_shipments')''').fetchall()
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
@@ -104,6 +106,16 @@ def verify_writer(db, kwargs):
         enabled = 'customer_revision' in customer_columns
         allowed_insert['customers'] = fields | {'source_customer_id'} if enabled else set()
         allowed_update['customers'] = fields | {'customer_revision'} if enabled else set()
+    logistics_grants = {
+        'logistics_couriers': ({'name'}, set()),
+        'logistics_zones': ({'courier_id', 'country', 'city'}, set()),
+        'logistics_shipments': ({'order_id', 'courier_id', 'tracking_code', 'history'},
+                                {'status', 'collection_status', 'collected_at', 'history'}),
+    }
+    for table, (inserts, updates) in logistics_grants.items():
+        if any(row['relname'] == table for row in columns):
+            allowed_insert[table] = inserts
+            allowed_update[table] = updates
     for table in allowed_insert:
         if {r['attname'] for r in columns if r['relname']==table and r['ins']} != allowed_insert[table]:
             raise DatabaseAccessError('Account writer column grants rejected.')
@@ -126,7 +138,8 @@ def verify_writer(db, kwargs):
             'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') OR
         has_any_column_privilege(current_user,c.oid,'REFERENCES')) AS forbidden
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public' AND c.relname IN ('customer_orders','expenses') ''').fetchone()
+        WHERE n.nspname='public' AND c.relname IN ('customer_orders','expenses',
+            'logistics_couriers','logistics_zones','logistics_shipments') ''').fetchone()
     if order_grants and order_grants['forbidden']:
         raise DatabaseAccessError('Order writer table grants rejected.')
 

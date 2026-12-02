@@ -56,7 +56,7 @@ def validate_password(value):
         raise ValueError('Password must contain 12-128 characters, at most 512 UTF-8 bytes.')
 
 
-AccountRole = Literal['super_admin', 'supervisor', 'customer']
+AccountRole = Literal['super_admin', 'supervisor', 'logistics_manager', 'customer']
 
 
 class StaffAccountRequest(RegisterRequest):
@@ -68,7 +68,7 @@ class AccountRoleRequest(EmailRequest):
 
 
 class TeamAccountUpdate(AccountProfile):
-    role: Literal['super_admin', 'supervisor', 'payment_admin', 'customer']
+    role: Literal['super_admin', 'supervisor', 'payment_admin', 'logistics_manager', 'customer']
     is_active: bool = Field(strict=True)
 
 
