@@ -134,7 +134,7 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(first_response.status_code, 200, first_response.text)
             self.assertEqual(second_response.status_code, 200, second_response.text)
             first, second = first_response.json(), second_response.json()
-            self.assertEqual(first['total'], 4)
+            self.assertEqual(first['total'], 5)
             self.assertEqual([first['items'][0]['user_id'], second['items'][0]['user_id']], [101, 100])
             self.assertNotIn('password_hash', first['items'][0])
             self.assertEqual(self.client.get(collection, params={'sort':'password_hash'}).status_code, 422)
@@ -159,7 +159,7 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.mail.call_count,1)
 
     def test_public_registration_rejects_all_staff_roles(self):
-        for role in ('super_admin', 'supervisor', 'payment_admin'):
+        for role in ('super_admin', 'supervisor', 'payment_admin', 'logistics_manager'):
             with self.subTest(role=role):
                 body = dict(first_name='Test', last_name='New', email='public@example.test',
                             password=self.password, role=role)
