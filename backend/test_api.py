@@ -77,7 +77,9 @@ class APITests(unittest.TestCase):
         self.assertTrue(all('WHITE HANGING HEART' in (r['description'] or '').upper() for r in rows))
         null_product = self.get('/api/products', search='10123G')['items'][0]
         self.assertIsNone(null_product['description'])
-        self.assertEqual(self.get('/api/products/' + str(pads['product_id'])), pads)
+        detail = self.get('/api/products/' + str(pads['product_id']))
+        self.assertEqual(detail, {key: pads[key] for key in detail})
+        self.assertEqual(pads['regular_price'], pads['current_price'])
 
     def test_customers_search_nulls_and_projection(self):
         page = self.get('/api/customers', search='17850')

@@ -17,10 +17,11 @@ export function Stat({ title, value, icon: Icon, note }) {
   return <article className="stat"><span className="stat-icon">{Icon && <Icon size={20}/>}</span><p>{title}</p><strong>{value}</strong><small>{note}</small></article>;
 }
 export function ProductArt({ product, index = 0, small = false }) {
-  const image = imageFor(product);
+  const supplied = product.catalog_metadata?.images?.[0];
+  const image = supplied ? { src: supplied, alt: product.catalog_metadata.name || product.description || product.stock_code } : imageFor(product);
   const [failed, setFailed] = useState(null);
   return <div className={`product-art art-${index % 4} ${small ? 'small' : ''} ${image && failed !== image.src ? 'has-photo' : ''}`}>
-    {image && failed !== image.src ? <><img src={image.src} alt={image.alt} loading="lazy" decoding="async" onError={() => setFailed(image.src)}/><span className="image-disclosure">AI illustration</span></> : <><Package aria-label="No verified product photograph available" size={small ? 25 : 62} strokeWidth={1}/><span>PHOTO NOT AVAILABLE</span></>}
+    {image && failed !== image.src ? <><img src={image.src} alt={image.alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(image.src)}/><span className="image-disclosure">{supplied ? "Catalog image" : "AI illustration"}</span></> : <><Package aria-label="No verified product photograph available" size={small ? 25 : 62} strokeWidth={1}/><span>PHOTO NOT AVAILABLE</span></>}
   </div>;
 }
 export function Pagination({ page, total, onPage, size = 12 }) {

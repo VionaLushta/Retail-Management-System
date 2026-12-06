@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ArrowUpRight, X } from 'lucide-react';
 import { CourierSelect } from './Network';
 import { amount, Badge, date, destination, label, location, mapLink, recipient, RowAction, stages, Table, Timeline, transitions } from './ui';
@@ -69,6 +70,11 @@ function ShipmentDetails({ shipment, busy, mutate, onClose, error }) {
         {location(shipment) && <a className="lg-text-link" href={mapLink(shipment)} target="_blank" rel="noreferrer">Open destination pin <ArrowUpRight size={15}/></a>}</div>
       <div><small>Payment</small><strong>{amount(shipment)}</strong><p>{method(shipment)}{cash && ' · ' + label(shipment.collection_status)}</p>
         {shipment.collected_at && <p>Collected {date(shipment.collected_at)}</p>}</div>
+    </div>
+    <div className="lg-dialog-actions" aria-label="Shipment communication">
+      {['Message Super Admin', 'Report delivery problem', 'Request address correction'].map(subject =>
+        <Link className="lg-button secondary compact" key={subject}
+          to={'/logistics-manager/messages?' + new URLSearchParams({ order: shipment.order_id, subject })}>{subject}</Link>)}
     </div>
     <h3>Shipment timeline</h3><Timeline events={[...(shipment.history ?? [])].reverse()} notes/>
     {next.length > 0 && <form className="lg-form lg-update" onSubmit={event => {

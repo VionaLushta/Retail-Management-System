@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
@@ -7,8 +8,9 @@ import { productName } from '../services/product-images';
 
 export default function Inventory() {
   const { api } = useApp();
-  const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
+  const [params] = useSearchParams();
+  const [query, setQuery] = useState(() => params.get('search') || '');
+  const [search, setSearch] = useState(query);
   const [page, setPage] = useState(1);
   const [lowStock, setLowStock] = useState(false);
   const [ordering, setOrdering] = useState('');

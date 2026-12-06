@@ -20,6 +20,8 @@ from .orders import router as orders_router
 from .orders import staff_router as staff_orders_router
 from .finance import router as finance_router
 from .logistics import router as logistics_router
+from .communication import router as communication_router
+from .product_pricing import router as pricing_router
 from .database import DatabaseAccessError, check_database_readiness, read_only_connection
 from . import neon_runtime
 from .email_service import configure_notification_logging
@@ -68,6 +70,8 @@ app.include_router(orders_router)
 app.include_router(staff_orders_router)
 app.include_router(finance_router)
 app.include_router(logistics_router)
+app.include_router(communication_router)
+app.include_router(pricing_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '::1'])
 
 

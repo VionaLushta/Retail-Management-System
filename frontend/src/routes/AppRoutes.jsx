@@ -15,23 +15,32 @@ import { StoreHome, Catalog, StoreProduct, Cart, Checkout, Account, Orders, Orde
 import { OrderHistory, OrderDetails as ReceiptDetails } from '../pages/OrderHistory';
 import { LogisticsLayout, LogisticsPage } from '../pages/Logistics';
 import { Empty } from '../components/UI';
+import CommunicationCenter, { NotificationCenter } from '../components/Communication';
+import AccountSecurity from '../pages/AccountSecurity';
 
-export function RequireSession({ store = false, children }) {
-  const { user, loading } = useApp();
+export function RequireSession({ store = false, administrator = false, liveOnly = false, children }) {
+  const { user, loading, demo } = useApp();
   const location = useLocation();
   if (loading) return <main className="loading" role="status">Checking your session…</main>;
+  if (administrator) return user?.role === 'super_admin' ? children : <Navigate to="/login/super-admin" replace/>;
   if (!user) return <Navigate to={store ? "/login/customer" : "/login"} state={{ checkout: location.pathname === "/store/checkout" }} replace/>;
-  if (!Object.hasOwn(roles, user.role) || (store ? user.role !== 'customer' : user.role === 'customer')) return <Navigate to="/unauthorized" replace/>;
+  const permitted = store ? user.role === 'customer' : roles[user.role]?.pages.length > 0;
+  if (!permitted || (liveOnly && demo)) return <Navigate to="/unauthorized" replace/>;
   return children;
 }
 export function Access({ page, liveOnly = false, children }) {
   const { user, demo } = useApp();
   return !(liveOnly && demo) && allowed(user?.role, page, demo) ? children : <Navigate to="/unauthorized" replace/>;
 }
-function Home() {
+function AccountHome() {
   const { user,loading } = useApp();
   if (loading) return <p role="status" className="loading">Checking your session…</p>;
+  if (user?.role === 'logistics_manager') return <Navigate to="/login" replace/>;
   return <Navigate to={roles[user?.role]?.home || '/login'} replace/>;
+}
+function LegacyOverview() {
+  const { user } = useApp();
+  return user.role === 'super_admin' ? <Navigate to="/admin" replace/> : <Access page="overview"><Overview/></Access>;
 }
 function StorefrontAccess() {
   const { user, loading } = useApp();
@@ -50,19 +59,26 @@ function RecordRoute({ resource }) {
   return <RecordList resource={resource} selectedId={id}/>;
 }
 export default function AppRoutes() {
-  const { notice, user, demo } = useApp();
+  const { notice, user } = useApp();
   return <><a className="skip-link" href="#main-content">Skip to content</a>{notice && user && <div role="status" className="global-notice">{notice}</div>}<Routes>
-    <Route path="/" element={<Home/>}/><Route path="/login/:role?" element={<Login/>}/><Route path="/register" element={<AccountForm key="register" mode="register"/>}/>
+    <Route path="/" element={import.meta.env?.DEV ? <Navigate to="/admin" replace/> : <AccountHome/>}/><Route path="/login/:role?" element={<Login/>}/><Route path="/register" element={<AccountForm key="register" mode="register"/>}/>
     <Route path="/forgot-password" element={<AccountForm key="forgot" mode="forgot"/>}/><Route path="/reset-password" element={<AccountForm key="reset" mode="reset"/>}/>
     <Route path="/change-password" element={<AccountForm key="change" mode="change"/>}/><Route path="/create-account" element={<Navigate to="/app/users/create" replace/>}/>
     <Route path="/logistics-manager" element={<LogisticsLayout/>}>
       <Route index element={<LogisticsPage/>}/><Route path=":section" element={<LogisticsPage/>}/>
     </Route>
+    <Route path="/admin" element={<RequireSession administrator><AdminLayout/></RequireSession>}>
+      <Route index element={<Access page="overview"><Overview/></Access>}/>
+      <Route path="messages" element={<Access page="overview"><CommunicationCenter/></Access>}/>
+      <Route path="notifications" element={<Access page="overview"><NotificationCenter/></Access>}/>
+      <Route path="security" element={<Access page="overview" liveOnly><AccountSecurity/></Access>}/>
+    </Route>
     <Route path="/app" element={<RequireSession><WorkspaceLayout/></RequireSession>}>
-      <Route index element={<Home/>}/><Route path="overview" element={<Access page="overview"><Overview/></Access>}/>
+      <Route index element={<AccountHome/>}/><Route path="overview" element={<LegacyOverview/>}/>
       <Route path="users" element={<Access page="users"><TeamAccounts/></Access>}/>
       <Route path="users/create" element={<Access page="users" liveOnly><AccountForm key="staff" mode="staff"/></Access>}/>
       <Route path="users/change-role" element={<Access page="users" liveOnly><ChangeAccountRole/></Access>}/>
+      <Route path="products/:id/preview" element={<Access page="products" liveOnly><StoreProduct preview/></Access>}/>
       {['products','customers','invoices'].map(resource => <Route key={resource} path={`${resource}/:id?`}
         element={<Access page={resource}><RecordRoute key={resource} resource={resource}/></Access>}/>)}
       <Route path="inventory" element={<Access page="inventory" liveOnly><Inventory/></Access>}/>
@@ -72,9 +88,11 @@ export default function AppRoutes() {
     </Route>
     <Route path="/store" element={<StorefrontAccess/>}>
       <Route index element={<StoreHome/>}/><Route path="catalog" element={<Catalog/>}/><Route path="products/:id" element={<StoreProduct/>}/><Route path="cart" element={<Cart/>}/><Route path="checkout" element={<RequireSession store><Checkout/></RequireSession>}/><Route path="account" element={<RequireSession store><Account/></RequireSession>}/><Route path="orders" element={<RequireSession store><Orders/></RequireSession>}/><Route path="orders/:id" element={<RequireSession store><OrderDetails/></RequireSession>}/><Route path="invoices" element={<RequireSession store><Invoices/></RequireSession>}/>
+      <Route path="account/support" element={<RequireSession store liveOnly><CommunicationCenter/></RequireSession>}/>
+      <Route path="account/notifications" element={<RequireSession store liveOnly><NotificationCenter/></RequireSession>}/>
       <Route path="order-history" element={<RequireSession store><OrderHistory/></RequireSession>}/><Route path="order-history/:id" element={<RequireSession store><ReceiptDetails/></RequireSession>}/>
     </Route>
-    <Route path="/unauthorized" element={<main id="main-content" className="standalone"><Empty title="This space is not available to your account">The server remains the authority for permissions.<p><Link to="/" className="button primary">Back to my workspace</Link></p></Empty></main>}/>
+    <Route path="/unauthorized" element={<main id="main-content" className="standalone"><Empty title="This space is not available to your account">The server remains the authority for permissions.<p><Link to={roles[user?.role]?.home || '/login'} className="button primary">Back to my workspace</Link></p></Empty></main>}/>
     <Route path="*" element={<main id="main-content" className="standalone"><Empty title="Page not found"><Link to="/">Return to your workspace</Link></Empty></main>}/>
   </Routes></>;
 }

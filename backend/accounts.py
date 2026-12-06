@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from psycopg.errors import InsufficientPrivilege, UniqueViolation
 
-from . import auth
+from . import auth, session_store
 from .account_database import account_connection, account_settings, require_team_grants
 from .account_schemas import (AccountRoleRequest, RegisterRequest, StaffAccountRequest, EmailRequest,
                               ChangePasswordRequest, ResetPasswordRequest, ProfileRequest, TeamAccountUpdate)
@@ -233,6 +233,8 @@ def change_account_role(payload: AccountRoleRequest, request: Request,
             if target['role'] == payload.role:
                 return target
             updated = persist_account_role(db, target, payload.role)
+            if session_store.enabled():
+                session_store.record(db, actor['user_id'], 'role_changed', target['user_id'], target['role'], payload.role)
     except InsufficientPrivilege:
         raise HTTPException(503, 'Account role changes are unavailable.') from None
     auth.revoke_user_sessions(target['user_id'])
@@ -271,6 +273,8 @@ def manage_team_account(admin, user_id, payload=None):
                     credential_version=credential_version+1 WHERE user_id=%s RETURNING ''' + TEAM_COLUMNS,
                     (user_id,)).fetchone()
             invalidate_tokens(db, user_id, datetime.now(timezone.utc))
+            if session_store.enabled() and payload and payload.role != target['role']:
+                session_store.record(db, actor_id, 'role_changed', user_id, target['role'], payload.role)
     except UniqueViolation:
         raise HTTPException(409, 'That email address is already in use.') from None
     auth.revoke_user_sessions(user_id)

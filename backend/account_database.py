@@ -55,7 +55,8 @@ def verify_writer(db, kwargs):
             WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
             AND c.relkind IN ('r','p','v','m','f') AND
             (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses',
-                'logistics_couriers','logistics_zones','logistics_shipments')) AND
+                'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
+            'communication_threads','communication_messages','communication_notifications','product_pricing_audit')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
              OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
              OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
@@ -76,7 +77,8 @@ def verify_writer(db, kwargs):
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
         WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses',
-            'logistics_couriers','logistics_zones','logistics_shipments')''').fetchall()
+            'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
+            'communication_threads','communication_messages','communication_notifications','product_pricing_audit')''').fetchall()
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
@@ -100,19 +102,28 @@ def verify_writer(db, kwargs):
         allowed_update['products'] = {'stock_quantity'} & product_columns
         if catalog_writes:
             allowed_update['products'] |= allowed_insert['products'] | {'is_active', 'catalog_revision'}
+        allowed_update['products'] |= product_columns & {
+            'catalog_metadata','promotion_kind','promotion_value','promotion_starts_at','promotion_ends_at'}
     customer_columns = {row['attname'] for row in columns if row['relname'] == 'customers'}
     if customer_columns:
         fields = {'first_name','last_name','email','phone','country','city','address'}
         enabled = 'customer_revision' in customer_columns
         allowed_insert['customers'] = fields | {'source_customer_id'} if enabled else set()
         allowed_update['customers'] = fields | {'customer_revision'} if enabled else set()
-    logistics_grants = {
+    extension_grants = {
+        'product_pricing_audit': (set(), set()),
+        'communication_threads': ({'id','creator_id','recipient_id','kind','subject','order_id'},
+                                  {'creator_archived','recipient_archived'}),
+        'communication_messages': ({'id','thread_id','sender_id','body','reply_to','attachment_type','attachment_data'}, {'read_at'}),
+        'communication_notifications': ({'recipient_id','event_key','recipient_role','category','title','thread_id','order_id'}, {'read_at'}),
+        'user_sessions': ({'token_digest','user_id','credential_version','expires_at'}, {'revoked_at'}),
+        'security_audit': ({'actor_id','action','entity_id','previous_role','new_role'}, set()),
         'logistics_couriers': ({'name'}, set()),
         'logistics_zones': ({'courier_id', 'country', 'city'}, set()),
         'logistics_shipments': ({'order_id', 'courier_id', 'tracking_code', 'history'},
                                 {'status', 'collection_status', 'collected_at', 'history'}),
     }
-    for table, (inserts, updates) in logistics_grants.items():
+    for table, (inserts, updates) in extension_grants.items():
         if any(row['relname'] == table for row in columns):
             allowed_insert[table] = inserts
             allowed_update[table] = updates
@@ -121,6 +132,10 @@ def verify_writer(db, kwargs):
             raise DatabaseAccessError('Account writer column grants rejected.')
         actual_update = {r['attname'] for r in columns if r['relname']==table and r['upd']}
         approved_updates = [allowed_update[table]]
+        # Stock may be maintained by the order trigger before manual adjustment
+        # grants are provisioned. Other writer operations still need to work.
+        if table == 'products':
+            approved_updates.append(allowed_update[table] - {'stock_quantity'})
         if table == 'users':
             approved_updates.append(allowed_update[table] | TEAM_UPDATE_COLUMNS)
             approved_updates.append(allowed_update[table] | {'role'})
@@ -139,7 +154,8 @@ def verify_writer(db, kwargs):
         has_any_column_privilege(current_user,c.oid,'REFERENCES')) AS forbidden
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='public' AND c.relname IN ('customer_orders','expenses',
-            'logistics_couriers','logistics_zones','logistics_shipments') ''').fetchone()
+            'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
+            'communication_threads','communication_messages','communication_notifications','product_pricing_audit') ''').fetchone()
     if order_grants and order_grants['forbidden']:
         raise DatabaseAccessError('Order writer table grants rejected.')
 

@@ -16,6 +16,8 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/ready` | GET | 200 `{"status":"ready"}` | Verify the restricted database connection and read schema without a session |
 | `/api/auth/login` | POST | 200 AuthUser + session cookie | Verify an existing active user |
 | `/api/auth/me` | GET | 200 AuthUser | Current active user |
+| `/api/auth/sessions` | GET | 200 ActiveSession[] | Current account's unexpired sessions in the local API process |
+| `/api/auth/sessions/revoke-others` | POST | 204, no body | Revoke other sessions for this account, retaining the requesting session |
 | `/api/auth/logout` | POST | 204, no body | Invalidate session; safe to repeat |
 | `/api/auth/register` | POST | 201 AuthUser | Public customer creation; separate opt-in writer |
 | `/api/auth/accounts` | POST | 201 AuthUser | Staff/customer creation; requires users:create |

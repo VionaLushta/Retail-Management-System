@@ -1,0 +1,45 @@
+﻿.comm-root { --comm-border: #dbe6df; --comm-green: #245f48; --comm-panel: #fff; --comm-bg: #f2f7f3; color: #18342a; }
+.admin-dark .comm-root { --comm-border:#4d685b; --comm-green:#b2e2c2; --comm-panel:#20382e; --comm-bg:#142720; color:#effaf2; }
+.comm-grid { display:grid; grid-template-columns:minmax(215px, 280px) minmax(0,1fr); min-height:540px; background:var(--comm-panel); border:1px solid var(--comm-border); border-radius:14px; }
+.comm-sidebar { padding:14px; border-right:1px solid var(--comm-border); min-width:0; }
+.comm-sidebar > input { width:100%; }
+.comm-toggle { flex-direction:row; align-items:center; margin:8px 0; }
+.comm-toggle input { min-height:0; }
+.comm-heading,.comm-actions { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+.comm-heading { margin-bottom:14px; }
+.comm-heading :is(h1,h2) { margin:0; }
+.comm-thread { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; text-align:left; gap:9px; width:100%; padding:9px 7px; border-radius:8px; }
+.comm-thread:hover,.comm-thread[aria-pressed=true] { background:var(--comm-bg); }
+.comm-thread strong,.comm-thread small { display:block; overflow-wrap:anywhere; }
+.comm-thread b,.comm-bell summary span { display:grid; place-items:center; background:#287552; color:#fff; border-radius:20px; padding:2px 6px; font-size:11px; }
+.comm-avatar { display:grid; place-items:center; width:35px; height:35px; border-radius:11px; background:#d2eadb; color:#214936; font-weight:750; font-size:12px; }
+.comm-placeholder,.comm-chat,.comm-compose { min-width:0; padding:clamp(12px,2vw,25px); }
+.comm-placeholder { display:grid; place-content:center; justify-items:center; text-align:center; }
+.comm-chat .comm-compose { padding:14px 0 0; border-top:1px solid var(--comm-border); }
+.comm-compose label { margin-bottom:12px; }
+.comm-compose button,.comm-heading button { white-space:normal; }
+.comm-timeline,.comm-notices { list-style:none; padding:0; margin:0 0 16px; }
+.comm-timeline { display:grid; gap:10px; max-height:52vh; overflow:auto; }
+.comm-timeline li { display:flex; align-items:flex-start; gap:8px; }
+.comm-timeline li.comm-own { flex-direction:row-reverse; }
+.comm-timeline article { width:fit-content; max-width:calc(100% - 43px); background:var(--comm-bg); border:1px solid var(--comm-border); border-radius:11px; padding:8px 11px; }
+.comm-timeline article p { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.comm-timeline article small,.comm-notices small { display:block; }
+.comm-reference { color:var(--comm-green); text-decoration:underline; }
+.comm-bell { position:relative; color:inherit; }
+.comm-header-actions { display:flex; align-items:center; gap:5px; }
+.comm-message-link,.comm-bell summary { display:flex; align-items:center; justify-content:center; gap:4px; min-width:36px; min-height:36px; padding:5px; border-radius:8px; color:inherit; }
+.comm-message-link { position:relative; }
+.comm-message-link .comm-count { position:absolute; top:-4px; right:-5px; display:grid; place-items:center; min-width:17px; height:17px; padding:0 4px; border-radius:20px; background:#287552; color:#fff; font-size:10px; line-height:1; font-weight:700; }
+.comm-message-link:hover,.comm-bell summary:hover { background:var(--admin-hover, #eaf3ed); }
+.comm-bell summary { cursor:pointer; list-style:none; }
+.comm-bell summary::-webkit-details-marker { display:none; }
+.comm-bell-panel { position:absolute; z-index:40; top:100%; right:0; width:min(330px,85vw); padding:14px; background:#fff; color:#18342a; border:1px solid #dbe6df; border-radius:10px; box-shadow:0 10px 32px #172e252c; }
+.comm-notices li { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:9px 0; border-bottom:1px solid #dbe6df; }
+.comm-notices .button { padding:5px 9px; min-height:32px; }
+.comm-notification-page .comm-actions label { margin-bottom:0; }
+.comm-demo-unavailable .comm-placeholder { min-height:280px; gap:8px; }
+@media (max-width:680px) {
+  .comm-grid { grid-template-columns:minmax(0,1fr); }
+  .comm-sidebar { border-right:0; border-bottom:1px solid var(--comm-border); max-height:275px; overflow:auto; }
+}

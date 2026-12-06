@@ -32,7 +32,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         data=response.json()
         self.assertGreater(data['total'],0)
-        self.assertEqual(set(data['items'][0]),{'product_id','stock_code','description','current_price','is_active','stock_quantity'})
+        self.assertEqual(set(data['items'][0]),{'product_id','stock_code','description','current_price','is_active','stock_quantity','regular_price','sale_ends_at','catalog_metadata'})
         self.assertIsInstance(data['items'][0]['current_price'],str)
         self.assertEqual(self.client.get('/api/catalog/products/3').json()['current_price'],'9')
 
@@ -59,7 +59,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         detail = self.client.get('/api/public/products/3')
         self.assertEqual(detail.status_code, 200)
-        self.assertEqual(set(detail.json()), {'product_id', 'stock_code', 'description', 'current_price', 'is_active', 'stock_quantity'})
+        self.assertEqual(set(detail.json()), {'product_id', 'stock_code', 'description', 'current_price', 'is_active', 'stock_quantity','regular_price','sale_ends_at','catalog_metadata'})
         self.assertEqual(self.client.get('/api/my/orders').status_code, 401)
 
     def test_available_filter_combines_with_search_before_pagination(self):

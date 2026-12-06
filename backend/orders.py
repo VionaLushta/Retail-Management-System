@@ -12,9 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from . import auth, neon_runtime
 from .account_database import account_connection
+from .communication import publish_order_event
 from .database import DatabaseAccessError
 from .order_email import send_order_confirmation, send_order_status
 from .routes import DB, STOCK_VALUE
+from .pricing import EFFECTIVE_PRICE
 from .schemas import Page
 
 router = APIRouter(prefix='/api/my/orders', tags=['orders'],
@@ -216,6 +218,7 @@ def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTas
             raise HTTPException(409, 'Order status cannot transition to this value.')
         updated = db.execute('UPDATE public.customer_orders SET status=%s WHERE order_id=%s RETURNING ' +
                              SUMMARY_COLUMNS, (payload.status, order_id)).fetchone()
+        publish_order_event(db, order_id, payload.status)
         recipient = db.execute('SELECT email FROM public.users WHERE user_id=%s', (row['user_id'],)).fetchone()
     tasks.add_task(send_order_status, recipient['email'], order_id, payload.status)
     return updated
@@ -265,7 +268,7 @@ def order_by_request(request_id: UUID, db: DB, customer=CUSTOMER):
 
 def available_products(db, items, *, include_stock=False):
     stock = f', {STOCK_VALUE} AS stock_quantity' if include_stock else ''
-    return db.execute(f'''SELECT product_id, stock_code, description, unit_price{stock}
+    return db.execute(f'''SELECT product_id, stock_code, description, ({EFFECTIVE_PRICE}) AS unit_price{stock}
         FROM public.products WHERE product_id=ANY(%s) AND is_active AND unit_price>0 AND stock_code NOT IN ('D', 'POST')''',
         ([item.product_id for item in items],)).fetchall()
 
@@ -343,6 +346,8 @@ def place_order(payload: CheckoutRequest, tasks: BackgroundTasks, customer=CUSTO
             db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
                        (f"retail-order:{customer['user_id']}:{payload.request_id}",))
             receipt, new_items = save_order(db, customer['user_id'], payload)
+            if new_items is not None:
+                publish_order_event(db, int(receipt.order_id), 'placed')
     except CheckViolation as exc:
         if exc.diag.constraint_name == 'customer_orders_stock_available':
             raise HTTPException(409, 'Product availability or stock changed.') from exc

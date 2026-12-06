@@ -33,6 +33,8 @@ class AuthTests(unittest.TestCase):
         }
         with auth.lock:
             auth.sessions.clear();auth.attempts.clear()
+            auth.session_versions.clear()
+            auth.session_started.clear()
         self.email_patch = patch.object(auth,'user_by_email',side_effect=lambda email:next((u.copy() for u in self.users.values() if u['email']==email),None))
         self.id_patch = patch.object(auth,'user_by_id',side_effect=lambda uid:self.users.get(uid,{}).copy() or None)
         self.email_mock=self.email_patch.start();self.id_patch.start()
@@ -58,6 +60,25 @@ class AuthTests(unittest.TestCase):
         raw=self.client.cookies.get(auth.COOKIE)
         self.assertNotIn(raw,auth.sessions)
         self.assertIn(auth.key_for(raw),auth.sessions)
+
+    def test_session_list_and_revocation_are_scoped_to_the_signed_in_account(self):
+        self.assertEqual(self.client.get('/api/auth/sessions').status_code, 401)
+        self.assertEqual(self.login().status_code, 200)
+        current = self.client.cookies.get(auth.COOKIE)
+        other = auth.create_session(100)
+        unrelated = auth.create_session(101)
+        response = self.client.get('/api/auth/sessions')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row['current'] for row in response.json()], [True, False])
+        self.assertEqual(set(response.json()[0]), {'current', 'started_at', 'expires_at'})
+        self.assertNotIn(current, response.text)
+        self.assertNotIn(other, response.text)
+        path = '/api/auth/sessions/revoke-others'
+        self.assertEqual(self.client.post(path, headers={'Origin': 'https://other.example'}).status_code, 403)
+        self.assertEqual(self.client.post(path).status_code, 204)
+        self.assertEqual(self.client.get('/api/auth/me').status_code, 200)
+        self.assertNotIn(auth.key_for(other), auth.sessions)
+        self.assertIn(auth.key_for(unrelated), auth.sessions)
 
     def test_missing_database_configuration_is_safe_service_unavailable(self):
         from .config import ConfigurationError

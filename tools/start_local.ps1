@@ -45,12 +45,12 @@ $frontendErrors = Join-Path $logs 'frontend.stderr.log'
 $vite = Start-Process -FilePath $env:ComSpec -ArgumentList '/d /c npm.cmd run dev -- --configLoader runner' `
     -WorkingDirectory $frontend -WindowStyle Hidden -PassThru -RedirectStandardError $frontendErrors `
     -RedirectStandardOutput (Join-Path $logs 'frontend.stdout.log')
-$login = 'http://127.0.0.1:5173/login'
-Wait-ForLocalService $vite 'Frontend' $login '200' $frontendErrors
+$dashboard = 'http://127.0.0.1:5173/admin'
+Wait-ForLocalService $vite 'Frontend' $dashboard '200' $frontendErrors
 Wait-ForLocalService $vite 'Frontend API proxy' 'http://127.0.0.1:5173/api/products' '401' $frontendErrors
-Write-Host "Frontend ready at $login"
+Write-Host "Frontend ready at $dashboard"
 try {
-    Start-Process -FilePath $login
+    Start-Process -FilePath $dashboard
 } catch {
-    Write-Warning "Could not open the default browser. Open $login manually."
+    Write-Warning "Could not open the default browser. Open $dashboard manually."
 }

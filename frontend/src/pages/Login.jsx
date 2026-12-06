@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Eye, LockKeyhole, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { roles } from '../services/policy';
@@ -13,8 +13,7 @@ const choices = [
 ];
 
 function RoleSignIn({ choice, loading }) {
-  const { login, setNotice } = useApp();
-  const navigate = useNavigate();
+  const { login } = useApp();
   const { state } = useLocation();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,12 +28,7 @@ function RoleSignIn({ choice, loading }) {
     setBusy(true);
     setError('');
     try {
-      const user = await login(data.get('email'), data.get('password'), data.has('remember_me'));
-      if (user.role !== choice.role) {
-        setNotice(`You're signed in as ${roles[user.role].title}. Sign out and use a ${title} account to open that workspace.`);
-      }
-      navigate(user.role === "customer" && state?.checkout ? "/store/cart" : roles[user.role].home,
-        { replace: true, state: state?.checkout ? { reviewCheckout: true } : undefined });
+      await login(data.get('email'), data.get('password'), data.has('remember_me'));
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -70,17 +64,45 @@ function RoleSignIn({ choice, loading }) {
   </>;
 }
 
+function SwitchAccount({ user, choice }) {
+  const { logout } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const current = roles[user.role];
+  return <>
+    <h1>{choice ? roles[choice.role].title + ' sign in' : 'Choose your workspace'}</h1>
+    <p>You’re signed in as {current.title}. {choice && 'Sign out to use an account for this workspace.'}</p>
+    <div className="auth-links">
+      <button type="button" className="button primary" disabled={busy} onClick={async () => {
+        setBusy(true);
+        setError('');
+        try { await logout(); }
+        catch { setError('Unable to sign out. Try again.'); }
+        finally { setBusy(false); }
+      }}>Sign out</button>
+      <Link className="text-link" to={current.home}>Continue as {current.title}</Link>
+    </div>
+    {error && <p role="alert" className="field-error">{error}</p>}
+  </>;
+}
+
 export default function Login() {
   const { user, notice, loading, enterDemo } = useApp();
+  const { state } = useLocation();
   const { role } = useParams();
   const choice = choices.find(item => item.slug === role);
-  if (user) return <Navigate to={roles[user.role].home} replace/>;
   if (role && !choice) return <Navigate to="/login" replace/>;
+  if (user?.role === 'super_admin') return <Navigate to={roles.super_admin.home} replace/>;
+  if (user && (choice?.role === user.role || (!choice && user.role !== 'logistics_manager'))) {
+    const checkout = user.role === 'customer' && state?.checkout;
+    return <Navigate to={checkout ? '/store/cart' : roles[user.role].home}
+      state={checkout ? { reviewCheckout: true } : undefined} replace/>;
+  }
 
   return <AuthLayout>
         <span className="login-icon"><LockKeyhole aria-hidden="true"/></span>
         {notice && <p role="status" className="notice">{notice}</p>}
-        {choice ? <RoleSignIn key={choice.role} choice={choice} loading={loading}/> : <>
+        {user ? <SwitchAccount user={user} choice={choice}/> : choice ? <RoleSignIn key={choice.role} choice={choice} loading={loading}/> : <>
           <h1>Choose your role</h1>
           <p>Sign in to shop or open your staff workspace.</p>
           <div className="auth-role-grid">

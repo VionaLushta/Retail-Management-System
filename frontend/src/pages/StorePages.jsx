@@ -28,6 +28,16 @@ function addToBag(setCart, product, quantity, demo, guest) {
   });
 }
 
+function CatalogPrice({ product, showEnd = false }) {
+  const regular = Number(product.regular_price);
+  const final = Number(product.current_price);
+  if (regular <= final || !Number.isFinite(regular)) return <strong>{money(product.current_price)}</strong>;
+  return <span className="catalog-sale"><del>{money(product.regular_price)}</del> <strong>{money(product.current_price)}</strong>
+    <Badge tone="green">Sale ? {Math.round((regular-final)/regular*100)}% off</Badge>
+    {showEnd && product.sale_ends_at && <small>Ends {new Date(product.sale_ends_at).toLocaleString()}</small>}
+  </span>;
+}
+
 export function Catalog({ featured = false }) {
   const { user, loading, setCart, cart, demo } = useApp();
   const [added, setAdded] = useState('');
@@ -43,19 +53,19 @@ export function Catalog({ featured = false }) {
   return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description={demo ? 'Complete Online Retail source catalog - historical prices - GBP' : 'Database catalog - API prices in GBP - AI illustrations where available'} action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Illustrated products first</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select>{demo && <label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> Available to order</label>}</div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <>
     <p className="muted" role="status">{added && <>{added} added to your bag. <Link to="/store/cart">View bag</Link></>}</p>
     <div className="product-grid">{rows.map(row => <article className="product-card" key={row.product_id}>
-      <Link to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{productName(row) || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span>
+      <Link to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{(row.catalog_metadata?.name || productName(row)) || 'Description not provided'}</h3></div><CatalogPrice product={row}/></div><span className="product-view">Discover product <ArrowUpRightIcon/></span>
       </Link>
       <button type="button" className="button primary full" style={{ marginTop: 8 }}
         disabled={!canAddToBag(row, cart, demo)}
-        aria-label={`Add ${productName(row)} to bag`}
+        aria-label={`Add ${(row.catalog_metadata?.name || productName(row))} to bag`}
         onClick={() => {
           addToBag(setCart, row, 1, demo, !user || user.role !== 'customer');
-          setAdded(productName(row));
+          setAdded((row.catalog_metadata?.name || productName(row)));
         }}>Add to bag</button>
     </article>)}</div></> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
 }
 function ArrowUpRightIcon() { return <ArrowRight size={15} className="diagonal-arrow"/>; }
-export function StoreProduct() {
+export function StoreProduct({ preview = false }) {
   const { id } = useParams();
   const { cart, demo, setCart, user, loading } = useApp();
   const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{id,enabled: !loading});
@@ -70,7 +80,10 @@ export function StoreProduct() {
     addToBag(setCart, product, quantity, demo, user?.role !== 'customer');
     setNotice(demo ? 'Added to the preview bag.' : 'Added to your shopping bag.');
   }
-  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><Badge>{demo ? 'SOURCE CATALOG - PREVIEW' : 'DATABASE PRODUCT'}</Badge><h1>{productName(state.data)}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}<label>Quantity<input aria-label="Quantity" type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!canAdd(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!canAdd(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {demo ? 'Add to preview bag' : 'Add to bag'}</button>{!canAdd(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
+  return <section className="store-section"><Link className="back-link" to={preview ? "/app/products" : "/store/catalog"}><ArrowLeft size={16}/> {preview ? "Back to Products" : "The collection"}</Link><ResourceState state={state}>{state.data && <div className="product-detail"><div><ProductArt product={state.data} index={state.data.product_id}/>
+    {state.data.catalog_metadata?.images?.length > 1 && <div className="catalog-gallery">
+      {state.data.catalog_metadata.images.slice(1).map((url,index) => <img key={index} src={url} alt={`Product image ${index + 2}`} loading="lazy" referrerPolicy="no-referrer"/>)}
+    </div>}</div><div><Badge>{demo ? 'SOURCE CATALOG - PREVIEW' : 'DATABASE PRODUCT'}</Badge><h1>{(state.data.catalog_metadata?.name || productName(state.data))}</h1><p className="product-price"><CatalogPrice product={state.data} showEnd/></p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}{!preview && <><label>Quantity<input aria-label="Quantity" type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!canAdd(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!canAdd(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {demo ? 'Add to preview bag' : 'Add to bag'}</button>{!canAdd(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</>}</div></div>}</ResourceState></section>;
 }
 export function Cart() {
   const { cart, demo, loading, setCart, user } = useApp();
@@ -520,7 +533,7 @@ export function Account() {
     }
   }
   return <section className="store-section">
-    <PageHeading title="My Account"/>
+    <PageHeading title="My Account" action={!demo && <Link className="button secondary" to="/store/account/support">Contact support</Link>}/>
     <div className="chart-grid">
       <section className="panel">
         <h2>Profile</h2>

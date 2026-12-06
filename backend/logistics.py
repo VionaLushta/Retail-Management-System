@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import auth
 from .account_database import account_connection
+from .communication import publish_order_event
 from .orders import OrderID, kosovo_columns
 from .kosovo import Municipality
 
@@ -112,6 +113,7 @@ def confirm_order(order_id: OrderID):
             """, (order_id,)).fetchone()
         if not row:
             raise HTTPException(409, 'Only pending orders can be confirmed.')
+        publish_order_event(db, order_id, 'confirmed')
 
 
 @router.get('/couriers', dependencies=read)
@@ -182,6 +184,7 @@ def register_shipment(order_id: OrderID, payload: ShipmentInput, user=Depends(au
             raise HTTPException(409, 'Order already has a shipment.')
         if order['status'] == 'confirmed':
             db.execute("UPDATE public.customer_orders SET status='processing' WHERE order_id=%s", (order_id,))
+        publish_order_event(db, order_id, 'registered')
     return shipment
 
 
@@ -235,4 +238,7 @@ def update_shipment(order_id: OrderID, payload: ShipmentUpdate, user=Depends(aut
             collected_at=CASE WHEN %s='collected' THEN coalesce(collected_at,now()) ELSE NULL END
             WHERE order_id=%s
             """, (payload.status, collection, history, collection, order_id))
+        publish_order_event(db, order_id, payload.status, sequence=len(shipment['history']))
+        if collection == 'collected' and shipment['collection_status'] != 'collected':
+            publish_order_event(db, order_id, 'cash_collected')
     return {'status': payload.status, 'collection_status': collection}

@@ -9,7 +9,9 @@ import { provenance } from '../services/product-images';
 import { products, customers, invoices, expenses } from '../demo/fixtures';
 import TeamAccountDialog, { teamRoles } from './TeamAccountDialog';
 import LiveFinance from './LiveFinance';
+import OperationsOverview from '../components/OperationsOverview';
 import ProductDialog from './ProductDialog';
+import { BulkPromotions, ProductActions, ProductSummary, PricingDialog, exportSelectedProducts } from './ProductPricing';
 import { CustomerDialog, CustomerHistory } from './CustomerManagement';
 
 const names = row => [row.first_name, row.last_name].filter(Boolean).join(' ') || 'Name not provided';
@@ -28,7 +30,7 @@ export function Overview() {
   const { demo, user } = useApp();
   const expense = user.role === 'expense_demo';
   return <><PageHeading eyebrow="YOUR WORKSPACE AT A GLANCE" title={expense ? 'Expense overview' : 'Business overview'} description={demo ? 'A little perspective on a growing business. Synthetic January–June 2026 fixtures.' : 'Recorded orders and business totals.'} action={<Badge tone="green">{demo ? 'Synthetic workspace' : 'Read-only access'}</Badge>}/>
-    {demo ? <><div className="stats-grid">{expense ? <><Stat title="Total expenses" value={money(sum(expenses, 'amount'))} icon={PoundSterling} note="All synthetic fixture periods"/><Stat title="June expenses" value={money(sum(expenses.filter(r => r.date.startsWith('2026-06')), 'amount'))} icon={Receipt} note="Synthetic June 2026"/><Stat title="Categories" value="3" icon={Package} note="Synthetic expense groups"/><Stat title="Expense records" value={expenses.length} icon={Receipt} note="Baseline demo fixtures"/></> : <><Stat title="Total revenue" value={money(sum(invoices, 'total'))} icon={PoundSterling} note="Synthetic invoices · GBP"/><Stat title="Total products" value={products.length} icon={Package} note="Complete Online Retail source catalog"/><Stat title="Total customers" value={customers.length} icon={Users} note="Synthetic profiles"/><Stat title="Total invoices" value={invoices.length} icon={Receipt} note="Synthetic sales records"/></>}</div><DemoReports expense={expense}/>{expense ? <section className="panel"><div className="panel-heading"><h2>Recent expenses</h2><Link to="/app/expenses">View expense workspace <ArrowUpRight size={15}/></Link></div>{expenses.slice(0, 3).map(row => <div className="rank-row" key={row.id}><span className="square-icon"><Receipt size={19}/></span><div><strong>{row.title}</strong><small>{row.category} · {row.date}</small></div><strong>{money(row.amount)}</strong></div>)}</section> : <div className="chart-grid"><RecentInvoices/><BestSellers/></div>}</> : <LiveFinance/>}
+    {demo ? <><div className="stats-grid">{expense ? <><Stat title="Total expenses" value={money(sum(expenses, 'amount'))} icon={PoundSterling} note="All synthetic fixture periods"/><Stat title="June expenses" value={money(sum(expenses.filter(r => r.date.startsWith('2026-06')), 'amount'))} icon={Receipt} note="Synthetic June 2026"/><Stat title="Categories" value="3" icon={Package} note="Synthetic expense groups"/><Stat title="Expense records" value={expenses.length} icon={Receipt} note="Baseline demo fixtures"/></> : <><Stat title="Total revenue" value={money(sum(invoices, 'total'))} icon={PoundSterling} note="Synthetic invoices · GBP"/><Stat title="Total products" value={products.length} icon={Package} note="Complete Online Retail source catalog"/><Stat title="Total customers" value={customers.length} icon={Users} note="Synthetic profiles"/><Stat title="Total invoices" value={invoices.length} icon={Receipt} note="Synthetic sales records"/></>}</div><DemoReports expense={expense}/>{expense ? <section className="panel"><div className="panel-heading"><h2>Recent expenses</h2><Link to="/app/expenses">View expense workspace <ArrowUpRight size={15}/></Link></div>{expenses.slice(0, 3).map(row => <div className="rank-row" key={row.id}><span className="square-icon"><Receipt size={19}/></span><div><strong>{row.title}</strong><small>{row.category} · {row.date}</small></div><strong>{money(row.amount)}</strong></div>)}</section> : <div className="chart-grid"><RecentInvoices/><BestSellers/></div>}</> : <>{user.role === 'super_admin' && <OperationsOverview/>}<LiveFinance/></>}
     <section className="insight-strip"><ShieldCheck/><div><strong>A workspace you can trust</strong><p>{demo ? 'This workspace never connects to PostgreSQL. Demo actions are never real transactions.' : 'The API remains the authority for access. Team changes require administrator access.'}</p></div></section></>;
 }
 function RecentInvoices() {
@@ -93,12 +95,24 @@ export function TeamAccounts() {
 }
 
 export function RecordList({ resource, selectedId }) {
-  const { user, demo } = useApp();
+  const { user, demo, api } = useApp();
   const manageProducts = resource === 'products' && user.role === 'super_admin' && !demo;
   const manageCustomers = resource === 'customers' && user.role === 'super_admin' && !demo;
   const [creatingCustomer, setCreatingCustomer] = useState(false);
   const [createdCustomer, setCreatedCustomer] = useState(null);
   const [creatingProduct, setCreatingProduct] = useState(false);
+  const [selectedProducts, setSelectedProducts] = useState([]);
+  const [bulk, setBulk] = useState(false);
+  const [productFeedback, setProductFeedback] = useState('');
+  const [exportError, setExportError] = useState('');
+  const [productRevision, refreshProductSummary] = useState(0);
+  function productSaved(message) {
+    setProductFeedback(message);
+    refreshProductSummary(value => value + 1);
+    setBulk(false);
+    setSelectedProducts([]);
+    state.retry();
+  }
   const [createdProduct, setCreatedProduct] = useState(null);
   const explorer = user.role === 'supervisor';
   const detailPanel = useRef(null);
@@ -110,7 +124,8 @@ export function RecordList({ resource, selectedId }) {
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState({ key: '', reverse: false });
   const [filter, setFilter] = useState('');
-  const state = useResource(resource, { page, search,
+  const [productFilters, setProductFilters] = useState({});
+  const state = useResource(resource, { page, search, ...productFilters,
     catalogStatus: resource === 'products' ? filter : undefined,
     country: resource === 'customers' ? filter : undefined,
     year: resource === 'invoices' ? filter : undefined,
@@ -129,10 +144,20 @@ export function RecordList({ resource, selectedId }) {
     aria-label={`View record ${recordTitle(resource, row)}, ID ${row[key]}`}
     aria-current={String(row[key]) === selectedId ? 'true' : undefined}>View <ArrowUpRight size={14}/></Link>;
   const columns = resource === 'products' ? [
-    { key:'description', label:'Product', sortable:true, render:row => <div className="product-cell"><ProductArt product={row} small index={row.product_id}/><div><strong>{row.description || 'Description not provided'}</strong><small>{row.stock_code}</small></div></div> },
+    ...(manageProducts ? [{ key:'selection', label:'Select', render:row => <input type="checkbox"
+      aria-label={'Select ' + row.stock_code} checked={selectedProducts.includes(row.product_id)}
+      disabled={selectedProducts.length >= 100 && !selectedProducts.includes(row.product_id)}
+      onChange={event => setSelectedProducts(ids => event.target.checked ? [...ids, row.product_id] : ids.filter(id => id !== row.product_id))}/> }] : []),
+    { key:'description', label:'Product', sortable:true, render:row => <div className="product-cell"><ProductArt product={row} small index={row.product_id}/><div><strong>{row.catalog_metadata?.name || row.description || 'Description not provided'}</strong><small>{row.stock_code}</small></div></div> },
     { key:'stock_code', label:'Stock code', sortable:true },
-    { key:'current_price', label:'Price', sortable:true, render:row => money(row.current_price) },
-    { key:'is_active', label:'Catalog status', render:row => <Badge tone={row.is_active ? 'green' : ''}>{row.is_active ? 'Active' : 'Inactive'}</Badge> },
+    { key:'current_price', label:manageProducts ? 'Regular price' : 'Price', sortable:true, render:row => money(row.regular_price ?? row.current_price) },
+    ...(manageProducts ? [
+      { key:'final', label:'Selling price', render:row => <>{money(row.current_price)} {Number(row.regular_price) > Number(row.current_price) && <Badge tone="green">Sale</Badge>} <ProductWarnings row={row}/></> },
+      { key:'category', label:'Category', render:row => row.catalog_metadata?.category || 'Uncategorized' },
+      { key:'stock_quantity', label:'Stock', render:row => row.stock_quantity == null ? 'Unavailable' :
+        `${row.stock_quantity} ? ${row.stock_quantity === 0 ? 'Out of stock' : row.stock_quantity <= (row.catalog_metadata?.low_stock_threshold ?? 5) ? 'Low stock' : 'In stock'}` },
+    ] : []),
+    { key:'is_active', label:'Catalog status', render:row => <Badge tone={row.is_active ? 'green' : ''}>{row.is_active ? (row.stock_quantity === 0 ? 'Out of Stock' : 'Active') : ({draft:'Draft',archived:'Archived'}[row.catalog_metadata?.visibility] || 'Inactive')}</Badge> },
   ] : resource === 'customers' ? [
     { key:'first_name', label:'Customer', sortable:true, render:row => <strong>{names(row)}</strong> },
     { key:'original_customer_id', label:'Source ID', sortable:true },
@@ -155,11 +180,36 @@ export function RecordList({ resource, selectedId }) {
       setCreatedCustomer(row);
       state.retry();
     }}/>}
+    {manageProducts && <><ProductSummary revision={productRevision}/>
+      <form className="table-toolbar" onSubmit={event => {
+        event.preventDefault();
+        setProductFilters(Object.fromEntries(new FormData(event.currentTarget)));
+        setPage(1);
+      }}><label>Category<input name="category" maxLength={100}/></label>
+        <label>Minimum selling price<input name="minPrice" type="number" min="0" step="0.01"/></label>
+        <label>Maximum selling price<input name="maxPrice" type="number" min="0" step="0.01"/></label>
+        <button className="button secondary">Apply product filters</button>
+        <button type="reset" className="text-link" onClick={() => { setProductFilters({}); setPage(1); }}>Clear product filters</button>
+        <button type="button" className="button secondary" onClick={() => { setSelectedProducts([]); setBulk(true); }}>Manage category promotions</button>
+      </form></>}
+    {productFeedback && <p className="success-box" role="status">{productFeedback}</p>}
+    {exportError && <p role="alert">{exportError}</p>}
+    {manageProducts && selectedProducts.length > 0 && <div className="table-toolbar">
+      <strong>{selectedProducts.length} selected</strong><button className="button secondary" onClick={() => setBulk(true)}>Manage selected products</button>
+      <button className="button secondary" onClick={async () => {
+        setExportError('');
+        try { await exportSelectedProducts(api, selectedProducts, rows); }
+        catch { setExportError('Unable to export the selected products.'); }
+      }}>Export selected CSV</button>
+      <button className="text-link" onClick={() => setSelectedProducts([])}>Clear selection</button>
+    </div>}
+    {bulk && <BulkPromotions selected={selectedProducts} close={() => setBulk(false)} onSaved={productSaved}/>}
     {createdProduct && <p className="success-box" role="status">Product created as inactive.{' '}
       <Link to={`/app/products/${createdProduct.product_id}`}>View created product</Link></p>}
     {creatingProduct && <ProductDialog mode="create" onClose={() => setCreatingProduct(false)} onSaved={row => {
       setCreatingProduct(false);
       setCreatedProduct(row);
+      refreshProductSummary(value => value + 1);
       state.retry();
     }}/>}
     <div className={explorer ? 'records-explorer-grid' : undefined}>
@@ -177,7 +227,7 @@ export function RecordList({ resource, selectedId }) {
         {resource === 'products' ? <select aria-label={filterLabel} value={filter} onChange={event => {
           setFilter(event.target.value);
           setPage(1);
-        }}><option value="">All catalog statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select> :
+        }}><option value="">All catalog statuses</option><option value="active">Active</option><option value="inactive">Inactive</option>{manageProducts && <><option value="draft">Draft</option><option value="archived">Archived</option><option value="sale">On sale</option><option value="regular">Without discounts</option><option value="low_stock">Low stock</option><option value="out_of_stock">Out of stock</option></>}</select> :
           <form className="record-filter" onSubmit={event => {
             event.preventDefault();
             setFilter(new FormData(event.currentTarget).get('filter').trim());
@@ -192,7 +242,7 @@ export function RecordList({ resource, selectedId }) {
       </div>
       <p className="table-note">Search, filters and sorting apply to all records.</p>
       <ResourceState state={state}>
-        <DataTable columns={[...columns, { key:'view', label:'Details', render:detail }]} rows={rows}
+        <DataTable columns={[...columns, { key:'view', label:manageProducts ? 'Actions' : 'Details', render:manageProducts ? row => <ProductActions row={row} onSaved={productSaved}/> : detail }]} rows={rows}
           rowKey={key} sort={sort} label={title} setSort={next => { setSort(next); setPage(1); }}/>
         <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>
       </ResourceState>
@@ -259,6 +309,13 @@ function ExplorerDetail({ resource, id }) {
   </ResourceState>;
 }
 
+function ProductWarnings({ row }) {
+  const remaining = Date.parse(row.sale_ends_at) - Date.now();
+  const low = row.stock_quantity > 0 && row.stock_quantity <= (row.catalog_metadata?.low_stock_threshold ?? 5);
+  return <>{low && <Badge tone="amber">Low stock</Badge>}
+    {remaining > 0 && remaining <= 7 * 86400000 && <Badge tone="amber">Promotion ends within 7 days</Badge>}</>;
+}
+
 export function RecordDetail({ resource }) {
   const { id } = useParams();
   const { user, demo } = useApp();
@@ -274,7 +331,8 @@ export function RecordDetail({ resource }) {
     <ResourceState state={state}>{row && <>
       <PageHeading title={recordTitle(resource, row)}
         action={manageProduct ? <div className="button-group">
-          <Link className="button secondary" to="/app/inventory">Manage stock</Link>
+          <Link className="button secondary" to={'/app/inventory?search=' + encodeURIComponent(row.stock_code)}>Manage stock</Link>
+          <button className="button secondary" onClick={() => setDialog('pricing')}>Pricing and audit history</button>
           <button className="button secondary" disabled={row.catalog_revision == null}
             onClick={() => setDialog('edit')}>Edit product</button>
           <button className="button secondary" disabled={row.catalog_revision == null}
@@ -285,7 +343,10 @@ export function RecordDetail({ resource }) {
       {dialog === 'customer' && <CustomerDialog customer={row} onClose={() => { setDialog(null); state.retry(); }}
         onSaved={() => { setDialog(null); setNotice('Customer updated.'); state.retry(); }}/>}
       {manageProduct && row.catalog_revision == null && <p className="notice">Product editing requires the catalog migration.</p>}
-      {dialog && manageProduct && <ProductDialog mode={dialog} product={row} onClose={() => {
+      {dialog === 'pricing' && manageProduct && <PricingDialog id={row.product_id} onClose={() => setDialog(null)} onSaved={message => {
+        setDialog(null); setNotice(message); state.retry();
+      }}/>}
+      {dialog && dialog !== 'pricing' && manageProduct && <ProductDialog mode={dialog} product={row} onClose={() => {
         setDialog(null);
         state.retry();
       }} onSaved={(_, message) => {
@@ -293,6 +354,14 @@ export function RecordDetail({ resource }) {
         setNotice(message);
         state.retry();
       }}/>}
+      {resource === 'products' && <section className="panel">
+        <ProductArt product={row} small/>
+        <dl><dt>Original price</dt><dd>{money(row.regular_price ?? row.current_price)}</dd>
+          <dt>Current selling price</dt><dd>{money(row.current_price)}</dd>
+          {Number(row.regular_price) > Number(row.current_price) && <><dt>Discount</dt><dd>{Math.round((1 - Number(row.current_price) / Number(row.regular_price)) * 100)}%</dd></>}
+          <dt>Available stock</dt><dd>{row.stock_quantity ?? 'Unavailable'}</dd>
+        </dl><ProductWarnings row={row}/>
+      </section>}
       <section className="panel detail-panel"><RecordFields resource={resource} row={row}/></section>
       {resource === 'customers' && !demo && <CustomerHistory key={id} id={id}/>}
     </>}</ResourceState>

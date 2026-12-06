@@ -49,7 +49,26 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
   }
   return {
     readiness: () => request('/ready'),
+    communicationList: (view, params = {}, signal) => {
+      if (!['staff', 'threads', 'notifications'].includes(view)) throw new ApiError(404);
+      const query = new URLSearchParams(params).toString();
+      return request('/communication/' + view + (query ? '?' + query : ''), { signal });
+    },
+    communicationThread: (id, action, { body, page, signal } = {}) => {
+      if (!/^[\da-f-]{36}$/i.test(id)) throw new ApiError(404);
+      const path = '/communication/threads/' + id;
+      if (action === 'list') return request(path + '/messages?page=' + page, { signal });
+      if (action === 'reply') return request(path + '/messages', { method: 'POST', body });
+      if (action === 'read') return request(path + '/read', { method: 'POST' });
+      if (action === 'archive') return request(path, { method: 'PATCH', body });
+      throw new ApiError(404);
+    },
+    createConversation: body => request('/communication/threads', { method: 'POST', body }),
+    markNotificationsRead: event_key => request('/communication/notifications/read', { method: 'POST', body: { event_key } }),
     me: () => request('/auth/me', { notifyOnUnauthorized: false }),
+    activeSessions: signal => request('/auth/sessions', { signal }),
+    securityAudit: signal => request('/auth/security-audit', { signal }),
+    revokeOtherSessions: () => request('/auth/sessions/revoke-others', { method: 'POST' }),
     async login(email, password, rememberMe = false) {
       try {
         return await request('/auth/login', { method: 'POST', body: { email, password, ...(rememberMe ? { remember_me: true } : {}) }, notifyOnUnauthorized: false });
@@ -102,6 +121,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       return request(customerPath(id) + '/history?' + params, { signal });
     },
     createProduct: body => request('/products', { method: 'POST', body }),
+    productSummary: signal => request('/products/summary', { signal }),
+    productPricing: (id, signal) => request(productPath(id) + '/pricing', { signal }),
+    saveProductPricing: (id, body) => request(productPath(id) + '/pricing', { method: 'PUT', body }),
+    bulkProductPricing: body => request('/products/pricing/bulk', { method: 'POST', body }),
     updateProduct: (id, body) => request(productPath(id), { method: 'PATCH', body }),
     setProductStatus: (id, body) => request(productPath(id) + '/status', { method: 'PATCH', body }),
     updateStock: (id, expectedQuantity, stockQuantity) => request(`/inventory/${id}`, {
@@ -109,7 +132,7 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     }),
     lookupAccount: email => request('/auth/accounts/lookup', { method: 'POST', body: { email } }),
     list(resource, { page = 1, search = '', availableOnly = false, lowStock = false,
-      catalogStatus, country, year, orderStatus, status, role, start, end, group, sort, direction, signal } = {}) {
+      catalogStatus, category, minPrice, maxPrice, country, year, orderStatus, status, role, start, end, group, sort, direction, signal } = {}) {
       if (resource === 'finance/report') {
         const dates = new URLSearchParams();
         for (const [key, value] of Object.entries({start, end, group})) if (value) dates.set(key, value);
@@ -121,6 +144,9 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       if (availableOnly) params.set('available_only', 'true');
       if (lowStock) params.set('low_stock', 'true');
       if (catalogStatus) params.set('catalog_status', catalogStatus);
+      if (category) params.set('category', category);
+      if (minPrice !== undefined && minPrice !== '') params.set('min_price', minPrice);
+      if (maxPrice !== undefined && maxPrice !== '') params.set('max_price', maxPrice);
       if (country) params.set('country', country);
       if (year) params.set('year', year);
       if (orderStatus) params.set('status', orderStatus);

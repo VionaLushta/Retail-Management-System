@@ -86,7 +86,17 @@ class FixtureDB:
             ('INSERT INTO PUBLIC.CUSTOMERS ', 'UPDATE PUBLIC.CUSTOMERS '))
         if not (command.startswith('SELECT ') or catalog_write or customer_write):
             raise AssertionError('Fixture accepts SELECT and explicitly enabled mutations only')
+        if command.startswith("SELECT SET_CONFIG("):
+            return self.connection.execute('SELECT 1')
         query = query.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
+        from .pricing import EFFECTIVE_PRICE, PROMOTION_PROJECTION, REGULAR_PRICE
+        query = query.replace(EFFECTIVE_PRICE, 'unit_price')
+        query = query.replace(PROMOTION_PROJECTION, 'unit_price AS regular_price, NULL AS sale_ends_at')
+        query = query.replace(REGULAR_PRICE, 'unit_price')
+        query = query.replace("(to_jsonb(products)->'catalog_metadata'->>'featured')::boolean", 'NULL')
+        query = query.replace("(to_jsonb(products)->'catalog_metadata'->>'low_stock_threshold')::bigint", 'NULL')
+        query = query.replace("to_jsonb(products)->'catalog_metadata'", 'NULL')
+        query = query.replace("(NULL->>'low_stock_threshold')::bigint", 'NULL')
         stock = 'stock_quantity' if self.writable_catalog else 'NULL'
         revision = 'CAST(catalog_revision AS TEXT)' if self.writable_catalog else 'NULL'
         query = query.replace("(to_jsonb(products)->>'stock_quantity')::bigint", stock)

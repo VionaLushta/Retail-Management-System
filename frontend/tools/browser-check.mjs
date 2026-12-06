@@ -4,12 +4,12 @@ import { createServer } from 'vite';
 
 const port = Number(process.env.RETAIL_TEST_PORT || 5174);
 const base = `http://127.0.0.1:${port}`;
-const server = await createServer({
+const server = process.env.RETAIL_TEST_USE_RUNNING_SERVER === '1' ? null : await createServer({
   configLoader: 'runner',
   server: { host: '127.0.0.1', port, strictPort: true },
 });
 const roles = [
-  ['Super Admin', 'super_admin', '/app/overview'],
+  ['Super Admin', 'super_admin', '/admin'],
   ['Read-Only Admin', 'supervisor', '/app/products'],
   ['Logistics Manager', 'logistics_manager', '/logistics-manager'],
   ['Customer', 'customer', '/store'],
@@ -33,7 +33,7 @@ const historyPage = items => ({ items, total: items.length, page: 1, page_size: 
 const syntheticCookie = 'retail_test=session; HttpOnly; SameSite=Strict; Path=/api';
 let browser;
 try {
-  await server.listen();
+  await server?.listen();
   browser = await chromium.launch({
     ...(process.env.RETAIL_TEST_BROWSER
       ? { executablePath: process.env.RETAIL_TEST_BROWSER } : { channel: 'chrome' }),
@@ -43,6 +43,7 @@ try {
   let signedInRole;
   let expectedRole;
   let logins = 0;
+  let conversation;
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -67,6 +68,20 @@ try {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (path === '/api/products/1') return route.fulfill({ json: product });
+    if (path === '/api/products/summary') return route.fulfill({ json: {
+      total: 1, active: 1, inactive: 0, sale: 0, low_stock: 0, out_of_stock: 0,
+    } });
+    if (path === '/api/products/1/pricing') {
+      if (request.method() === 'PUT') {
+        const body = request.postDataJSON();
+        assert.equal(body.promotion.kind, 'percent');
+        assert.equal(body.promotion.value, '20');
+        assert.equal(body.reason, 'Browser promotion check');
+        return route.fulfill({ json: { catalog_revision: '1' } });
+      }
+      return route.fulfill({ json: { product: { unit_price: '2.55', catalog_revision: '0' }, history: [] } });
+    }
+
     if (path === '/api/auth/accounts/lookup' && signedInRole === 'super_admin') {
       return route.fulfill({ json: { ...account('supervisor'), email: request.postDataJSON().email } });
     }
@@ -80,6 +95,27 @@ try {
         address: '1 Test Street', items: [{ ...product, quantity: 2, unit_price: '2.55' }] } });
     }
     if (path === '/api/auth/me') return route.fulfill({ json: account(signedInRole) });
+    if (path === '/api/communication/notifications') return route.fulfill({ json: { unread: 0, items: [] } });
+    if (path === '/api/communication/staff') return route.fulfill({ json: [
+      { user_id: '101', first_name: 'Synthetic', last_name: 'Administrator', role: 'super_admin' },
+    ] });
+    if (path === '/api/communication/threads') {
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        conversation = { id: body.thread_id, subject: body.subject, body: body.body, messageId: body.id };
+        return route.fulfill({ status: 201, json: { id: conversation.id } });
+      }
+      return route.fulfill({ json: conversation ? [{ ...conversation, peer_name: 'Synthetic Administrator',
+        peer_role: 'super_admin', unread: 0 }] : [] });
+    }
+    if (path === '/api/communication/threads/' + conversation?.id + '/messages') {
+      return route.fulfill({ json: [{ id: conversation.messageId, body: conversation.body, sender_id: '100',
+        sender_name: 'Test User', sender_role: signedInRole, created_at: historyOrder.created_at }] });
+    }
+
+    if (path === '/api/auth/sessions' && signedInRole === 'super_admin') return route.fulfill({ json: [
+      { current: true, started_at: historyOrder.created_at, expires_at: historyOrder.created_at },
+    ] });
     if (path === '/api/logistics/overview') return route.fulfill({ json: {
       incoming: { new_orders: 1, awaiting_assignment: 0 },
       counts: { ready: 2 }, payments_by_currency: [{ currency: 'EUR', awaiting: '8.29', collected: '0' }],
@@ -126,6 +162,9 @@ try {
     return route.fulfill({ json: { items: [], total: 0, page: 1, page_size: 12 } });
   });
 
+  await page.goto(base);
+  await page.waitForURL(base + '/login/super-admin');
+  await page.getByRole('heading', { name: 'Super Admin sign in' }).waitFor();
   for (const path of ['/app/overview', '/app/expenses', '/app/invoices']) {
     await page.goto(base + path + '?demo=true');
     await page.waitForURL(base + '/login');
@@ -180,16 +219,51 @@ try {
     await page.getByRole('button', { name: 'Sign in securely' }).click();
     await page.waitForURL(base + home);
     const restored = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/me' && response.ok());
-    if (selected !== title) {
-      await page.getByRole('status').filter({ hasText: `You're signed in as ${title}.` }).waitFor();
-    }
     await page.reload();
     await restored;
+    if (role === 'super_admin') {
+      await page.goto(base);
+      await page.waitForURL(base + '/admin');
+      await page.getByRole('heading', { name: 'Business overview' }).waitFor();
+      await page.setViewportSize({ width: 1440, height: 920 });
+      await page.getByRole('searchbox', { name: 'Search business records' }).fill('85123A');
+      await page.getByRole('region', { name: 'Products' }).getByRole('link', { name: product.description }).click();
+      await page.waitForURL(base + '/app/products/1');
+      await page.goto(base + '/app/products');
+      await page.getByLabel('Actions for 85123A').click();
+      await page.getByRole('button', { name: 'Price and promotion' }).click();
+      await page.getByLabel('Promotion type').selectOption('percent');
+      await page.getByLabel('Discount percent').fill('20');
+      await page.getByText('\u00a32.04', { exact: true }).waitFor();
+      await page.getByLabel('Reason', { exact: true }).fill('Browser promotion check');
+      await page.getByRole('button', { name: 'Save pricing' }).click();
+      await page.getByText('Pricing saved.', { exact: true }).waitFor();
+
+      await page.getByRole('link', { name: 'Account security' }).click();
+      await page.getByRole('rowheader', { name: 'This session' }).waitFor();
+      await page.getByRole('button', { name: 'Use dark mode' }).click();
+      await page.reload();
+      await page.getByRole('button', { name: 'Use light mode' }).click();
+      await page.getByRole('link', { name: 'Logistics', exact: true }).click();
+      await page.waitForURL(base + '/logistics-manager');
+      await page.reload();
+      await page.getByRole('button', { name: 'Account menu' }).getByText('Super Admin').waitFor();
+      await page.getByRole('link', { name: 'Back to Super Admin' }).click();
+      await page.waitForURL(base + '/admin');
+      await page.getByRole('heading', { name: 'Business overview' }).waitFor();
+    }
     if (role === 'supervisor') {
       await page.getByText('Records Explorer', { exact: true }).waitFor();
       await page.locator('.records-profile summary').click();
     }
     if (role === 'logistics_manager') {
+      await page.goto(base);
+      await page.waitForURL(base + '/login/super-admin');
+      await page.getByText(/You.re signed in as Logistics Manager/).waitFor();
+      await page.reload();
+      await page.getByRole('link', { name: 'Continue as Logistics Manager' }).click();
+      await page.waitForURL(base + '/logistics-manager');
+      assert.equal(await page.getByRole('link', { name: 'Back to Super Admin' }).count(), 0);
       const nav = page.getByRole('navigation', { name: 'Logistics workspace' });
       await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
       await page.getByRole('link', { name: '1 New orders' }).waitFor();
@@ -220,8 +294,21 @@ try {
       await page.getByText('Cash on delivery', { exact: true }).last().waitFor();
       await page.getByRole('button', { name: 'Collapse sidebar' }).click();
       await page.getByRole('button', { name: 'Expand sidebar' }).click();
-      await page.getByRole('button', { name: 'Notifications' }).click();
-      await page.getByText('A notification feed requires a connected service.').waitFor();
+      await page.locator('.comm-bell summary').click();
+      await page.getByText('No notifications yet.').waitFor();
+      await page.getByRole('link', { name: 'View notification history' }).click();
+      await page.getByRole('heading', { name: 'Notifications', exact: true }).waitFor();
+      await nav.getByRole('link', { name: 'Messages', exact: true }).click();
+      await page.getByRole('button', { name: 'New conversation' }).click();
+      await page.getByLabel('Recipient').selectOption('101');
+      await page.getByLabel('Subject').fill('Delivery handoff');
+      await page.getByLabel('Message', { exact: true }).fill('Please review this delivery.');
+      await page.getByRole('button', { name: 'Send message' }).click();
+      await page.getByText('Please review this delivery.').waitFor();
+      await page.reload();
+      await page.getByText('Please review this delivery.').waitFor();
+      await page.getByLabel('Search logistics pages').fill('payment');
+      await page.getByLabel('Search logistics pages').press('Enter');
       await page.getByRole('button', { name: 'Account menu' }).click();
       await page.getByRole('link', { name: 'Account settings' }).last().waitFor();
       await page.getByLabel('Search logistics pages').fill('incoming');
@@ -267,8 +354,8 @@ try {
     await page.waitForURL(base + '/login');
     await page.goto(base + home);
     if (role === 'customer') await page.getByRole('link', { name: /85123A/ }).waitFor();
-    else if (role === 'logistics_manager') {
-      await page.waitForURL(base + '/login/logistics-manager');
+    else if (role === 'logistics_manager' || role === 'super_admin') {
+      await page.waitForURL(base + (role === 'super_admin' ? '/login/super-admin' : '/login/logistics-manager'));
       await page.getByRole('link', { name: 'Change role' }).click();
     } else await page.waitForURL(base + '/login');
     console.log(`PASS: ${title} login, reload and logout`);
@@ -276,5 +363,5 @@ try {
   assert.equal(logins, roles.length);
 } finally {
   await browser?.close();
-  await server.close();
+  await server?.close();
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Bell, LockKeyhole, MessageSquare, RefreshCw, UserRound } from 'lucide-react';
+import { ArrowRight, Bell, LockKeyhole, RefreshCw, UserRound } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../../contexts/AppContext';
 import { Activity, CashSummary, Summary } from './Summary';
@@ -19,7 +19,8 @@ export const sections = {
   returns: ['Returns', 'Review returned shipments and their recorded reasons.'],
   reports: ['Reports', 'Explore and export the current logistics summary.'],
   activity: ['Activity Log', 'Review the status history recorded on shipments.'],
-  messages: ['Messages', 'Internal conversations between logistics and administration.'],
+  messages: ['Messages'],
+  notifications: ['Notifications'],
   settings: ['Account Settings', 'Review your profile and manage account security.'],
 };
 
@@ -40,7 +41,7 @@ export default function LogisticsSection({ section }) {
   const { api, user } = useApp();
   const [page, setPage] = useState(1);
   const [params, setParams] = useSearchParams();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => params.get('order') || '');
   const [sort, setSort] = useState('default');
   const [localFilter, setLocalFilter] = useState('');
   const [state, setState] = useState({ loading: true });
@@ -117,7 +118,6 @@ export default function LogisticsSection({ section }) {
       <Panel title="Security"><div className="lg-settings-row"><LockKeyhole size={20}/><Link className="lg-text-link" to="/change-password">Change password <ArrowRight size={15}/></Link></div></Panel>
       <Panel title="Notification preferences"><EmptyState title="Preferences unavailable" icon={Bell}>Staff notification preferences require a backend integration.</EmptyState></Panel>
     </div>}
-    {section === 'messages' && <Panel><EmptyState title="Internal messaging is unavailable" icon={MessageSquare}>A staff conversation service is required for messages and unread counts. Customer delivery notifications use a separate integration.</EmptyState></Panel>}
     {resource && <State state={state} retry={reload}>
       {(section === 'overview' || section === 'reports') && state.data && <Summary summary={state.data} reports={section === 'reports'} api={api} revision={revision}/>}
       {resource === 'couriers' && state.data && <Network data={state.data} section={section} busy={busy} mutate={mutate} query={query} setQuery={setQuery}/>}

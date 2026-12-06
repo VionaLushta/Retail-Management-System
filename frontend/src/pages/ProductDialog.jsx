@@ -52,7 +52,7 @@ export default function ProductDialog({ mode, product, onClose, onSaved }) {
           <label htmlFor={descriptionId}>Description</label>
           <textarea id={descriptionId} name="description" defaultValue={product?.description ?? ''} maxLength={500} required/>
           <label>Current price (GBP)<input name="current_price" type="number" min="0" max="9999999999.99"
-            step="0.01" defaultValue={product?.current_price} required/></label>
+            step="0.01" defaultValue={product?.regular_price ?? product?.current_price} required/></label>
           {mode === 'create' && <p>New products are inactive with zero stock. Set stock in Inventory, then reactivate the product.</p>}
         </>}
         <div className="modal-actions">

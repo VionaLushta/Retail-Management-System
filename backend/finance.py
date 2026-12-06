@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from psycopg.errors import InsufficientPrivilege
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import auth
@@ -83,6 +84,10 @@ def period(start, end, group):
 
 @router.get('/report', response_model=FinanceReport, dependencies=[REPORT_READ, Depends(validate_query)])
 def report(db: DB, start: date | None = None, end: date | None = None, group: Group = 'month'):
+    return read_report(db, start, end, group, allow_writer=True)
+
+
+def read_report(db, start, end, group, *, allow_writer=False):
     first, last = period(start, end, group)
     next_day = last + timedelta(days=1)
     lower = datetime.combine(first, time.min, tzinfo=timezone.utc)
@@ -91,7 +96,16 @@ def report(db: DB, start: date | None = None, end: date | None = None, group: Gr
         (SELECT count(*) FROM public.users WHERE role='customer') AS customer_count,
         (SELECT count(*) FROM public.products) AS product_count,
         has_column_privilege(current_user,'public.customer_orders','status','SELECT')
-            AS cancellation_reporting""").fetchone()
+            AS cancellation_reporting,
+        (SELECT bool_and(has_column_privilege(current_user,'public.customer_orders',field,'SELECT'))
+         FROM unnest(ARRAY['order_id','created_at','total','items']) AS fields(field))
+            AS order_reporting""").fetchone()
+    if not counts.pop('order_reporting', True):
+        if not allow_writer:
+            raise InsufficientPrivilege('Order reporting columns are unavailable.')
+        # Some local profiles grant order history only to the restricted writer.
+        with account_connection() as writer:
+            return read_report(writer, start, end, group)
     cancellation_reporting = counts.pop('cancellation_reporting')
     cancellation_columns = """, count(order_id) FILTER (WHERE status = 'cancelled') AS cancelled_order_count,
         coalesce(sum(total) FILTER (WHERE status = 'cancelled'), 0.00) AS cancelled_order_value""" if cancellation_reporting else ""

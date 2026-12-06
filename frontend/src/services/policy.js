@@ -1,5 +1,5 @@
 export const roles = {
-  super_admin: { title: 'Super Admin', home: '/app/overview', pages: ['overview','products','customers','invoices','users','inventory','orders','expenses','reports'] },
+  super_admin: { title: 'Super Admin', home: '/admin', pages: ['overview','products','customers','invoices','users','inventory','orders','expenses','reports'] },
   supervisor: { title: 'Read-Only Admin', home: '/app/products', pages: ['overview','products','customers','invoices','reports'] },
   expense_demo: { title: 'Expense Manager', home: '/app/overview', pages: ['overview','expenses','reports'] },
   payment_admin: { title: 'Finance workspace', home: '/app/invoices', pages: ['invoices'] },

@@ -218,6 +218,17 @@ test('super admin overview renders synthetic metrics without network',async()=>{
   mount();assert.ok(await screen.findByRole('heading',{name:'Business overview'}));
   assert.ok(screen.getAllByText('DEMO DATA').length);assert.ok(screen.getByRole('link',{name:'Team & access'}));
 });
+test('Super Admin demo exposes shared communication actions without inventing live messages',async()=>{
+  mount('/admin');
+  assert.ok(await screen.findByRole('link',{name:'Communication Center'}));
+  fireEvent.click(screen.getByRole('link',{name:'Notifications'}));
+  assert.ok(await screen.findByRole('heading',{name:'Notifications'}));
+  assert.ok(screen.getByText('This synthetic workspace has no real messages or notification history.'));
+  fireEvent.click(screen.getByRole('link',{name:'Messages'}));
+  assert.ok(await screen.findByRole('heading',{name:'Communication Center'}));
+  assert.ok(screen.getByText('This synthetic workspace has no real messages or notification history.'));
+  assert.equal(screen.queryByRole('button',{name:'Send message'}),null);
+});
 test('read-only admin navigation excludes users and modifications',async()=>{
   await asRole('Read-Only Admin');fireEvent.click(screen.getByRole('link',{name:'Products'}));
   assert.ok(await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER'));
@@ -644,6 +655,7 @@ test('successful real login redirects to role home and logout clears the UI sess
   fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'sample@example.invalid'}});
   fireEvent.change(screen.getByLabelText('Password'),{target:{value:'synthetic'}});
   fireEvent.click(screen.getByRole('button',{name:'Sign in securely'}));
+  fireEvent.click(await screen.findByRole('link',{name:'Continue as Finance workspace'}));
   await screen.findByRole('heading',{name:'Invoices'});
   assert.equal(screen.queryByRole('link',{name:'Expenses'}),null);
   fireEvent.click(screen.getByRole('button',{name:'Sign out'}));
@@ -655,6 +667,25 @@ test('a live 401 during record loading revokes the frontend session',async()=>{
   mount('/app/products',false,apiFactory);
   await screen.findByRole('heading',{name:'Choose your role'});
   assert.equal(screen.queryByRole('navigation',{name:'Workspace navigation'}),null);
+});
+test('logistics credentials at Super Admin sign-in require an explicit workspace choice', async () => {
+  let logoutCalls = 0;
+  const apiFactory = () => ({
+    me: async () => { throw new ApiError(401); },
+    readiness: async () => {},
+    login: async () => ({ ...demoUser('super_admin'), role: 'logistics_manager' }),
+    logout: async () => { logoutCalls++; },
+  });
+  mount('/admin', false, apiFactory);
+  await screen.findByRole('heading', { name: 'Super Admin sign in' });
+  fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'sample@example.invalid' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'synthetic' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in securely' }));
+  await screen.findByRole('link', { name: 'Continue as Logistics Manager' });
+  assert.equal(screen.queryByRole('navigation', { name: 'Logistics workspace' }), null);
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+  await screen.findByRole('button', { name: 'Sign in securely' });
+  assert.equal(logoutCalls, 1);
 });
 test('product search and numeric sorting work in demo without writes',async()=>{
   mount('/app/products');await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');

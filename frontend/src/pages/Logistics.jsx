@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Activity, Bell, ChevronDown, ChevronsLeft, ChevronsRight, CircleDollarSign, ClipboardList, LayoutDashboard, LogOut, Map, MapPin, Menu, MessageSquare, Package, RotateCcw, Search, Settings, Truck, TriangleAlert, X, ChartNoAxesCombined } from 'lucide-react';
+import { Activity, ArrowLeft, Bell, ChevronDown, ChevronsLeft, ChevronsRight, CircleDollarSign, ClipboardList, LayoutDashboard, LogOut, Map, MapPin, Menu, MessageSquare, Package, RotateCcw, Search, Settings, Truck, TriangleAlert, X, ChartNoAxesCombined } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import CommunicationCenter, { NotificationBell, NotificationCenter } from '../components/Communication';
 import LogisticsSection, { sections } from './logistics/Workspace';
 import './logistics/workspace.css';
 
@@ -9,13 +10,13 @@ const groups = [
   ['Operations', [['overview', 'Overview', LayoutDashboard], ['orders', 'Incoming Orders', ClipboardList], ['shipments', 'All Shipments', Package], ['map', 'Delivery Map', Map]]],
   ['Network', [['couriers', 'Courier Companies', Truck], ['zones', 'Coverage Zones', MapPin]]],
   ['Management', [['payments', 'Payment Collection', CircleDollarSign], ['failed', 'Failed Deliveries', TriangleAlert], ['returns', 'Returns', RotateCcw], ['reports', 'Reports', ChartNoAxesCombined], ['activity', 'Activity Log', Activity]]],
-  ['Workspace', [['messages', 'Messages', MessageSquare], ['settings', 'Account Settings', Settings]]],
+  ['Workspace', [['messages', 'Messages', MessageSquare], ['notifications', 'Notifications', Bell], ['settings', 'Account Settings', Settings]]],
 ];
 
 const route = id => id === 'overview' ? '/logistics-manager' : '/logistics-manager/' + id;
 
 export function LogisticsLayout() {
-  const { user, loading, logout } = useApp();
+  const { user, loading, logout, demo } = useApp();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(false);
@@ -26,7 +27,7 @@ export function LogisticsLayout() {
   useEffect(() => { setPopup(''); setMobile(false); setSearch(''); }, [pathname]);
   if (loading) return <p className="loading" role="status">Checking your session…</p>;
   if (!user) return <Navigate to="/login/logistics-manager" replace/>;
-  if (!['logistics_manager', 'super_admin'].includes(user.role)) return <Navigate to="/unauthorized" replace/>;
+  if (demo || !['logistics_manager', 'super_admin'].includes(user.role)) return <Navigate to="/unauthorized" replace/>;
   const name = [user.first_name, user.last_name].filter(Boolean).join(' ');
   const initials = [user.first_name, user.last_name].map(part => part?.[0]).join('');
   const matches = Object.entries(sections).filter(([, [label]]) => label.toLowerCase().includes(search.trim().toLowerCase()));
@@ -51,15 +52,14 @@ export function LogisticsLayout() {
         </form>
         {popup === 'search' && <div className="lg-popover lg-search-results">{matches.length ? matches.map(([id, [title]]) => <Link key={id} to={route(id)} onClick={() => setPopup('')}>{title}</Link>) : <p>No matching pages.</p>}</div>}</div>
         <div className="lg-tools">
-          <Link className="lg-icon" to={route('messages')} aria-label="Messages"><MessageSquare size={19}/></Link>
-          <div className="lg-pop-anchor"><button className="lg-icon" aria-label="Notifications" aria-expanded={popup === 'notifications'} onClick={() => toggle('notifications')}><Bell size={19}/></button>
-          {popup === 'notifications' && <div className="lg-popover"><strong>Notifications</strong><p>A notification feed requires a connected service.</p><Link to={route('activity')}>View shipment activity</Link></div>}</div>
+          <NotificationBell/>
           <div className="lg-pop-anchor"><button className="lg-profile" aria-label="Account menu" aria-expanded={popup === 'account'} onClick={() => toggle('account')}><span className="lg-avatar">{initials}</span><span className="lg-profile-name">{name}<small>{user.role === 'super_admin' ? 'Super Admin' : 'Logistics Manager'}</small></span><ChevronDown size={15}/></button>
-          {popup === 'account' && <div className="lg-popover"><Link to={route('settings')}>Account settings</Link>{user.role === 'super_admin' && <Link to="/app/overview">Admin workspace</Link>}<button onClick={async () => {
+          {popup === 'account' && <div className="lg-popover"><Link to={route('settings')}>Account settings</Link><button onClick={async () => {
             try { await logout(); navigate('/login', { replace: true }); } catch { setError('Unable to sign out. Try again.'); }
           }}><LogOut size={16}/> Sign out</button>{error && <p role="alert">{error}</p>}</div>}</div>
         </div>
       </header>
+      {user.role === 'super_admin' && <div className="lg-workspace-return"><Link className="lg-button secondary" to="/admin"><ArrowLeft size={16}/> Back to Super Admin</Link></div>}
       <main id="main-content" className="lg-main" tabIndex={-1}><Outlet/></main>
     </div>
   </div>;
@@ -67,6 +67,8 @@ export function LogisticsLayout() {
 
 export function LogisticsPage() {
   const { section = 'overview' } = useParams();
+  if (section === 'messages') return <CommunicationCenter/>;
+  if (section === 'notifications') return <NotificationCenter/>;
   if (!Object.hasOwn(sections, section)) return <Navigate to={route('overview')} replace/>;
   return <LogisticsSection key={section} section={section}/>;
 }

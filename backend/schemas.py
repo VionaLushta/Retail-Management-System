@@ -14,6 +14,10 @@ class Product(BaseModel):
 
 
 class ProductDetail(Product):
+    stock_quantity: int | None = None
+    regular_price: Decimal | None = None
+    sale_ends_at: datetime | None = None
+    catalog_metadata: dict | None = None
     catalog_revision: str | None = None
 
 
@@ -46,6 +50,9 @@ class ProductStatus(ProductRevision):
 
 
 class StockProduct(Product):
+    catalog_metadata: dict | None = None
+    regular_price: Decimal | None = None
+    sale_ends_at: datetime | None = None
     stock_quantity: int | None = None
 
 

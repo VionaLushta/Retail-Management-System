@@ -1,16 +1,17 @@
-import json
+﻿import json
 from decimal import Decimal
 from pathlib import Path as FilePath
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from psycopg import Connection, sql
-from psycopg.errors import UndefinedColumn, UniqueViolation
+from psycopg.errors import CheckViolation, UndefinedColumn, UniqueViolation
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import auth
 from .account_database import account_connection
 from .database import get_connection
+from .pricing import EFFECTIVE_PRICE, PROMOTION_PROJECTION, REGULAR_PRICE, audit_context
 from .schemas import (AuthUser, Customer, Invoice, InvoiceDetail, Page, Product,
                       ProductDetail, ProductEdit, ProductInput, ProductStatus, StockProduct,
                       CustomerCreate, CustomerDetail, CustomerEdit, CustomerHistory)
@@ -23,7 +24,7 @@ def validate_query(request: Request):
     if request.url.path == '/api/inventory':
         allowed.update({'low_stock', 'sort', 'direction'})
     allowed.update({
-        '/api/products': {'catalog_status', 'status', 'sort', 'direction'},
+        '/api/products': {'catalog_status', 'status', 'sort', 'direction', 'category', 'min_price', 'max_price'},
         '/api/customers': {'country', 'sort', 'direction'},
         '/api/auth/accounts': {'sort', 'direction', 'status', 'role'},
         '/api/finance/report': {'start', 'end', 'group'},
@@ -53,10 +54,12 @@ PRODUCT_SORT = Literal['description', 'stock_code', 'current_price']
 CUSTOMER_SORT = Literal['first_name', 'original_customer_id', 'country']
 INVOICE_SORT = Literal['invoice_no', 'invoice_date', 'total']
 STATUS = Literal['all', 'active', 'inactive']
+
 PRODUCT_COLUMNS = 'product_id,stock_code,description,unit_price AS current_price,is_active'
 STOCK_VALUE = "(to_jsonb(products)->>'stock_quantity')::bigint"
 STOCK_PRODUCT_COLUMNS = PRODUCT_COLUMNS + f', {STOCK_VALUE} AS stock_quantity'
-PRODUCT_MUTATION_COLUMNS = PRODUCT_COLUMNS + ', catalog_revision::text AS catalog_revision'
+CATALOG_PRODUCT_COLUMNS = STOCK_PRODUCT_COLUMNS.replace('unit_price AS current_price', f'({EFFECTIVE_PRICE}) AS current_price') + ', ' + PROMOTION_PROJECTION + ", to_jsonb(products)->'catalog_metadata' AS catalog_metadata"
+PRODUCT_MUTATION_COLUMNS = CATALOG_PRODUCT_COLUMNS + ', catalog_revision::text AS catalog_revision'
 CATALOG_AVAILABLE = ("is_active AND unit_price > 0 AND stock_code NOT IN ('D', 'POST')"
                      f" AND coalesce({STOCK_VALUE}, 1) > 0")
 CUSTOMER_COLUMNS = 'customer_id,source_customer_id AS original_customer_id,first_name,last_name,email,phone,country'
@@ -118,6 +121,7 @@ def listing(db, table, columns, search_columns, search, page, page_size, *, imag
     query += sql.SQL(' ORDER BY ')
     if images_first:
         condition, match_params = image_match(IMAGE_MATCHES)
+        query += sql.SQL("coalesce((to_jsonb(products)->'catalog_metadata'->>'featured')::boolean,false) DESC, ")
         query += sql.SQL('coalesce({}, false) DESC, ').format(condition)
         params.extend(match_params)
     if sort_expression is not None:
@@ -142,23 +146,55 @@ def team_accounts(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH =
                    sort_expression=sql.Identifier(sort) if sort else None, direction=direction)
 
 
-@router.get('/products', response_model=Page[Product], dependencies=[PRODUCT_READ],
+@router.get('/products', response_model=Page[StockProduct], dependencies=[PRODUCT_READ],
             description='Read products. Requires super_admin or supervisor; payment_admin is denied.')
 def products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
-             catalog_status: Literal['active', 'inactive'] | None = None,
-             status: STATUS = 'all', sort: PRODUCT_SORT | None = None, direction: DIRECTION = 'asc'):
+             catalog_status: Literal['active', 'inactive', 'draft', 'archived', 'sale', 'regular', 'low_stock', 'out_of_stock'] | None = None,
+             status: STATUS = 'all', sort: PRODUCT_SORT | None = None, direction: DIRECTION = 'asc',
+             category: Annotated[str | None, Query(max_length=100)] = None,
+             min_price: Annotated[Decimal | None, Query(ge=0, max_digits=12, decimal_places=2)] = None,
+             max_price: Annotated[Decimal | None, Query(ge=0, max_digits=12, decimal_places=2)] = None):
     catalog_status = catalog_status or (status if status != 'all' else None)
-    conditions = [('is_active=%s', catalog_status == 'active')] if catalog_status else ()
-    ordering = sql.Identifier(sort) if sort else None
-    return listing(db, 'products', PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size,
+    metadata = "(to_jsonb(products)->'catalog_metadata')"
+    conditions = {
+        'draft': [(f"{metadata}->>'visibility'=%s AND NOT is_active", 'draft')],
+        'archived': [(f"{metadata}->>'visibility'=%s AND NOT is_active", 'archived')],
+        'active': [('is_active=%s', True)], 'inactive': [('is_active=%s', False)],
+        'sale': [(f'(({EFFECTIVE_PRICE}) < ({REGULAR_PRICE}))=%s', True)],
+        'regular': [(f'(({EFFECTIVE_PRICE}) < ({REGULAR_PRICE}))=%s', False)],
+        'low_stock': [(f"{STOCK_VALUE} BETWEEN 1 AND coalesce(({metadata}->>'low_stock_threshold')::bigint,%s)", 5)],
+        'out_of_stock': [(f'{STOCK_VALUE}=%s', 0)],
+    }.get(catalog_status, [])
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(422, 'Minimum price exceeds maximum price.')
+    if category:
+        conditions.append((f"lower({metadata}->>'category')=lower(%s)", category.strip()))
+    if min_price is not None:
+        conditions.append((f'({EFFECTIVE_PRICE}) >= %s', min_price))
+    if max_price is not None:
+        conditions.append((f'({EFFECTIVE_PRICE}) <= %s', max_price))
+    ordering = sql.Identifier('regular_price' if sort == 'current_price' else sort) if sort else None
+    return listing(db, 'products', CATALOG_PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size,
                    conditions=conditions, sort_expression=ordering, direction=direction)
+
+
+@router.get('/products/summary', dependencies=[SUPER_ADMIN])
+def product_summary(db: DB):
+    return db.execute(f"""SELECT count(*) AS total,
+        count(*) FILTER (WHERE is_active) AS active,
+        count(*) FILTER (WHERE NOT is_active) AS inactive,
+        count(*) FILTER (WHERE is_active AND ({EFFECTIVE_PRICE}) < ({REGULAR_PRICE})) AS sale,
+        count(*) FILTER (WHERE {STOCK_VALUE} BETWEEN 1 AND
+            coalesce((to_jsonb(products)->'catalog_metadata'->>'low_stock_threshold')::bigint,5)) AS low_stock,
+        count(*) FILTER (WHERE {STOCK_VALUE}=0) AS out_of_stock
+        FROM public.products""").fetchone()
 
 
 @router.get('/products/{product_id}', response_model=ProductDetail, response_model_exclude_unset=True,
             dependencies=[PRODUCT_READ],
             description='Read one product. Requires super_admin or supervisor; payment_admin is denied.')
 def product(product_id: ID, db: DB):
-    row = db.execute('SELECT ' + PRODUCT_COLUMNS +
+    row = db.execute('SELECT ' + CATALOG_PRODUCT_COLUMNS +
                      ", to_jsonb(products)->>'catalog_revision' AS catalog_revision"
                      ' FROM public.products WHERE product_id=%s', (product_id,)).fetchone()
     if row is None:
@@ -170,9 +206,10 @@ def product(product_id: ID, db: DB):
 
 @router.post('/products', response_model=ProductDetail, status_code=201,
              dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
-def create_product(payload: ProductInput):
+def create_product(payload: ProductInput, actor=Depends(auth.get_current_user)):
     try:
         with account_connection() as db:
+            audit_context(db, actor['user_id'], 'Created product')
             return db.execute('INSERT INTO public.products (stock_code, description, unit_price)'
                               ' VALUES (%s, %s, %s) RETURNING ' + PRODUCT_MUTATION_COLUMNS,
                               (payload.stock_code, payload.description, payload.current_price)).fetchone()
@@ -182,8 +219,9 @@ def create_product(payload: ProductInput):
         raise HTTPException(409, 'Stock code already exists.') from exc
 
 
-def update_product_row(product_id, expected_revision, assignments, values):
+def update_product_row(product_id, expected_revision, assignments, values, actor, reason):
     with account_connection() as db:
+        audit_context(db, actor, reason)
         row = db.execute('UPDATE public.products SET ' + assignments +
                          ', catalog_revision=catalog_revision+1'
                          ' WHERE product_id=%s AND catalog_revision::text=%s RETURNING ' +
@@ -198,35 +236,38 @@ def update_product_row(product_id, expected_revision, assignments, values):
 
 @router.patch('/products/{product_id}', response_model=ProductDetail,
               dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
-def edit_product(product_id: ID, payload: ProductEdit):
+def edit_product(product_id: ID, payload: ProductEdit, actor=Depends(auth.get_current_user)):
     try:
         return update_product_row(product_id, payload.expected_revision,
                                   'stock_code=%s, description=%s, unit_price=%s',
-                                  (payload.stock_code, payload.description, payload.current_price))
+                                  (payload.stock_code, payload.description, payload.current_price), actor['user_id'], 'Edited product')
+    except CheckViolation as exc:
+        if exc.diag.constraint_name != 'products_valid_promotion':
+            raise
+        raise HTTPException(422, 'Update or remove the promotion before changing this price.') from exc
     except UniqueViolation as exc:
         if exc.diag.constraint_name != 'products_stock_code_key':
             raise
         raise HTTPException(409, 'Stock code already exists.') from exc
 
-
 @router.patch('/products/{product_id}/status', response_model=ProductDetail,
               dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
-def set_product_status(product_id: ID, payload: ProductStatus):
-    return update_product_row(product_id, payload.expected_revision, 'is_active=%s', (payload.is_active,))
+def set_product_status(product_id: ID, payload: ProductStatus, actor=Depends(auth.get_current_user)):
+    return update_product_row(product_id, payload.expected_revision, 'is_active=%s', (payload.is_active,), actor['user_id'], 'Changed catalog status')
 
 
 @router.get('/catalog/products', response_model=Page[StockProduct], dependencies=[CATALOG_READ],
             description='Authenticated read-only catalog with stock when inventory tracking is configured.')
 def catalog_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
                      available_only: bool = False):
-    return listing(db, 'products', STOCK_PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size,
+    return listing(db, 'products', CATALOG_PRODUCT_COLUMNS, ('stock_code', 'description'), search, page, page_size,
                    images_first=True, available_only=True)
 
 
 @router.get('/catalog/products/{product_id}', response_model=StockProduct, dependencies=[CATALOG_READ],
             description='Read one catalog product. Does not expose customer, invoice or credential data.')
 def catalog_product(product_id: ID, db: DB):
-    row = db.execute('SELECT ' + STOCK_PRODUCT_COLUMNS +
+    row = db.execute('SELECT ' + CATALOG_PRODUCT_COLUMNS +
                      ' FROM public.products WHERE product_id=%s AND ' + CATALOG_AVAILABLE,
                      (product_id,)).fetchone()
     if row is None:
@@ -266,9 +307,10 @@ def inventory(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = Non
 
 @router.patch('/inventory/{product_id}', response_model=StockLevel,
               dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
-def adjust_stock(product_id: ID, adjustment: StockAdjustment):
+def adjust_stock(product_id: ID, adjustment: StockAdjustment, actor=Depends(auth.get_current_user)):
     try:
         with account_connection() as db:
+            audit_context(db, actor['user_id'], 'Adjusted stock')
             row = db.execute('''UPDATE public.products SET stock_quantity=%s
                 WHERE product_id=%s AND stock_quantity=%s RETURNING stock_quantity''',
                 (adjustment.stock_quantity, product_id, adjustment.expected_quantity)).fetchone()
