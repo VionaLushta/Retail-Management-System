@@ -1,0 +1,29 @@
+.invoice-filters { display:flex; flex-wrap:wrap; gap:1rem; align-items:end; margin-bottom:1rem; }
+.invoice-filters label { display:grid; gap:.35rem; }
+.invoice-scroll { overflow-x:auto; }
+.invoice-table { width:100%; border-collapse:collapse; }
+.invoice-table th, .invoice-table td { padding:.7rem; text-align:left; border-bottom:1px solid #dce5d8; }
+.invoice-actions { display:flex; flex-wrap:wrap; gap:.8rem; align-items:center; margin-bottom:1.2rem; }
+.invoice-actions a { margin-right:auto; }
+.invoice-sheet { max-width:210mm; margin:0 auto; padding:clamp(1rem,5vw,16mm); background:white; color:#254546;
+  border:1px solid #dce5d8; border-radius:12px; }
+.invoice-heading { border-bottom:2px solid #758e68; padding-bottom:1rem; margin-bottom:1.25rem; }
+.invoice-heading h1 { overflow-wrap:anywhere; margin:1.1rem 0 0; }
+.invoice-heading .brand { display:flex; align-items:center; gap:0; }
+.invoice-heading .brand-mark { margin-right:.4rem; }
+.invoice-meta { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:1rem; margin-bottom:1.5rem; }
+.invoice-meta dt, .invoice-footnote { color:#59726b; }
+.invoice-meta dd { margin:.25rem 0 0; font-weight:600; }
+.invoice-billing { margin-bottom:1.5rem; }
+.invoice-billing h2 { font-size:1rem; margin-bottom:.4rem; }
+.invoice-lines th:not(:first-child), .invoice-lines td:not(:first-child) { text-align:right; white-space:nowrap; }
+.invoice-total { display:flex; justify-content:flex-end; gap:1.2rem; margin:1.2rem 0; font-size:1.15rem; }
+@page invoice { size:A4; margin:14mm; }
+@media print {
+  body:has(.invoice-sheet) :not(.invoice-sheet, .invoice-sheet *, :has(.invoice-sheet)) { display:none !important; }
+  body:has(.invoice-sheet) :has(.invoice-sheet) { display:block; margin:0; padding:0; min-height:0; overflow:visible; }
+  body .invoice-sheet { page:invoice; width:100%; max-width:none; border:0; padding:0; }
+  .invoice-sheet .invoice-scroll { overflow:visible; }
+  .invoice-table thead { display:table-header-group; }
+  .invoice-sheet tr, .invoice-total { break-inside:avoid; }
+}

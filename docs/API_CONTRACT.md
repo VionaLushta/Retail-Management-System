@@ -340,3 +340,21 @@ provisioning or migrations are enabled; the provisioning version gate remains
 180006. Offline tests do not establish live connectivity or prove current Windows
 DPAPI/NTFS/certificate/grant behavior. A separately authorized live local startup
 of the new path is still required.
+
+## Invoice documents
+
+The staff routes are `/api/invoice-documents` and `/api/invoice-documents/{invoice_id}`.
+Customer routes use `/api/my/invoice-documents` and resolve ownership from the
+authenticated account. An invoice outside that account returns 404. Staff
+filters operate before pagination and Payment Admin receives no billing identity.
+
+The document uses invoice lines and snapshots from migration 011. For imported
+historical invoices, stored quantities and prices are used and missing order
+status remains unavailable. A linked cash delivery is shown as collected only
+when logistics has recorded collection. Card and unverifiable payments are
+unconfirmed. The browser generates A4 PDF and print output from the same
+authorized document fields.
+
+The isolated Neon branch currently verifies GBP. EUR formatting uses the same
+document model, but the optional Kosovo checkout migration has not been applied
+for the live EUR test.

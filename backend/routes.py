@@ -29,6 +29,8 @@ def validate_query(request: Request):
         '/api/finance/report': {'start', 'end', 'group'},
         '/api/finance/expenses': {'status'},
         '/api/invoices': {'year', 'sort', 'direction'},
+        '/api/invoice-documents': {'start', 'end', 'order_status', 'order_id', 'sort', 'direction'},
+        '/api/my/invoice-documents': {'order_id'},
     }.get(request.url.path, ()))
     if request.url.path.endswith('/history') and request.url.path.startswith('/api/customers/'):
         allowed.update({'order_page', 'invoice_page', 'page_size'})

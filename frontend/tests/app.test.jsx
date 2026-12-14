@@ -459,7 +459,7 @@ test('customer order history opens a real receipt and displays the saved price',
   fireEvent.click(await screen.findByRole('link', {name:'Order #88'}));
   await screen.findByText('Saved historical lamp');
   assert.ok(screen.getByText('£4.00'));
-  assert.ok(screen.getByText(/Payment has not been confirmed/));
+  assert.ok(screen.getByRole('link',{name:'View invoice'}));
 });
 test('real customer catalog uses only the dedicated read-only catalog and API prices',async()=>{
   const resources=[];
@@ -472,11 +472,22 @@ test('real customer catalog uses only the dedicated read-only catalog and API pr
   assert.ok(screen.getByText('\u00a37.77'));
   assert.equal(screen.queryByText('\u00a32.55'),null);
 });
-test('real customer invoices use own-invoice endpoint only',async()=>{
-  const resources=[];
-  const apiFactory=()=>({me:async()=>demoUser('customer'),list:async resource=>{resources.push(resource);return {items:[],total:0,page:1,page_size:12};}});
-  mount('/store/invoices',false,apiFactory);
-  assert.ok(await screen.findByText('No linked invoices'));assert.deepEqual(resources,['my/invoices']);
+test('customer invoice detail uses the scoped endpoint and displays historical GBP values',async()=>{
+  const calls=[];
+  const invoice={invoice_id:10,invoice_no:'RMS-ORDER-70',order_id:'70',invoice_date:'2026-12-01T11:00:00',
+    order_status:'cancelled',payment_status:'unconfirmed',currency:'GBP',total:'2.50',
+    billing:{name:'Synthetic Customer'},items:[{invoice_item_id:1,stock_code:'TEST',
+      description:'Historical product',quantity:1,unit_price:'2.50',line_total:'2.50'}]};
+  const apiFactory=()=>({me:async()=>demoUser('customer'),
+    list:async(resource,options)=>{calls.push([resource,options.orderId]);return {items:[invoice],total:1};},
+    detail:async(resource,id)=>{calls.push([resource,id]);return invoice;}});
+  mount('/store/invoices?order=70',false,apiFactory);
+  fireEvent.click(await screen.findByRole('link',{name:'View invoice'}));
+  await screen.findByRole('heading',{name:'Invoice RMS-ORDER-70'});
+  assert.ok(screen.getByText(/Historical product/));
+  assert.ok(screen.getByText('Payment unconfirmed'));
+  assert.ok(screen.getByRole('button',{name:'Download PDF'}));
+  assert.deepEqual(calls,[['my/invoice-documents','70'],['my/invoice-documents','10']]);
 });
 test('direct restricted route denies read-only user without requesting users',async()=>{
   const apiFactory=()=>({me:async()=>demoUser('supervisor'),list:async()=>assert.fail('Forbidden list')});

@@ -44,7 +44,7 @@ export function OrderDetails() {
         <PageHeading title={`Order #${order.order_id}`} description={formatDate(order.created_at)}/>
         <section className="panel">
           <h2>Order confirmation and receipt</h2>
-          <p><Badge>{order.status || "Recorded"}</Badge> {paymentLabel(order.payment_method)}. Payment has not been confirmed.</p>
+          <p><Badge>{order.status || "Recorded"}</Badge> {paymentLabel(order.payment_method)}</p>
           <div className="table-scroll"><table>
             <thead><tr><th scope="col">Product</th><th scope="col">Quantity</th>
               <th scope="col">Unit price</th><th scope="col">Line total</th></tr></thead>
@@ -54,6 +54,7 @@ export function OrderDetails() {
             </tr>)}</tbody>
           </table></div>
           <p><strong>Total {money(order.total)}</strong></p>
+          <p><Link to={'/store/invoices?order=' + order.order_id}>View invoice</Link></p>
         </section>
       </>}</ResourceState>}
   </section>;

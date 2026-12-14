@@ -11,7 +11,8 @@ import AccountForm from '../pages/AccountForms';
 import Inventory from '../pages/Inventory';
 import ChangeAccountRole from '../pages/ChangeAccountRole';
 import { Overview, RecordList, RecordDetail, TeamAccounts, Reports } from '../pages/AdminPages';
-import { StoreHome, Catalog, StoreProduct, Cart, Checkout, Account, Orders, OrderDetails, StaffOrders, Invoices } from '../pages/StorePages';
+import { StoreHome, Catalog, StoreProduct, Cart, Checkout, Account, Orders, OrderDetails, StaffOrders } from '../pages/StorePages';
+import InvoiceDocuments from '../pages/InvoiceDocuments';
 import { OrderHistory, OrderDetails as ReceiptDetails } from '../pages/OrderHistory';
 import { LogisticsLayout, LogisticsPage } from '../pages/Logistics';
 import { Empty } from '../components/UI';
@@ -63,15 +64,16 @@ export default function AppRoutes() {
       <Route path="users" element={<Access page="users"><TeamAccounts/></Access>}/>
       <Route path="users/create" element={<Access page="users" liveOnly><AccountForm key="staff" mode="staff"/></Access>}/>
       <Route path="users/change-role" element={<Access page="users" liveOnly><ChangeAccountRole/></Access>}/>
-      {['products','customers','invoices'].map(resource => <Route key={resource} path={`${resource}/:id?`}
+      {['products','customers'].map(resource => <Route key={resource} path={`${resource}/:id?`}
         element={<Access page={resource}><RecordRoute key={resource} resource={resource}/></Access>}/>)}
+      <Route path="invoices/:id?" element={<Access page="invoices">{demo ? <RecordRoute resource="invoices"/> : <InvoiceDocuments/>}</Access>}/>
       <Route path="inventory" element={<Access page="inventory" liveOnly><Inventory/></Access>}/>
       <Route path="orders" element={<Access page="orders" liveOnly><StaffOrders/></Access>}/>
       <Route path="orders/:id" element={<Access page="orders" liveOnly><OrderDetails staff/></Access>}/>
 <Route path="reports" element={<Access page="reports"><Reports/></Access>}/><Route path="expenses" element={<Access page="expenses"><Expenses/></Access>}/>
     </Route>
     <Route path="/store" element={<StorefrontAccess/>}>
-      <Route index element={<StoreHome/>}/><Route path="catalog" element={<Catalog/>}/><Route path="products/:id" element={<StoreProduct/>}/><Route path="cart" element={<Cart/>}/><Route path="checkout" element={<RequireSession store><Checkout/></RequireSession>}/><Route path="account" element={<RequireSession store><Account/></RequireSession>}/><Route path="orders" element={<RequireSession store><Orders/></RequireSession>}/><Route path="orders/:id" element={<RequireSession store><OrderDetails/></RequireSession>}/><Route path="invoices" element={<RequireSession store><Invoices/></RequireSession>}/>
+      <Route index element={<StoreHome/>}/><Route path="catalog" element={<Catalog/>}/><Route path="products/:id" element={<StoreProduct/>}/><Route path="cart" element={<Cart/>}/><Route path="checkout" element={<RequireSession store><Checkout/></RequireSession>}/><Route path="account" element={<RequireSession store><Account/></RequireSession>}/><Route path="orders" element={<RequireSession store><Orders/></RequireSession>}/><Route path="orders/:id" element={<RequireSession store><OrderDetails/></RequireSession>}/><Route path="invoices/:id?" element={<RequireSession store><InvoiceDocuments own/></RequireSession> }/>
       <Route path="order-history" element={<RequireSession store><OrderHistory/></RequireSession>}/><Route path="order-history/:id" element={<RequireSession store><ReceiptDetails/></RequireSession>}/>
     </Route>
     <Route path="/unauthorized" element={<main id="main-content" className="standalone"><Empty title="This space is not available to your account">The server remains the authority for permissions.<p><Link to="/" className="button primary">Back to my workspace</Link></p></Empty></main>}/>

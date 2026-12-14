@@ -109,13 +109,13 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     }),
     lookupAccount: email => request('/auth/accounts/lookup', { method: 'POST', body: { email } }),
     list(resource, { page = 1, search = '', availableOnly = false, lowStock = false,
-      catalogStatus, country, year, orderStatus, status, role, start, end, group, sort, direction, signal } = {}) {
+      catalogStatus, country, year, orderStatus, status, role, start, end, group, sort, direction, orderId, signal } = {}) {
       if (resource === 'finance/report') {
         const dates = new URLSearchParams();
         for (const [key, value] of Object.entries({start, end, group})) if (value) dates.set(key, value);
         return request(`/finance/report?${dates}`, { signal });
       }
-      if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','staff/orders','users','finance/expenses','inventory'].includes(resource)) throw new ApiError(404);
+      if (!['products','catalog/products','public/products','customers','invoices','invoice-documents','my/invoice-documents','my/invoices','my/orders','staff/orders','users','finance/expenses','inventory'].includes(resource)) throw new ApiError(404);
       const params = new URLSearchParams({ page: String(page), page_size: '12' });
       if (search) params.set('search', search);
       if (availableOnly) params.set('available_only', 'true');
@@ -123,7 +123,12 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       if (catalogStatus) params.set('catalog_status', catalogStatus);
       if (country) params.set('country', country);
       if (year) params.set('year', year);
-      if (orderStatus) params.set('status', orderStatus);
+      if (orderStatus) params.set(resource === 'invoice-documents' ? 'order_status' : 'status', orderStatus);
+      if (resource === 'invoice-documents' || resource === 'my/invoice-documents') {
+        if (start) params.set('start', start);
+        if (end) params.set('end', end);
+        if (orderId) params.set('order_id', orderId);
+      }
       if (sort) params.set('sort', sort);
       if (direction) params.set('direction', direction);
       if (status && (status !== "all" || resource === "finance/expenses")) params.set("status", status);
@@ -132,7 +137,7 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       return request(`/${path}?${params}`, { signal });
     },
     detail(resource, id, { signal } = {}) {
-      if (!['products','catalog/products','public/products','customers','invoices','my/orders','staff/orders'].includes(resource) || !/^\d+$/.test(String(id))) throw new ApiError(404);
+      if (!['products','catalog/products','public/products','customers','invoices','invoice-documents','my/invoice-documents','my/orders','staff/orders'].includes(resource) || !/^\d+$/.test(String(id))) throw new ApiError(404);
       return request(`/${resource}/${id}`, { signal });
     },
   };

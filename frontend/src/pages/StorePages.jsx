@@ -543,14 +543,6 @@ export function Account() {
   </section>;
 }
 
-export function Invoices() {
-  const [page,setPage] = useState(1);
-  const state = useResource('my/invoices',{page});
-  const [selected,setSelected] = useState(null);
-  // Own-invoice API is the only live customer data source. It has no detail route.
-  return <section className="store-section"><PageHeading eyebrow="YOUR ACCOUNT" title="My invoices" description="Invoices returned for your authenticated identity. Historical invoices are not newly placed orders."/><ResourceState state={state}>{state.data?.items.length ? <section className="panel">{state.data.items.map(row => <div className="rank-row" key={row.invoice_id}><div><strong>{row.invoice_no}</strong><small>{row.invoice_date.slice(0,10)}</small></div><strong>{money(row.total)}</strong><button className="text-link" onClick={() => setSelected(row)}>View summary</button></div>)}<Pagination page={page} total={state.data.total} onPage={value => {setPage(value);setSelected(null);}}/></section> : <Empty title="No linked invoices">No customer link or historical invoices are available for this account.</Empty>}</ResourceState>{selected && <section className="panel"><h2>Invoice {selected.invoice_no}</h2><p>{selected.invoice_date.slice(0,10)} · {money(selected.total)}</p><p className="muted">The customer API does not expose an invoice-detail endpoint. No staff-only invoice request is made.</p><button onClick={() => setSelected(null)} className="text-link">Close summary</button></section>}</section>;
-}
-
 const nextStatuses = {
   pending: ['confirmed', 'cancelled'],
   confirmed: ['processing', 'cancelled'],
@@ -662,6 +654,7 @@ export function OrderDetails({ staff = false }) {
         <span>{item.quantity} × {money(item.unit_price)}</span>
       </div>)}
       <p><strong>Total {money(order.total)}</strong></p>
+      {!staff && <p><Link to={'/store/invoices?order=' + order.order_id}>View invoice</Link></p>}
       <p>{order.payment_method === 'cash' ? 'Cash' : 'Card'} on delivery</p>
       <h2>Delivery</h2>
       {order.recipient_first_name && <p>{order.recipient_first_name} {order.recipient_last_name}</p>}
