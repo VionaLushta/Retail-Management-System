@@ -827,3 +827,34 @@ test('missing initial session and rejected sign-in do not announce expiration', 
   });
   assert.equal(expired, 0);
 });
+
+test('Courier sees assigned addresses and refreshes invoice authorization before exporting', async () => {
+  const user = { ...demoUser('courier'), user_id: 52 };
+  const order = { order_id:'719', status:'out_for_delivery', address:'7 Test Lane',
+    city:'Test City', postal_code:'10000', country:'Kosovo', currency:'GBP', cash_due:'2.50' };
+  const invoice = { invoice_id:81, invoice_no:'RMS-ORDER-719', order_id:'719', currency:'GBP',
+    invoice_date:'2026-12-01T10:00:00', order_status:'shipped', payment_status:'unconfirmed',
+    billing:null, items:[], total:'2.50' };
+  let calls = 0;
+  mount('/courier', false, () => ({
+    me: async () => user,
+    list: async resource => {
+      assert.equal(resource,'courier/deliveries');
+      return {items:[order], total:1};
+    },
+    detail: async (resource, id) => {
+      assert.equal(resource,'courier/invoice');
+      assert.equal(id,'719');
+      if (++calls > 1) throw new ApiError(404);
+      return invoice;
+    },
+  }));
+  await screen.findByText(/7 Test Lane/);
+  assert.ok(screen.getByText('GBP 2.50'));
+  fireEvent.click(screen.getByRole('link',{name:'View invoice'}));
+  await screen.findByRole('heading',{name:'Invoice RMS-ORDER-719'});
+  fireEvent.click(screen.getByRole('button',{name:'Print invoice'}));
+  assert.ok(await screen.findByText('This record could not be found.'));
+  assert.equal(calls,2);
+  assert.equal(screen.queryByRole('article',{name:'Billing document'}),null);
+});

@@ -129,14 +129,25 @@ def invoice_page(db, *, user, own, page, page_size, search, start, end, order_st
     return dict(items=rows, total=total, page=page, page_size=page_size)
 
 
-def invoice_document(db, invoice_id, user, *, own):
+def invoice_document(db, invoice_id, user, *, own=False, assigned=False):
     restricted = user['role'] == 'payment_admin'
     prefix, projection, source = invoice_source(db, restricted=restricted)
-    query = prefix + projection + sql.SQL(", i.snapshot, i.country") + source + sql.SQL(' WHERE i.invoice_id=%s')
+    projection += sql.SQL(', i.snapshot, i.country')
+    if assigned:
+        projection += sql.SQL(""" , (SELECT s.collection_status FROM public.logistics_shipments s
+            WHERE s.order_id=i.order_ref) AS assigned_collection""")
+    query = prefix + projection + source + sql.SQL(' WHERE i.invoice_id=%s')
     params = [invoice_id]
     if own:
         query += sql.SQL(' AND ' + OWN)
         params.extend([user['user_id'], user['user_id']])
+    if assigned:
+        query += sql.SQL(""" AND EXISTS (
+            SELECT 1 FROM public.logistics_shipments s JOIN public.users u
+              ON u.user_id=s.assigned_courier_user_id
+            WHERE s.order_id=i.order_ref AND u.user_id=%s AND u.role='courier' AND u.is_active
+        )""")
+        params.append(user['user_id'])
     row = db.execute(query, params).fetchone()
     if row is None:
         raise HTTPException(404, 'Invoice not found.')
@@ -148,7 +159,12 @@ def invoice_document(db, invoice_id, user, *, own):
         l.quantity,l.unit_price,l.quantity*l.unit_price AS line_total
         FROM public.invoice_items l JOIN public.products p ON p.product_id=l.product_id
         WHERE l.invoice_id=%s ORDER BY l.invoice_item_id""",(invoice_id,)).fetchall()
-    mark_payment_status([row])
+    if assigned:
+        evidence = row['assigned_collection']
+        row['payment_status'] = evidence if row['payment_method'] == 'cash' and evidence in (
+            'collected', 'failed') else 'unconfirmed'
+    else:
+        mark_payment_status([row])
     return row
 
 

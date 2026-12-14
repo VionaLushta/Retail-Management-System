@@ -80,6 +80,14 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     forgotPassword: email => request('/auth/forgot-password', { method: 'POST', body: { email } }),
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
     changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
+    bindCourierCompany: (userId, courierId) => {
+      if (!/^[1-9][0-9]*$/.test(userId)) throw new ApiError(404);
+      return request('/logistics/courier-accounts/' + userId, { method:'PUT', body:{ courier_id:courierId } });
+    },
+    assignIndividualCourier: (orderId, userId) => {
+      if (!/^[1-9][0-9]*$/.test(orderId)) throw new ApiError(404);
+      return request('/logistics/shipments/' + orderId + '/courier', { method:'PATCH', body:{ user_id:userId } });
+    },
     logisticsList: (resource, params, signal) => {
       if (!['overview', 'orders', 'couriers', 'shipments'].includes(resource)) throw new ApiError(404);
       const query = new URLSearchParams(params).toString();
@@ -115,6 +123,11 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
         for (const [key, value] of Object.entries({start, end, group})) if (value) dates.set(key, value);
         return request(`/finance/report?${dates}`, { signal });
       }
+      if (resource === 'logistics/courier-accounts') return request('/logistics/courier-accounts', { signal });
+      if (resource === 'courier/deliveries' || resource === 'logistics/courier-assignments') {
+        const query = new URLSearchParams({ page: String(page), page_size: '12' });
+        return request('/' + resource + '?' + query, { signal });
+      }
       if (!['products','catalog/products','public/products','customers','invoices','invoice-documents','my/invoice-documents','my/invoices','my/orders','staff/orders','users','finance/expenses','inventory'].includes(resource)) throw new ApiError(404);
       const params = new URLSearchParams({ page: String(page), page_size: '12' });
       if (search) params.set('search', search);
@@ -137,7 +150,7 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       return request(`/${path}?${params}`, { signal });
     },
     detail(resource, id, { signal } = {}) {
-      if (!['products','catalog/products','public/products','customers','invoices','invoice-documents','my/invoice-documents','my/orders','staff/orders'].includes(resource) || !/^\d+$/.test(String(id))) throw new ApiError(404);
+      if (!['products','catalog/products','public/products','customers','invoices','invoice-documents','my/invoice-documents','courier/invoice','my/orders','staff/orders'].includes(resource) || !/^\d+$/.test(String(id))) throw new ApiError(404);
       return request(`/${resource}/${id}`, { signal });
     },
   };

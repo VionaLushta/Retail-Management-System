@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Download, Printer } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
@@ -84,29 +85,54 @@ export function InvoiceSheet({ document }) {
   </article>;
 }
 
-function InvoiceView({ own, id }) {
-  const state = useResource(own ? 'my/invoice-documents' : 'invoice-documents', { id });
+function InvoiceView({ own, courier, id }) {
+  const { api } = useApp();
+  const resource = courier ? 'courier/invoice' : own ? 'my/invoice-documents' : 'invoice-documents';
+  const state = useResource(resource, { id });
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
-  const model = state.data && invoicePresentation(state.data);
+  const [refreshed, setRefreshed] = useState(null);
+  const [accessLost, setAccessLost] = useState(false);
+  const source = refreshed ?? state.data;
+  const model = !accessLost && source && invoicePresentation(source);
+  async function currentDocument() {
+    try {
+      const latest = await api.detail(resource, id);
+      return latest;
+    } catch (failure) {
+      if ([401,403,404].includes(failure.status)) setAccessLost(true);
+      throw failure;
+    }
+  }
   async function download() {
     setDownloading(true);
     setError('');
     try {
+      const latest = await currentDocument();
       const { downloadInvoice } = await import('../services/invoice-pdf');
-      await downloadInvoice(model);
-    } catch {
-      setError('The PDF could not be generated. Please try again.');
+      await downloadInvoice(invoicePresentation(latest));
+    } catch (failure) {
+      setError(failure.status ? failure.message : 'The PDF could not be generated. Please try again.');
     } finally {
       setDownloading(false);
     }
   }
+  async function print() {
+    setError('');
+    try {
+      const latest = await currentDocument();
+      flushSync(() => setRefreshed(latest));
+      window.print();
+    } catch (failure) {
+      setError(failure.message);
+    }
+  }
   return <section className={own ? 'store-section invoice-detail' : 'invoice-detail'}>
     <nav className="invoice-actions" aria-label="Invoice actions">
-      <Link to={own ? '/store/invoices' : '/app/invoices'}>Back to invoices</Link>
+      <Link to={courier ? '/courier' : own ? '/store/invoices' : '/app/invoices'}>{courier ? 'Back to deliveries' : 'Back to invoices'}</Link>
       {model && <>
         <button className="button secondary" disabled={downloading} onClick={download}><Download size={16}/> Download PDF</button>
-        <button className="button secondary" onClick={() => window.print()}><Printer size={16}/> Print invoice</button>
+        <button className="button secondary" onClick={print}><Printer size={16}/> Print invoice</button>
       </>}
     </nav>
     {error && <p role="alert">{error}</p>}
@@ -114,9 +140,9 @@ function InvoiceView({ own, id }) {
   </section>;
 }
 
-export default function InvoiceDocuments({ own = false }) {
+export default function InvoiceDocuments({ own = false, courier = false }) {
   const { id } = useParams();
   const { demo } = useApp();
   if (demo) return <Empty title="Invoices require a live session"/>;
-  return id ? <InvoiceView key={id} own={own} id={id}/> : <InvoiceList own={own}/>;
+  return id ? <InvoiceView key={id} own={own} courier={courier} id={id}/> : <InvoiceList own={own}/>;
 }

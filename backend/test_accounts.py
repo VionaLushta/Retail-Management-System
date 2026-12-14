@@ -38,7 +38,7 @@ class MemoryAccounts:
             CREATE TABLE password_reset_tokens(token_hash TEXT PRIMARY KEY,user_id INTEGER,
                 credential_version INTEGER,created_at TEXT,expires_at TEXT,consumed_at TEXT);
         ''')
-        for uid, role in enumerate(('super_admin','supervisor','payment_admin','customer','logistics_manager'), 100):
+        for uid, role in enumerate(('super_admin','supervisor','payment_admin','customer','logistics_manager','courier'), 100):
             self.connection.execute('INSERT INTO users VALUES (?,?,?,?,?,?,?,?)',
                 (uid,'Synthetic','User',role+'@example.test',encoded,role,True,0))
         self.connection.commit()
@@ -134,7 +134,7 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(first_response.status_code, 200, first_response.text)
             self.assertEqual(second_response.status_code, 200, second_response.text)
             first, second = first_response.json(), second_response.json()
-            self.assertEqual(first['total'], 5)
+            self.assertEqual(first['total'], 6)
             self.assertEqual([first['items'][0]['user_id'], second['items'][0]['user_id']], [101, 100])
             self.assertNotIn('password_hash', first['items'][0])
             self.assertEqual(self.client.get(collection, params={'sort':'password_hash'}).status_code, 422)

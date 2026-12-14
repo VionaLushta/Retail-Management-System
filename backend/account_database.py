@@ -55,7 +55,7 @@ def verify_writer(db, kwargs):
             WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
             AND c.relkind IN ('r','p','v','m','f') AND
             (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses',
-                'logistics_couriers','logistics_zones','logistics_shipments')) AND
+                'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_accounts')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
              OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
              OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
@@ -76,7 +76,7 @@ def verify_writer(db, kwargs):
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
         WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses',
-            'logistics_couriers','logistics_zones','logistics_shipments')''').fetchall()
+            'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_accounts')''').fetchall()
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
@@ -106,11 +106,15 @@ def verify_writer(db, kwargs):
         enabled = 'customer_revision' in customer_columns
         allowed_insert['customers'] = fields | {'source_customer_id'} if enabled else set()
         allowed_update['customers'] = fields | {'customer_revision'} if enabled else set()
+    individual_assignment = any(row['relname'] == 'logistics_shipments' and
+                                row['attname'] == 'assigned_courier_user_id' for row in columns)
     logistics_grants = {
+        'logistics_courier_accounts': ({'user_id', 'courier_id'}, {'courier_id'}),
         'logistics_couriers': ({'name'}, set()),
         'logistics_zones': ({'courier_id', 'country', 'city'}, set()),
         'logistics_shipments': ({'order_id', 'courier_id', 'tracking_code', 'history'},
-                                {'status', 'collection_status', 'collected_at', 'history'}),
+                                {'status', 'collection_status', 'collected_at', 'history'} |
+                                ({'assigned_courier_user_id'} if individual_assignment else set())),
     }
     for table, (inserts, updates) in logistics_grants.items():
         if any(row['relname'] == table for row in columns):
@@ -126,6 +130,14 @@ def verify_writer(db, kwargs):
             approved_updates.append(allowed_update[table] | {'role'})
         if actual_update not in approved_updates:
             raise DatabaseAccessError('Account writer column grants rejected.')
+    if 'logistics_courier_accounts' in allowed_insert:
+        reads = db.execute('''SELECT a.attname FROM pg_attribute a
+            WHERE a.attrelid='public.logistics_courier_accounts'::regclass
+              AND a.attnum>0 AND NOT a.attisdropped
+              AND has_column_privilege(current_user,a.attrelid,a.attnum,'SELECT')
+              AND NOT has_table_privilege(current_user,a.attrelid,'SELECT')''').fetchall()
+        if {row['attname'] for row in reads} != {'user_id', 'courier_id'}:
+            raise DatabaseAccessError('Courier account read grants rejected.')
     broad = db.execute('''SELECT bool_or(has_table_privilege(current_user,c.oid,
         'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')) AS forbidden,
         bool_and(has_table_privilege(current_user,c.oid,'SELECT')) AS can_read
@@ -139,7 +151,7 @@ def verify_writer(db, kwargs):
         has_any_column_privilege(current_user,c.oid,'REFERENCES')) AS forbidden
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='public' AND c.relname IN ('customer_orders','expenses',
-            'logistics_couriers','logistics_zones','logistics_shipments') ''').fetchone()
+            'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_accounts') ''').fetchone()
     if order_grants and order_grants['forbidden']:
         raise DatabaseAccessError('Order writer table grants rejected.')
 

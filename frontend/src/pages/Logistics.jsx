@@ -6,7 +6,7 @@ import LogisticsSection, { sections } from './logistics/Workspace';
 import './logistics/workspace.css';
 
 const groups = [
-  ['Operations', [['overview', 'Overview', LayoutDashboard], ['orders', 'Incoming Orders', ClipboardList], ['shipments', 'All Shipments', Package], ['map', 'Delivery Map', Map]]],
+  ['Operations', [['overview', 'Overview', LayoutDashboard], ['orders', 'Incoming Orders', ClipboardList], ['shipments', 'All Shipments', Package], ['assignments', 'Courier Assignments', Truck], ['map', 'Delivery Map', Map]]],
   ['Network', [['couriers', 'Courier Companies', Truck], ['zones', 'Coverage Zones', MapPin]]],
   ['Management', [['payments', 'Payment Collection', CircleDollarSign], ['failed', 'Failed Deliveries', TriangleAlert], ['returns', 'Returns', RotateCcw], ['reports', 'Reports', ChartNoAxesCombined], ['activity', 'Activity Log', Activity]]],
   ['Workspace', [['messages', 'Messages', MessageSquare], ['settings', 'Account Settings', Settings]]],

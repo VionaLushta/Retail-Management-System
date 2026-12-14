@@ -1,0 +1,16 @@
+﻿.courier-shell { min-height:100vh; background:#f5f7ef; color:#254546; }
+.courier-header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;
+  padding:1.1rem clamp(1rem,5vw,4rem); background:white; border-bottom:1px solid #dce5d8; }
+.courier-header nav { display:flex; gap:1.25rem; align-items:center; }
+.courier-main { max-width:75rem; margin:auto; padding:clamp(1rem,4vw,3rem); }
+.courier-intro { display:flex; align-items:center; gap:1rem; margin-bottom:1.3rem; }
+.courier-intro h1,.courier-intro p { margin:0; }
+.courier-intro p { margin-top:.4rem; color:#59726b; }
+.courier-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:1rem; }
+.courier-card { display:flex; flex-direction:column; gap:1rem; }
+.courier-card header { display:flex; flex-wrap:wrap; align-items:start; justify-content:space-between; gap:.7rem; }
+.courier-card h2 { font-size:1.1rem; margin:0; }
+.courier-card address { font-style:normal; overflow-wrap:anywhere; }
+.courier-card dl,.courier-card dd { margin:0; }
+.courier-card dd { font-weight:700; }
+.courier-card .button { align-self:start; margin-top:auto; }

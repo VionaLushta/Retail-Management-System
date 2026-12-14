@@ -9,6 +9,7 @@ PERMISSIONS = MappingProxyType({
         for action in ('create', 'update', 'delete')),
     'supervisor': READ_BUSINESS,
     'logistics_manager': frozenset(),
+    'courier': frozenset({'invoices:read_assigned'}),
     'payment_admin': frozenset({'invoices:read', 'payments:read', 'payments:create',
                                 'payments:update', 'payments:delete'}),
     'customer': frozenset({'invoices:read_own', 'catalog:read'}),
