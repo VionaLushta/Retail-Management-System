@@ -121,7 +121,7 @@ def connect_lab(config, password):
             db = psycopg.connect(host=config.host, hostaddr=config.host, port=config.port,
                 dbname=config.database, user=config.owner, password=password,
                 passfile=str(config.data_directory.parent / 'unused-passfile'),
-                service='', sslmode='disable', gssencmode='disable', connect_timeout=5,
+                sslmode='disable', gssencmode='disable', connect_timeout=5,
                 options='-c default_transaction_read_only=on -c statement_timeout=10000 '
                         '-c lock_timeout=3000 -c transaction_timeout=30000 '
                         '-c idle_in_transaction_session_timeout=15000',
@@ -132,7 +132,7 @@ def connect_lab(config, password):
             current_setting('data_directory') AS directory,
             current_setting('cluster_name') AS cluster,
             current_setting('transaction_read_only') AS readonly,
-            inet_server_addr()::text AS address, inet_server_port() AS port,
+            host(inet_server_addr()) AS address, inet_server_port() AS port,
             (SELECT system_identifier::text FROM pg_control_system()) AS system_id""").fetchone()
         require(identity is not None and identity['db'] == config.database
                 and identity['role'] == config.owner and identity['login'] == config.owner
