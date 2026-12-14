@@ -213,7 +213,9 @@ def verify_session(db, kwargs):
         stage = 'unexpected_table_or_column_privileges'
         extra = {(r['nspname'], r['relname']) for r in access
                  if r['colsel'] and (r['nspname'] != 'public' or r['relname'] not in TABLES)}
-        approved = {('public', 'customer_orders'): (ORDER_HISTORY_COLUMNS, ORDER_HISTORY_COLUMNS | {'status'}),
+        approved = {('public', 'customer_orders'): (ORDER_HISTORY_COLUMNS, ORDER_HISTORY_COLUMNS | {'status'},
+                                                        ORDER_HISTORY_COLUMNS | {'currency'},
+                                                        ORDER_HISTORY_COLUMNS | {'status', 'currency'}),
                     ('public', 'expenses'): (EXPENSE_READ_COLUMNS,),
                     ('public', 'logistics_shipments'): ({'order_id', 'assigned_courier_user_id', 'collection_status'},)}
         require(not any(r['writes'] for r in access) and extra <= approved.keys())

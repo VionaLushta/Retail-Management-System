@@ -52,6 +52,31 @@ class OrderTests(TestCase):
             save_order(self.db, 12, self.payload.model_copy(update={'payment_method': 'cash'}))
         self.assertEqual(failure.exception.status_code, 409)
 
+    def test_kosovo_checkout_uses_independently_set_eur_prices(self):
+        payload = CheckoutRequest.model_validate({
+            **self.payload.model_dump(), 'country': 'Kosovo', 'city': 'Prishtin\u00eb',
+            'phone': '+383 44 123456',
+            'address_details': {'municipality': 'Prishtin\u00eb', 'house_number': '7'},
+        })
+        self.assertEqual(payload.phone, '+38344123456')
+        def execute(query, params=()):
+            if 'FROM pg_attribute' in query:
+                return Mock(fetchone=lambda: {'present': True})
+            if 'FROM public.products' in query:
+                return Mock(fetchall=lambda: [{'product_id': 2, 'unit_price': Decimal('2.50')}])
+            if 'INSERT INTO' not in query:
+                return Mock(fetchone=lambda: None)
+            self.assertEqual(params[-2], 'EUR')
+            self.assertEqual(params[-1].obj['house_number'], '7')
+            return Mock(fetchone=lambda: {
+                'order_id': 9, 'payment_method': 'card', 'total': Decimal('7.50'),
+                'request_hash': params[2],
+            })
+        self.db.execute.side_effect = execute
+        receipt, _ = save_order(self.db, 12, payload)
+        self.assertEqual(receipt.currency, 'EUR')
+        self.assertIn('unit_price_eur AS unit_price', self.db.execute.call_args_list[2].args[0])
+
     def test_price_change_prevents_insert(self):
         self.db.execute.side_effect = [
             Mock(fetchone=lambda: None),
@@ -106,7 +131,9 @@ class OrderTests(TestCase):
                         delivery_latitude=None, delivery_longitude=None)
         item = dict(product_id=2, stock_code='T2', description='Historical name', quantity=3, unit_price='2.50')
 
-        def execute(query, params):
+        def execute(query, params=()):
+            if 'FROM pg_attribute' in query:
+                return Mock(fetchone=lambda: {'present': False})
             if 'FROM public.products' in query:
                 return Mock(fetchall=lambda: [dict(product_id=2, unit_price=Decimal('3.25'))])
             self.assertIn('user_id=%s', query)
@@ -263,9 +290,11 @@ class OrderTests(TestCase):
         tasks = Mock()
         tasks.add_task.side_effect = lambda *args: events.append('email')
         self.db.execute.side_effect = [
+            Mock(fetchone=lambda: {'present': False}),
             Mock(fetchone=lambda: row),
             Mock(fetchone=lambda: updated),
             Mock(fetchone=lambda: {'email': 'customer@example.test'}),
+            Mock(fetchone=lambda: {'present': False}),
             Mock(fetchone=lambda: updated),
         ]
         payload = orders.StatusChange(status='cancelled')

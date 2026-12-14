@@ -1,3 +1,4 @@
+import municipalities from '../services/kosovo-municipalities.json';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package, Search } from 'lucide-react';
@@ -232,6 +233,10 @@ function googleMapsSearch(query) {
 }
 
 function CustomerCheckout({ inline }) {
+  const [eur, setEur] = useState(false);
+  const [eurQuote, setEurQuote] = useState(null);
+  const [houseNumber, setHouseNumber] = useState('');
+  const [quoteBusy, setQuoteBusy] = useState(false);
   const { api, cart, setCart, user } = useApp();
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');
@@ -285,9 +290,37 @@ function CustomerCheckout({ inline }) {
     return () => controller.abort();
   }, [api, cart, catalogAttempt, needsLivePrices, setCart]);
 
+  const eurPrices = eurQuote?.cart === cart ? eurQuote.prices : null;
+  function itemsForCheckout(prices) {
+    return cart.map(({ product, quantity }) => ({
+      product_id: product.product_id, quantity,
+      unit_price: prices?.get(product.product_id) ?? product.current_price,
+    }));
+  }
+  async function reviewEurPrice() {
+    setQuoteBusy(true);
+    setError('');
+    setEurQuote(null);
+    try {
+      const prices = new Map((await api.quoteOrder(itemsForCheckout(null), 'EUR'))
+        .filter(item => item.available && item.unit_price != null)
+        .map(item => [item.product_id, item.unit_price]));
+      if (cart.some(({ product }) => !prices.has(product.product_id))) {
+        setError('EUR pricing is unavailable for one or more products in your bag.');
+        return;
+      }
+      setEurQuote({ cart, prices });
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setQuoteBusy(false);
+    }
+  }
+
   function useLastDeliveryAddress() {
     const { address, city, postal_code, country, phone: savedPhone } = lastOrder;
-    setAddressFieldsValue({ address, city, postal_code, country });
+    setAddressFieldsValue({ address, city, postal_code, country: eur ? 'Kosovo' : country });
+    setHouseNumber(lastOrder.delivery_address_details?.house_number || '');
     setPhone(savedPhone);
     setLocation('');
     setLocationMessage('');
@@ -334,7 +367,7 @@ function CustomerCheckout({ inline }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (inFlight.current || locating || needsLivePrices || hasInactiveItems || !cart.length) return;
+    if (inFlight.current || locating || needsLivePrices || hasInactiveItems || !cart.length || (eur && !eurPrices)) return;
     if (!addressComplete || !addressConfirmed) {
       setError('Complete and confirm the delivery address to place your order.');
       return;
@@ -346,11 +379,11 @@ function CustomerCheckout({ inline }) {
     const fields = new FormData(event.currentTarget);
     const { first_name, last_name, courier, ...details } =
       Object.fromEntries(Array.from(fields, ([key, value]) => [key, value.trim()]));
-    const items = cart.map(({ product, quantity }) => ({
-      product_id: product.product_id, unit_price: product.current_price, quantity,
-    }));
+    const items = itemsForCheckout(eur ? eurPrices : null);
     const [latitude, longitude] = location ? location.split(',').map(Number) : [];
-    const payload = { ...details, items, delivery: { first_name, last_name, courier },
+    const payload = { ...details, items,
+      ...(eur ? { address_details: { municipality: details.city, house_number: houseNumber } } : {}),
+      delivery: { first_name, last_name, courier },
       ...(location ? { location: { latitude, longitude } } : {}) };
     inFlight.current = true;
     setBusy(true);
@@ -376,7 +409,10 @@ function CustomerCheckout({ inline }) {
       if (submitted && [400, 409, 422].includes(failure.status)) {
         forgetCheckout(user.user_id);
         setPending(null);
-        if (failure.status === 409) {
+        if (failure.status === 409 && eur) {
+          setEurQuote(null);
+          setError('EUR price or availability changed. Review a new quote before retrying.');
+        } else if (failure.status === 409) {
           try {
             const quote = applyQuote(cart, await api.quoteOrder(items));
             setCart(quote.updated);
@@ -405,7 +441,7 @@ function CustomerCheckout({ inline }) {
     <section className="panel" role="status">
       <p>Order #{receipt.order_id}{receipt.customer_id && ` · Customer #${receipt.customer_id}`}</p>
       <p>Your order was saved. Open the order to see its current status.</p>
-      <p><strong>{money(receipt.total)} due on delivery</strong> · {receipt.payment_method === 'cash' ? 'Cash' : 'Card'}</p>
+      <p><strong>{money(receipt.total, receipt.currency)} due on delivery</strong> · {receipt.payment_method === 'cash' ? 'Cash' : 'Card'}</p>
       {receipt.recipient && <p>{receipt.recipient}<br/>{receipt.addressLabel}</p>}
       {receipt.mapUrl && receipt.mapUrl.length <= 2048 && <a className="text-link" href={receipt.mapUrl} target="_blank" rel="noreferrer">
         <MapPin size={16}/> View delivery location in Google Maps
@@ -436,6 +472,13 @@ function CustomerCheckout({ inline }) {
           <form onSubmit={submit} onChange={() => { if (error) setError(''); }}>
             <fieldset disabled={busy}>
               <legend>Delivery details</legend>
+              <label><input type="checkbox" checked={eur} onChange={event => {
+                const enabled = event.target.checked;
+                setEur(enabled);
+                setAddressConfirmed(false);
+                setEurQuote(null);
+                setAddressFieldsValue(current => ({ ...current, country: enabled ? 'Kosovo' : '', city: '' }));
+              }}/> Delivery in Kosovo with EUR prices</label>
               {lastOrder && <button type="button" className="button secondary" onClick={useLastDeliveryAddress}>
                 Use address from my last order
               </button>}
@@ -446,10 +489,15 @@ function CustomerCheckout({ inline }) {
               <label>Phone number<input name="phone" type="tel" autoComplete="shipping tel" value={phone} onChange={event => setPhone(event.target.value)} minLength={6} maxLength={31} pattern="\+?[0-9][0-9 .\(\)\-]{5,29}" required/></label>
               <label>Street address<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
               <div className="form-grid">
-                <label>City<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>
+                {eur ? <label>Municipality<select name="city" value={addressFieldsValue.city} required onChange={updateAddress}>
+                  <option value="">Choose a municipality</option>
+                  {municipalities.map(name => <option key={name}>{name}</option>)}
+                </select></label> : <label>City<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>}
                 <label>Postal code<input name="postal_code" autoComplete="shipping postal-code" value={addressFieldsValue.postal_code} maxLength={200} required onChange={updateAddress}/></label>
               </div>
-              <label>Country<input name="country" autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
+              <label>Country<input name="country" readOnly={eur} autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
+              {eur && <label>House number<input value={houseNumber} maxLength={40} required
+                onChange={event => { setHouseNumber(event.target.value); setAddressConfirmed(false); }}/></label>}
               <div className="notice checkout-address">
                 <button type="button" className="button secondary" disabled={locating} onClick={useCurrentLocation}>Use my current location</button>
                 {locationMessage && <p role="status">{locationMessage}</p>}
@@ -476,7 +524,13 @@ function CustomerCheckout({ inline }) {
                 <option value="cash">Cash on delivery</option>
                 <option value="card">Card on delivery</option>
               </select></label>
-              <button className="button primary full" disabled={locating || needsLivePrices || hasInactiveItems || !addressConfirmed || !cart.length}>{busy ? 'Placing order…' : 'Place order'}</button>
+              {eur && <button type="button" className="button secondary" disabled={!cart.length || quoteBusy || needsLivePrices}
+                onClick={reviewEurPrice}>Review EUR prices</button>}
+              {eurPrices && <ul aria-label="EUR quote">{cart.map(({ product, quantity }) =>
+                <li key={product.product_id}>{product.description || product.stock_code}: {quantity} x {money(eurPrices.get(product.product_id), 'EUR')}</li>)}</ul>}
+              {eurPrices && <p><strong>EUR total {money(cart.reduce((total, { product, quantity }) =>
+                total + Math.round(Number(eurPrices.get(product.product_id)) * 100) * quantity, 0) / 100, 'EUR')}</strong></p>}
+              <button className="button primary full" disabled={(eur && !eurPrices) || locating || needsLivePrices || hasInactiveItems || !addressConfirmed || !cart.length}>{busy ? 'Placing order…' : 'Place order'}</button>
             </fieldset>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}
@@ -486,7 +540,7 @@ function CustomerCheckout({ inline }) {
           </ul>}
           {!cart.length && <Link to="/store/catalog">Browse the collection</Link>}
         </section>
-        {inline ? priceCheck : <OrderSummary cart={cart}>{priceCheck}</OrderSummary>}
+        {inline || eur ? priceCheck : <OrderSummary cart={cart}>{priceCheck}</OrderSummary>}
       </div>}
   </section>;
 }
@@ -610,7 +664,7 @@ export function Orders({ staff = false }) {
         {state.data.items.map(order => <div className="rank-row order-history-row" key={order.order_id}>
           <div><strong>Order #{order.order_id}</strong><small>{orderDate(order.created_at)}</small></div>
           <Badge>{statusLabel(order.status)}</Badge>
-          <strong>{money(order.total)}</strong>
+          <strong>{money(order.total, order.currency)}</strong>
           {staff ? <div>
             <small>Customer #{order.user_id}</small>
             <Link to={`/app/orders/${order.order_id}`} aria-label={`View order ${order.order_id}`}>View order</Link>
@@ -651,9 +705,9 @@ export function OrderDetails({ staff = false }) {
       <h2>Items</h2>
       {order.items.map(item => <div className="rank-row" key={item.product_id}>
         <strong>{productName(item)}</strong>
-        <span>{item.quantity} × {money(item.unit_price)}</span>
+        <span>{item.quantity} × {money(item.unit_price, order.currency)}</span>
       </div>)}
-      <p><strong>Total {money(order.total)}</strong></p>
+      <p><strong>Total {money(order.total, order.currency)}</strong></p>
       {!staff && <p><Link to={'/store/invoices?order=' + order.order_id}>View invoice</Link></p>}
       <p>{order.payment_method === 'cash' ? 'Cash' : 'Card'} on delivery</p>
       <h2>Delivery</h2>

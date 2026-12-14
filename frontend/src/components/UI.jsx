@@ -59,9 +59,9 @@ export function Bars({ title, values, currency = true, color = 'blue', source = 
     <div className="panel-heading"><h2>{title}</h2><Badge>{source}</Badge></div>
     <div className={scroll ? 'table-scroll' : undefined}>
       <div className="bar-chart" role="img" style={scroll ? {minWidth:values.length * 86} : undefined}
-        aria-label={values.map(row => `${row.label}: ${currency ? money(row.value) : row.value}`).join('; ')}>
+        aria-label={values.map(row => `${row.label}: ${currency ? money(row.value, typeof currency === "string" ? currency : undefined) : row.value}`).join('; ')}>
         {values.map(row => <div className="bar-column" key={row.label}>
-          <span>{currency ? money(row.value) : row.value}</span>
+          <span>{currency ? money(row.value, typeof currency === "string" ? currency : undefined) : row.value}</span>
           <div className={`bar ${color}`} style={{ height: `${Math.max(3, Number(row.value) / max * 145)}px` }}/>
           <small>{row.label}</small>
         </div>)}

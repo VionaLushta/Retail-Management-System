@@ -87,6 +87,10 @@ class FixtureDB:
         if not (command.startswith('SELECT ') or catalog_write or customer_write):
             raise AssertionError('Fixture accepts SELECT and explicitly enabled mutations only')
         query = query.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
+        query = re.sub(
+            r"EXISTS \(SELECT 1 FROM pg_attribute WHERE attrelid=.*?AND attname='currency' AND NOT attisdropped\)",
+            '0', query, flags=re.S,
+        )
         stock = 'stock_quantity' if self.writable_catalog else 'NULL'
         revision = 'CAST(catalog_revision AS TEXT)' if self.writable_catalog else 'NULL'
         query = query.replace("(to_jsonb(products)->>'stock_quantity')::bigint", stock)

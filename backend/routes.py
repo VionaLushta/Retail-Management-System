@@ -26,7 +26,7 @@ def validate_query(request: Request):
         '/api/products': {'catalog_status', 'status', 'sort', 'direction'},
         '/api/customers': {'country', 'sort', 'direction'},
         '/api/auth/accounts': {'sort', 'direction', 'status', 'role'},
-        '/api/finance/report': {'start', 'end', 'group'},
+        '/api/finance/report': {'start', 'end', 'group', 'currency'},
         '/api/finance/expenses': {'status'},
         '/api/invoices': {'year', 'sort', 'direction'},
         '/api/invoice-documents': {'start', 'end', 'order_status', 'order_id', 'sort', 'direction'},
@@ -348,27 +348,47 @@ def edit_customer(customer_id: ID, payload: CustomerEdit):
             dependencies=[CUSTOMER_STAFF])
 def customer_history(customer_id: ID, db: DB, order_page: PAGE = 1, invoice_page: PAGE = 1,
                      page_size: SIZE = 12):
-    owner = db.execute('SELECT user_id FROM public.customers WHERE customer_id=%s',
+    owner = db.execute('''SELECT user_id,
+        EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.customer_orders')
+            AND attname='currency' AND NOT attisdropped) AS order_currency,
+        EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.invoices'::regclass
+            AND attname='currency' AND NOT attisdropped) AS invoice_currency
+        FROM public.customers WHERE customer_id=%s''',
                        (customer_id,)).fetchone()
     if owner is None:
         raise HTTPException(404, 'Customer not found.')
     summary = dict(order_count=0, recorded_order_value=Decimal('0.00'), last_order_at=None)
     orders = []
+    order_values = {}
     if owner['user_id'] is not None:
-        summary = db.execute('''SELECT count(order_id) AS order_count,
+        if owner.get('order_currency'):
+            groups = db.execute('''SELECT currency,count(order_id) AS order_count,
+                sum(total) AS value,max(created_at) AS last_order_at
+                FROM public.customer_orders WHERE user_id=%s GROUP BY currency''',
+                (owner['user_id'],)).fetchall()
+            order_values = {row['currency']: row['value'] for row in groups}
+            summary = dict(order_count=sum(row['order_count'] for row in groups),
+                recorded_order_value=order_values.get('GBP', Decimal('0.00')),
+                last_order_at=max((row['last_order_at'] for row in groups), default=None))
+        else:
+            summary = db.execute('''SELECT count(order_id) AS order_count,
             coalesce(sum(total), 0) AS recorded_order_value, max(created_at) AS last_order_at
             FROM public.customer_orders WHERE user_id=%s''', (owner['user_id'],)).fetchone()
-        orders = db.execute('''SELECT order_id,created_at,total FROM public.customer_orders
+            if summary['order_count']:
+                order_values = {'GBP': summary['recorded_order_value']}
+        currency_column = ',currency' if owner.get('order_currency') else ''
+        orders = db.execute(f'''SELECT order_id,created_at,total{currency_column} FROM public.customer_orders
             WHERE user_id=%s ORDER BY created_at DESC,order_id DESC LIMIT %s OFFSET %s''',
             (owner['user_id'], page_size, (order_page-1)*page_size)).fetchall()
     invoice_total = db.execute('SELECT count(*) AS total FROM public.invoices WHERE customer_id=%s',
                                (customer_id,)).fetchone()['total']
-    invoices = db.execute('''SELECT invoice_id,invoice_no,invoice_date,
+    invoice_currency = "coalesce(currency,'GBP') AS currency," if owner.get('invoice_currency') else ''
+    invoices = db.execute(f'''SELECT invoice_id,invoice_no,invoice_date,{invoice_currency}
         coalesce((SELECT sum(quantity*unit_price) FROM public.invoice_items
                   WHERE invoice_items.invoice_id=invoices.invoice_id),0) AS total
         FROM public.invoices WHERE customer_id=%s ORDER BY invoice_date DESC,invoice_id DESC
         LIMIT %s OFFSET %s''', (customer_id, page_size, (invoice_page-1)*page_size)).fetchall()
-    return dict(**summary,
+    return dict(**summary, order_values=order_values,
                 orders=dict(items=[dict(row, order_id=str(row['order_id'])) for row in orders],
                             total=summary['order_count'], page=order_page, page_size=page_size),
                 invoices=dict(items=invoices, total=invoice_total, page=invoice_page, page_size=page_size))

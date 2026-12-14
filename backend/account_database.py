@@ -130,6 +130,14 @@ def verify_writer(db, kwargs):
             approved_updates.append(allowed_update[table] | {'role'})
         if actual_update not in approved_updates:
             raise DatabaseAccessError('Account writer column grants rejected.')
+    if 'unit_price_eur' in product_columns:
+        result = db.execute('''SELECT
+            has_column_privilege(current_user,'public.products','unit_price_eur','SELECT')
+            AND has_column_privilege(current_user,'public.customer_orders','currency','SELECT')
+            AND has_column_privilege(current_user,'public.customer_orders','delivery_address_details','SELECT')
+            AS eur_reads''').fetchone()
+        if not result or not result['eur_reads']:
+            raise DatabaseAccessError('EUR checkout read grants rejected.')
     if 'logistics_courier_accounts' in allowed_insert:
         reads = db.execute('''SELECT a.attname FROM pg_attribute a
             WHERE a.attrelid='public.logistics_courier_accounts'::regclass

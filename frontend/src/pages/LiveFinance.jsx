@@ -15,12 +15,13 @@ function FinanceChart({ title, rows, field, group, currency = true }) {
 }
 
 export default function LiveFinance({ filters = false }) {
-  const [range, setRange] = useState({ start:'', end:'', group:'month' });
+  const [range, setRange] = useState({ start:'', end:'', group:'month', currency:'GBP' });
   const state = useResource('finance/report', range);
   const data = state.data;
   function applyRange(event) {
     event.preventDefault();
-    setRange(Object.fromEntries(new FormData(event.currentTarget)));
+    const dates = Object.fromEntries(new FormData(event.currentTarget));
+    setRange(current => ({ ...current, ...dates }));
   }
   return <>
     {filters && <form className="panel table-toolbar" onSubmit={applyRange}>
@@ -31,21 +32,25 @@ export default function LiveFinance({ filters = false }) {
       </select></label>
       <button type="submit" className="button primary">Apply dates</button>
     </form>}
+    <label>Order currency<select value={range.currency}
+      onChange={event => setRange(current => ({ ...current, currency: event.target.value }))}>
+      <option value="GBP">GBP</option><option value="EUR">EUR</option>
+    </select></label>
     <ResourceState state={state}>{data && <>
       <p className="table-note">{data.start} through {data.end} inclusive (UTC). Orders are grouped by creation date.</p>
       <div className="stats-grid">
         <Stat title="Recorded orders" value={data.order_count.toLocaleString()} icon={Receipt}/>
-        <Stat title="Recorded order value" value={money(data.order_value)} icon={PoundSterling} note="Includes cancelled orders"/>
+        <Stat title="Recorded order value" value={money(data.order_value, data.currency)} icon={PoundSterling} note="Includes cancelled orders"/>
         <Stat title="Cancelled orders" value={data.cancelled_order_count?.toLocaleString() ?? 'Unavailable'} icon={Receipt}/>
-        <Stat title="Cancelled order value" value={data.cancelled_order_value == null ? 'Unavailable' : money(data.cancelled_order_value)} icon={PoundSterling}/>
+        <Stat title="Cancelled order value" value={data.cancelled_order_value == null ? 'Unavailable' : money(data.cancelled_order_value, data.currency)} icon={PoundSterling}/>
         <Stat title="Customer accounts" value={data.customer_count.toLocaleString()} icon={Users} note="All time"/>
         <Stat title="Products" value={data.product_count.toLocaleString()} icon={Package} note="All catalog statuses"/>
       </div>
       <p className="notice">Recorded orders include all statuses, including cancellations. Realized revenue and profit are unavailable because verified payments and complete costs are unavailable.</p>
       <div className="chart-grid">
-        <FinanceChart title="Order value by period" rows={data.orders} field="order_value" group={data.group}/>
+        <FinanceChart title="Order value by period" rows={data.orders} field="order_value" group={data.group} currency={data.currency || "GBP"}/>
         <FinanceChart title="Orders by period" rows={data.orders} field="order_count" group={data.group} currency={false}/>
-        {filters && <FinanceChart title={data.expense_total === null ? 'Recorded expenses' : `Recorded expenses · ${money(data.expense_total)}`}
+        {filters && data.currency !== 'EUR' && <FinanceChart title={data.expense_total === null ? 'Recorded expenses' : `Recorded expenses · ${money(data.expense_total)}`}
           rows={data.expenses} field="amount" group={data.group}/>}
         <section className="panel">
           <div className="panel-heading"><h2>Most ordered products</h2><Badge>Recorded units</Badge></div>

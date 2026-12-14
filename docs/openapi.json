@@ -3740,6 +3740,20 @@
               "default": "month",
               "title": "Group"
             }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "GBP",
+                "EUR"
+              ],
+              "type": "string",
+              "default": "GBP",
+              "title": "Currency"
+            }
           }
         ],
         "responses": {
@@ -6023,6 +6037,16 @@
                 "type": "null"
               }
             ]
+          },
+          "address_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KosovoAddressDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -6508,6 +6532,19 @@
             "type": "string",
             "title": "Recorded Order Value"
           },
+          "order_values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "GBP",
+                "EUR"
+              ]
+            },
+            "type": "object",
+            "title": "Order Values"
+          },
           "last_order_at": {
             "anyOf": [
               {
@@ -6539,6 +6576,15 @@
       },
       "CustomerInvoiceEntry": {
         "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ],
+            "title": "Currency",
+            "default": "GBP"
+          },
           "invoice_id": {
             "type": "integer",
             "title": "Invoice Id"
@@ -6568,6 +6614,15 @@
       },
       "CustomerOrderEntry": {
         "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ],
+            "title": "Currency",
+            "default": "GBP"
+          },
           "order_id": {
             "type": "string",
             "title": "Order Id"
@@ -6963,6 +7018,15 @@
             ],
             "title": "Group"
           },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ],
+            "title": "Currency",
+            "default": "GBP"
+          },
           "customer_count": {
             "type": "integer",
             "title": "Customer Count"
@@ -7325,6 +7389,57 @@
         ],
         "title": "InvoiceItem"
       },
+      "KosovoAddressDetails": {
+        "properties": {
+          "municipality": {
+            "type": "string",
+            "title": "Municipality"
+          },
+          "neighborhood": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Neighborhood",
+            "default": ""
+          },
+          "house_number": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "House Number"
+          },
+          "entrance": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Entrance",
+            "default": ""
+          },
+          "floor": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Floor",
+            "default": ""
+          },
+          "apartment": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Apartment",
+            "default": ""
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Instructions",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "municipality",
+          "house_number"
+        ],
+        "title": "KosovoAddressDetails"
+      },
       "LoginRequest": {
         "properties": {
           "email": {
@@ -7383,6 +7498,15 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ],
+            "title": "Currency",
+            "default": "GBP"
           },
           "payment_method": {
             "type": "string",
@@ -7513,6 +7637,16 @@
               }
             ],
             "title": "Delivery Longitude"
+          },
+          "delivery_address_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KosovoAddressDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -7610,6 +7744,15 @@
               }
             ],
             "title": "Courier"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ],
+            "title": "Currency",
+            "default": "GBP"
           }
         },
         "type": "object",
@@ -7651,6 +7794,15 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ],
+            "title": "Currency",
+            "default": "GBP"
           }
         },
         "type": "object",
@@ -8297,6 +8449,15 @@
       },
       "QuoteRequest": {
         "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ],
+            "title": "Currency",
+            "default": "GBP"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/OrderItem"
@@ -8336,6 +8497,15 @@
           "total": {
             "type": "string",
             "title": "Total"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ],
+            "title": "Currency",
+            "default": "GBP"
           },
           "status": {
             "type": "string",

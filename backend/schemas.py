@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Generic, TypeVar
+from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator, model_validator
 
@@ -111,12 +111,14 @@ class CustomerEdit(CustomerInput):
 
 
 class CustomerOrderEntry(BaseModel):
+    currency: Literal['GBP', 'EUR'] = 'GBP'
     order_id: str
     created_at: datetime
     total: Decimal
 
 
 class CustomerInvoiceEntry(BaseModel):
+    currency: Literal['GBP', 'EUR'] = 'GBP'
     invoice_id: int
     invoice_no: str
     invoice_date: datetime
@@ -155,6 +157,7 @@ class Page(BaseModel, Generic[T]):
 class CustomerHistory(BaseModel):
     order_count: int
     recorded_order_value: Decimal
+    order_values: dict[Literal['GBP', 'EUR'], Decimal] = Field(default_factory=dict)
     last_order_at: datetime | None
     orders: Page[CustomerOrderEntry]
     invoices: Page[CustomerInvoiceEntry]

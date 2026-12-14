@@ -65,7 +65,7 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
       return request(`/staff/orders/${id}/status`, { method: 'PATCH', body: { status } });
     },
-    quoteOrder: items => request('/my/orders/quote', { method: 'POST', body: { items } }),
+    quoteOrder: (items, currency = 'GBP') => request('/my/orders/quote', { method: 'POST', body: { items, ...(currency === 'EUR' ? { currency } : {}) } }),
     orderByRequest(id, { signal } = {}) {
       if (!/^[0-9a-f-]{36}$/i.test(id)) throw new ApiError(404);
       return request(`/my/orders/requests/${id}`, { signal });

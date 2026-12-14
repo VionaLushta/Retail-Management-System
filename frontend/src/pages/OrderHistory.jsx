@@ -23,7 +23,7 @@ export function OrderHistory() {
               <th scope="col">Total</th></tr></thead>
             <tbody>{state.data.items.map(order => <tr key={order.order_id}>
               <td><Link className="text-link" to={`/store/order-history/${order.order_id}`}>Order #{order.order_id}</Link></td>
-              <td>{formatDate(order.created_at)}</td><td><Badge>{order.status || "Recorded"}</Badge></td><td>{money(order.total)}</td>
+              <td>{formatDate(order.created_at)}</td><td><Badge>{order.status || "Recorded"}</Badge></td><td>{money(order.total, order.currency)}</td>
             </tr>)}</tbody>
           </table></div>
           <Pagination page={page} total={state.data.total} onPage={setPage}/>
@@ -50,10 +50,10 @@ export function OrderDetails() {
               <th scope="col">Unit price</th><th scope="col">Line total</th></tr></thead>
             <tbody>{order.items.map(item => <tr key={item.stock_code}>
               <td>{item.description || item.stock_code}</td><td>{item.quantity}</td>
-              <td>{money(item.unit_price)}</td><td>{money(pence(item.unit_price) * item.quantity / 100)}</td>
+              <td>{money(item.unit_price, order.currency)}</td><td>{money(pence(item.unit_price) * item.quantity / 100, order.currency)}</td>
             </tr>)}</tbody>
           </table></div>
-          <p><strong>Total {money(order.total)}</strong></p>
+          <p><strong>Total {money(order.total, order.currency)}</strong></p>
           <p><Link to={'/store/invoices?order=' + order.order_id}>View invoice</Link></p>
         </section>
       </>}</ResourceState>}

@@ -8,11 +8,12 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 from psycopg.errors import CheckViolation
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
 
 from . import auth, neon_runtime
 from .account_database import account_connection
 from .database import DatabaseAccessError
+from .kosovo import KosovoAddressDetails, municipality, phone as kosovo_phone, PostalCode
 from .order_email import send_order_confirmation, send_order_status
 from .routes import DB, STOCK_VALUE
 from .schemas import Page
@@ -82,11 +83,17 @@ class CheckoutRequest(BaseModel):
     items: list[OrderItem] = Field(min_length=1, max_length=100)
     delivery: DeliveryDetails | None = None
     location: DeliveryLocation | None = None
+    address_details: KosovoAddressDetails | None = None
 
     @model_validator(mode='after')
     def unique_products(self):
         if len({item.product_id for item in self.items}) != len(self.items):
             raise ValueError('Each product must appear only once.')
+        if self.address_details:
+            if self.country != 'Kosovo' or municipality(self.city) != self.address_details.municipality:
+                raise ValueError('Delivery city must match the Kosovo municipality.')
+            self.phone = kosovo_phone(self.phone)
+            self.postal_code = TypeAdapter(PostalCode).validate_python(self.postal_code)
         return self
 
 
@@ -96,6 +103,7 @@ class OrderReceipt(BaseModel):
     payment_method: Literal['cash', 'card']
     total: Decimal
     courier: Courier | None = None
+    currency: Literal['GBP', 'EUR'] = 'GBP'
 
 
 class OrderSummary(BaseModel):
@@ -104,6 +112,7 @@ class OrderSummary(BaseModel):
     total: Decimal
     status: OrderStatus
     created_at: datetime
+    currency: Literal['GBP', 'EUR'] = 'GBP'
 
     @model_validator(mode='before')
     @classmethod
@@ -129,6 +138,7 @@ class OrderDetail(OrderSummary):
     courier: Courier | None
     delivery_latitude: float | None
     delivery_longitude: float | None
+    delivery_address_details: KosovoAddressDetails | None = None
 
 
 class StatusChange(BaseModel):
@@ -162,7 +172,10 @@ def order_history(page, page_size, user_id=None, *, status=None, sort='order_id'
     }[sort] + {'asc': ' ASC', 'desc': ' DESC'}[direction]
     with account_connection() as db:
         total = db.execute('SELECT count(*) AS total FROM public.customer_orders' + where, params).fetchone()['total']
-        rows = db.execute('SELECT ' + SUMMARY_COLUMNS + ' FROM public.customer_orders' + where +
+        currency = ', currency' if kosovo_columns(db) else ''
+        if currency and sort == 'total':
+            order_by = 'currency ASC, ' + order_by
+        rows = db.execute('SELECT ' + SUMMARY_COLUMNS + currency + ' FROM public.customer_orders' + where +
                           f' ORDER BY {order_by}, order_id DESC LIMIT %s OFFSET %s',
                           (*params, page_size, (page - 1) * page_size)).fetchall()
     return dict(items=rows, total=total, page=page, page_size=page_size)
@@ -182,7 +195,8 @@ def my_order(order_id: OrderID, customer=Depends(auth.require_roles('customer'))
 def read_order(order_id, *, user_id=None):
     owner_filter, params = (' AND user_id=%s', (user_id,)) if user_id is not None else ('', ())
     with account_connection() as db:
-        row = db.execute('SELECT ' + DETAIL_COLUMNS +
+        currency = ', currency, delivery_address_details' if kosovo_columns(db) else ''
+        row = db.execute('SELECT ' + DETAIL_COLUMNS + currency +
                          ' FROM public.customer_orders WHERE order_id=%s' + owner_filter,
                          (order_id, *params)).fetchone()
     if row is None:
@@ -206,7 +220,8 @@ def staff_order(order_id: OrderID):
 @staff_router.patch('/{order_id}/status', response_model=OrderSummary, dependencies=[Depends(auth.same_origin)])
 def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTasks):
     with account_connection() as db:
-        row = db.execute('SELECT ' + SUMMARY_COLUMNS +
+        columns = SUMMARY_COLUMNS + (', currency' if kosovo_columns(db) else '')
+        row = db.execute('SELECT ' + columns +
                          ' FROM public.customer_orders WHERE order_id=%s FOR UPDATE', (order_id,)).fetchone()
         if row is None:
             raise HTTPException(404, 'Order not found.')
@@ -215,7 +230,7 @@ def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTas
         if payload.status not in TRANSITIONS[row['status']]:
             raise HTTPException(409, 'Order status cannot transition to this value.')
         updated = db.execute('UPDATE public.customer_orders SET status=%s WHERE order_id=%s RETURNING ' +
-                             SUMMARY_COLUMNS, (payload.status, order_id)).fetchone()
+                             columns, (payload.status, order_id)).fetchone()
         recipient = db.execute('SELECT email FROM public.users WHERE user_id=%s', (row['user_id'],)).fetchone()
     tasks.add_task(send_order_status, recipient['email'], order_id, payload.status)
     return updated
@@ -233,12 +248,14 @@ class RecoveredOrder(BaseModel):
     created_at: datetime
     payment_method: Literal['cash', 'card']
     total: Decimal
+    currency: Literal['GBP', 'EUR'] = 'GBP'
     status: Literal['recorded'] = 'recorded'
     items: list[HistoricalOrderItem]
 
 
 class QuoteRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    currency: Literal['GBP', 'EUR'] = 'GBP'
     items: list[OrderItem] = Field(min_length=1, max_length=100)
 
     @model_validator(mode='after')
@@ -256,17 +273,22 @@ class QuoteItem(BaseModel):
 
 @router.get('/requests/{request_id}', response_model=RecoveredOrder)
 def order_by_request(request_id: UUID, db: DB, customer=CUSTOMER):
-    row = db.execute('SELECT ' + ORDER_COLUMNS + ', items FROM public.customer_orders'
+    currency = ', currency' if kosovo_columns(db) else ''
+    row = db.execute('SELECT ' + ORDER_COLUMNS + currency + ', items FROM public.customer_orders'
                      ' WHERE user_id=%s AND request_id=%s', (customer['user_id'], request_id)).fetchone()
     if row is None:
         raise HTTPException(404, 'Order not found.')
     return {**row, 'order_id': str(row['order_id'])}
 
 
-def available_products(db, items, *, include_stock=False):
+def available_products(db, items, *, include_stock=False, currency='GBP', lock=False):
+    if currency == 'EUR' and not kosovo_columns(db):
+        raise HTTPException(409, 'EUR checkout is unavailable.')
+    price = 'unit_price_eur' if currency == 'EUR' else 'unit_price'
     stock = f', {STOCK_VALUE} AS stock_quantity' if include_stock else ''
-    return db.execute(f'''SELECT product_id, stock_code, description, unit_price{stock}
-        FROM public.products WHERE product_id=ANY(%s) AND is_active AND unit_price>0 AND stock_code NOT IN ('D', 'POST')''',
+    locking = ' ORDER BY product_id FOR NO KEY UPDATE' if lock else ''
+    return db.execute(f'''SELECT product_id, stock_code, description, {price} AS unit_price{stock}
+        FROM public.products WHERE product_id=ANY(%s) AND is_active AND {price}>0 AND stock_code NOT IN ('D', 'POST'){locking}''',
         ([item.product_id for item in items],)).fetchall()
 
 
@@ -275,7 +297,7 @@ def order_quote(payload: QuoteRequest, db: DB, customer=CUSTOMER):
     quantities = {item.product_id: item.quantity for item in payload.items}
     prices = {
         row['product_id']: row['unit_price']
-        for row in available_products(db, payload.items, include_stock=True)
+        for row in available_products(db, payload.items, include_stock=True, currency=payload.currency)
         if row.get('stock_quantity') is None or row['stock_quantity'] >= quantities[row['product_id']]
     }
     return [dict(product_id=item.product_id, available=item.product_id in prices,
@@ -290,10 +312,11 @@ def find_order(db, user_id, request_id):
 
 def save_order(db, user_id, payload):
     request_hash = sha256(payload.model_dump_json(exclude={'request_id'}, exclude_none=True).encode()).hexdigest()
+    currency = 'EUR' if payload.address_details else 'GBP'
     order = find_order(db, user_id, payload.request_id)
     new_items = None
     if not order:
-        products = available_products(db, payload.items)
+        products = available_products(db, payload.items, currency=currency, lock=currency == 'EUR')
         by_id = {product['product_id']: product for product in products}
         items = []
         total = Decimal('0.00')
@@ -315,6 +338,10 @@ def save_order(db, user_id, payload):
             extra_columns += ', delivery_latitude, delivery_longitude'
             extra_values += ', %s, %s'
             values += (payload.location.latitude, payload.location.longitude)
+        if payload.address_details:
+            extra_columns += ', currency, delivery_address_details'
+            extra_values += ', %s, %s'
+            values += (currency, Jsonb(payload.address_details.model_dump(mode='json')))
         order = db.execute(f'''INSERT INTO public.customer_orders
             (user_id, request_id, request_hash, address, city, postal_code, country, phone,
              payment_method, items, total{extra_columns})
@@ -329,7 +356,7 @@ def save_order(db, user_id, payload):
         raise HTTPException(409, 'Checkout reference was already used.')
     receipt = OrderReceipt(order_id=str(order['order_id']), customer_id=str(user_id),
                            payment_method=order['payment_method'], total=order['total'],
-                           courier=payload.delivery.courier if payload.delivery else None)
+                           courier=payload.delivery.courier if payload.delivery else None, currency=currency)
     return receipt, new_items
 
 

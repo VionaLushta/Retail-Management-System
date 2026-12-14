@@ -54,6 +54,7 @@ class FinanceReport(BaseModel):
     start: date
     end: date
     group: Group
+    currency: Literal['GBP', 'EUR'] = 'GBP'
     customer_count: int
     product_count: int
     order_count: int
@@ -82,7 +83,8 @@ def period(start, end, group):
 
 
 @router.get('/report', response_model=FinanceReport, dependencies=[REPORT_READ, Depends(validate_query)])
-def report(db: DB, start: date | None = None, end: date | None = None, group: Group = 'month'):
+def report(db: DB, start: date | None = None, end: date | None = None, group: Group = 'month',
+           currency: Literal['GBP', 'EUR'] = 'GBP'):
     first, last = period(start, end, group)
     next_day = last + timedelta(days=1)
     lower = datetime.combine(first, time.min, tzinfo=timezone.utc)
@@ -91,29 +93,36 @@ def report(db: DB, start: date | None = None, end: date | None = None, group: Gr
         (SELECT count(*) FROM public.users WHERE role='customer') AS customer_count,
         (SELECT count(*) FROM public.products) AS product_count,
         has_column_privilege(current_user,'public.customer_orders','status','SELECT')
-            AS cancellation_reporting""").fetchone()
+            AS cancellation_reporting,
+        EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.customer_orders')
+          AND attname='currency' AND NOT attisdropped) AS currency_reporting""").fetchone()
     cancellation_reporting = counts.pop('cancellation_reporting')
+    currency_reporting = counts.pop('currency_reporting', False)
+    if currency == 'EUR' and not currency_reporting:
+        raise HTTPException(409, 'EUR reporting is unavailable.')
+    scope = ' AND currency=%s' if currency_reporting else ''
+    scope_params = (currency,) if currency_reporting else ()
     cancellation_columns = """, count(order_id) FILTER (WHERE status = 'cancelled') AS cancelled_order_count,
         coalesce(sum(total) FILTER (WHERE status = 'cancelled'), 0.00) AS cancelled_order_value""" if cancellation_reporting else ""
     order_rows = db.execute(f"""SELECT date_trunc(%s, created_at AT TIME ZONE 'UTC')::date AS period,
         count(order_id) AS order_count, sum(total) AS order_value{cancellation_columns}
         FROM public.customer_orders
-        WHERE created_at >= %s AND created_at < %s GROUP BY 1 ORDER BY 1""",
-        (group, lower, upper)).fetchall()
-    products = db.execute("""SELECT item.product_id, max(item.stock_code) AS stock_code,
+        WHERE created_at >= %s AND created_at < %s{scope} GROUP BY 1 ORDER BY 1""",
+        (group, lower, upper, *scope_params)).fetchall()
+    products = db.execute(f"""SELECT item.product_id, max(item.stock_code) AS stock_code,
         max(item.description) AS description, sum(item.quantity) AS quantity
         FROM public.customer_orders o CROSS JOIN LATERAL
         jsonb_to_recordset(o.items) AS item(product_id bigint, stock_code text, description text, quantity int)
-        WHERE o.created_at >= %s AND o.created_at < %s
+        WHERE o.created_at >= %s AND o.created_at < %s{scope}
         GROUP BY item.product_id ORDER BY quantity DESC, item.product_id ASC LIMIT 5""",
-        (lower, upper)).fetchall()
+        (lower, upper, *scope_params)).fetchall()
     expense_rows = None
-    if db.execute("SELECT to_regclass('public.expenses') IS NOT NULL AS available").fetchone()['available']:
+    if currency == 'GBP' and db.execute("SELECT to_regclass('public.expenses') IS NOT NULL AS available").fetchone()['available']:
         expense_rows = db.execute("""SELECT date_trunc(%s, expense_date::timestamp)::date AS period,
             sum(amount) AS amount FROM public.expenses
             WHERE cancelled_at IS NULL AND expense_date >= %s AND expense_date < %s
             GROUP BY 1 ORDER BY 1""", (group, first, next_day)).fetchall()
-    return dict(**counts, start=first, end=last, group=group,
+    return dict(**counts, start=first, end=last, group=group, currency=currency,
                 order_count=sum(row['order_count'] for row in order_rows),
                 order_value=sum((row['order_value'] for row in order_rows), Decimal('0.00')),
                 cancelled_order_count=sum(row['cancelled_order_count'] for row in order_rows) if cancellation_reporting else None,
