@@ -2,14 +2,11 @@
 
 Python 3.12 / FastAPI backend with a verified PostgreSQL 18 historical dataset.
 Teammates can develop against fixtures and the API contract without installing
-PostgreSQL or importing the dataset. The React/Vite frontend now includes four
-role-specific experiences with explicit synthetic demo mode. See
-[frontend startup and limits](frontend/README.md).
+PostgreSQL or importing the dataset. The React/Vite frontend includes customer, administrative, logistics and courier experiences. See [frontend startup and limits](frontend/README.md).
 
-**Current limits:** the API intentionally runs on localhost, requires application
-login, and uses a restricted SELECT-only database role. Shared hosting and initial
-application-account provisioning are not complete. No startup command creates
-tables, imports data, or creates an administrator.
+Order confirmation issues a historical invoice. Authorized roles can open, download and print it, with access scoped by role, ownership or current shipment assignment. See [invoice and courier setup](docs/INVOICE_AND_COURIER.md).
+
+Application startup does not provision accounts, import data or apply migrations. Live writes require a separately configured account-writer profile.
 
 ## Start here
 
