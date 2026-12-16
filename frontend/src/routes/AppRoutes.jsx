@@ -10,14 +10,14 @@ import AccountForm from '../pages/AccountForms';
 import Inventory from '../pages/Inventory';
 import ChangeAccountRole from '../pages/ChangeAccountRole';
 import { Overview, RecordList, RecordDetail, TeamAccounts } from '../pages/AdminPages';
-import { StoreHome, Catalog, StoreProduct, Cart, Checkout, Account, Orders, OrderDetails, StaffOrders, Invoices } from '../pages/StorePages';
+import { StoreHome, Wishlist, Catalog, StoreProduct, Cart, Checkout, Account, Orders, OrderDetails, StaffOrders, Invoices } from '../pages/StorePages';
 import { Empty } from '../components/UI';
 
 export function RequireSession({ store = false, children }) {
   const { user, loading } = useApp();
   const location = useLocation();
   if (loading) return <main className="loading" role="status">Checking your session…</main>;
-  if (!user) return <Navigate to={store ? "/login/customer" : "/login"} state={{ checkout: location.pathname === "/store/checkout" }} replace/>;
+  if (!user) return <Navigate to={store && location.pathname !== "/store/checkout" ? "/login/customer" : "/login"} state={{ checkout: location.pathname === "/store/checkout" }} replace/>;
   if (!Object.hasOwn(roles, user.role) || (store ? user.role !== 'customer' : user.role === 'customer')) return <Navigate to="/unauthorized" replace/>;
   return children;
 }
@@ -28,7 +28,7 @@ export function Access({ page, children }) {
 function Home() {
   const { user,loading } = useApp();
   if (loading) return <p role="status" className="loading">Checking your session…</p>;
-  return <Navigate to={roles[user?.role]?.home || '/login'} replace/>;
+  return <Navigate to={roles[user?.role]?.home || '/store'} replace/>;
 }
 function StorefrontAccess() {
   const { user, loading } = useApp();
@@ -66,7 +66,7 @@ export default function AppRoutes() {
       <Route path="expenses" element={<Access page="expenses"><Empty title="Expense workspace unavailable"/></Access>}/>
     </Route>
     <Route path="/store" element={<StorefrontAccess/>}>
-      <Route index element={<StoreHome/>}/><Route path="catalog" element={<Catalog/>}/><Route path="products/:id" element={<StoreProduct/>}/><Route path="cart" element={<Cart/>}/><Route path="checkout" element={<RequireSession store><Checkout/></RequireSession>}/><Route path="account" element={<RequireSession store><Account/></RequireSession>}/><Route path="orders" element={<RequireSession store><Orders/></RequireSession>}/><Route path="orders/:id" element={<RequireSession store><OrderDetails/></RequireSession>}/><Route path="invoices" element={<RequireSession store><Invoices/></RequireSession>}/>
+      <Route index element={<StoreHome/>}/><Route path="wishlist" element={<Wishlist/>}/><Route path="catalog" element={<Catalog/>}/><Route path="products/:id" element={<StoreProduct/>}/><Route path="cart" element={<Cart/>}/><Route path="checkout" element={<RequireSession store><Checkout/></RequireSession>}/><Route path="account" element={<RequireSession store><Account/></RequireSession>}/><Route path="orders" element={<RequireSession store><Orders/></RequireSession>}/><Route path="orders/:id" element={<RequireSession store><OrderDetails/></RequireSession>}/><Route path="invoices" element={<RequireSession store><Invoices/></RequireSession>}/>
     </Route>
     <Route path="/unauthorized" element={<main id="main-content" className="standalone"><Empty title="This space is not available to your account">The server remains the authority for permissions.<p><Link to="/" className="button primary">Back to my workspace</Link></p></Empty></main>}/>
     <Route path="*" element={<main id="main-content" className="standalone"><Empty title="Page not found"><Link to="/">Return to your workspace</Link></Empty></main>}/>

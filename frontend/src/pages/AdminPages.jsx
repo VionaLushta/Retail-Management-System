@@ -7,6 +7,9 @@ import { Badge, DataTable, Empty, PageHeading, Pagination, ProductArt, ResourceS
 import SearchAutocomplete, { SearchForm } from '../components/SearchAutocomplete';
 import { allowed, money, roles } from '../services/policy';
 import { provenance } from '../services/product-images';
+import { customerLabel, customerName, customerEmail } from '../services/customer';
+import { SalesOverview, ProductEditor } from '../components/StoreManagement';
+import PaymentStatus from '../components/PaymentStatus';
 
 const names = row => [row.first_name, row.last_name].filter(Boolean).join(' ') || 'Name not provided';
 
@@ -35,6 +38,7 @@ export function Overview() {
       <OverviewCount resource="customers" title="Total customers" icon={Users}/>
       <OverviewCount resource="invoices" title="Total invoices" icon={Receipt}/>
     </div>
+    <SalesOverview/>
     <section className="panel" aria-labelledby="quick-actions">
       <h2 id="quick-actions">Quick Actions</h2>
       <div className="team-actions">
@@ -128,6 +132,8 @@ export function RecordList({ resource, selectedId }) {
   const { user } = useApp();
   const navigate = useNavigate();
   const explorer = user.role === 'supervisor';
+  const [editing, setEditing] = useState(null);
+  const canEdit = resource === 'products' && user.role === 'super_admin';
   const detailPanel = useRef(null);
   useEffect(() => {
     if (selectedId) detailPanel.current?.focus();
@@ -144,6 +150,7 @@ export function RecordList({ resource, selectedId }) {
     sort: sort.key, direction: sort.key ? (sort.reverse ? 'desc' : 'asc') : undefined,
   });
   const rows = state.data?.items || [];
+  const hasAliases = resource === 'customers' && rows.some(row => !customerName(row));
   const title = resource[0].toUpperCase() + resource.slice(1);
   const filterLabel = { products: 'Catalog status', customers: 'Customer country', invoices: 'Invoice year' }[resource];
   const searchLabel = {
@@ -161,18 +168,22 @@ export function RecordList({ resource, selectedId }) {
     { key:'current_price', label:'Price', sortable:true, render:row => money(row.current_price) },
     { key:'is_active', label:'Catalog status', render:row => <Badge tone={row.is_active ? 'green' : ''}>{row.is_active ? 'Active' : 'Inactive'}</Badge> },
   ] : resource === 'customers' ? [
-    { key:'first_name', label:'Customer', sortable:true, render:row => <strong>{names(row)}</strong> },
+    { key:'first_name', label:'Customer', sortable:true, render:row => <strong>{customerLabel(row)}</strong> },
     { key:'original_customer_id', label:'Source ID', sortable:true },
     { key:'country', label:'Customer country', sortable:true },
-    { key:'email', label:'Email' },
+    { key:'email', label:'Email', render:row => customerEmail(row) || '—' },
   ] : [
     { key:'invoice_no', label:'Invoice', sortable:true, render:row => <strong>{row.invoice_no}</strong> },
     { key:'invoice_date', label:'Invoice date', sortable:true, render:row => row.invoice_date.slice(0,10) },
-    { key:'customer', label:'Customer', render:row => row.customer ? names(row.customer) : 'Not provided / withheld' },
+    { key:'customer', label:'Customer', render:row => row.customer ? customerLabel(row.customer) : 'Not provided / withheld' },
     { key:'total', label:'Total', sortable:true, render:row => money(row.total) },
+    { key:'payment_status', label:'Payment status', render:row => <PaymentStatus invoice={row}/> },
   ];
   return <>
-    <PageHeading title={title}/>
+    {editing && <ProductEditor product={editing} onClose={() => setEditing(null)}
+      onSaved={id => { setEditing(null); navigate('/app/products/' + id); }}/>}
+    <PageHeading title={title} action={canEdit && <button className="button primary" onClick={() => setEditing({})}>Add product</button>} description={hasAliases
+      ? 'Unnamed customers have fictional names. Addresses ending in @example.invalid are for display only.' : undefined}/>
     <div className={explorer ? 'records-explorer-grid' : undefined}>
     <section className="panel records-panel">
       <div className="table-toolbar">
@@ -200,7 +211,8 @@ export function RecordList({ resource, selectedId }) {
       </div>
       <p className="table-note">Search, filters and sorting apply to all records.</p>
       <ResourceState state={state}>
-        <DataTable columns={[...columns, { key:'view', label:'Details', render:detail }]} rows={rows}
+        <DataTable columns={[...columns, { key:'view', label:'Details', render:row => <>{detail(row)}
+          {canEdit && <button className="text-link" onClick={() => setEditing(row)} aria-label={`Edit ${row.stock_code}`}>Edit</button>}</> }]} rows={rows}
           rowKey={key} sort={sort} label={title} setSort={next => { setSort(next); setPage(1); }}/>
         <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>
       </ResourceState>
@@ -218,7 +230,7 @@ export function RecordList({ resource, selectedId }) {
 
 function recordTitle(resource, row) {
   if (resource === 'products') return row.description || row.stock_code;
-  if (resource === 'customers') return names(row);
+  if (resource === 'customers') return customerLabel(row);
   return `Invoice ${row.invoice_no}`;
 }
 
@@ -234,15 +246,19 @@ function RecordFields({ resource, row }) {
     </dl>
   </>;
   if (resource === 'customers') return <dl>
-    {['original_customer_id', 'email', 'phone', 'country'].map(field =>
-      <React.Fragment key={field}><dt>{field.replaceAll('_', ' ')}</dt><dd>{row[field] || 'Not provided'}</dd></React.Fragment>)}
+    <dt>Record ID</dt><dd>{row.customer_id}</dd>
+    {!customerName(row) && <><dt>Name source</dt><dd>Fictional alias</dd></>}
+    {customerEmail(row) && <><dt>{row.email?.trim() ? 'Email' : 'Sample email'}</dt><dd>{customerEmail(row)}</dd></>}
+    {['original_customer_id', 'phone', 'country'].filter(field => String(row[field] ?? '').trim()).map(field =>
+      <React.Fragment key={field}><dt>{field === 'original_customer_id' ? 'Source ID' : field}</dt><dd>{row[field]}</dd></React.Fragment>)}
   </dl>;
   return <>
     <dl>
       <dt>Invoice date</dt><dd>{row.invoice_date.replace('T', ' ')}</dd>
-      <dt>Customer</dt><dd>{row.customer ? names(row.customer) : 'Not provided / withheld'}</dd>
+      <dt>Customer</dt><dd>{row.customer ? customerLabel(row.customer) : 'Not provided / withheld'}</dd>
       <dt>Invoice total</dt><dd>{money(row.total)}</dd>
-      <dt>Payment status</dt><dd>Not tracked in this response</dd>
+      <dt>Payment status</dt><dd><PaymentStatus invoice={row}/></dd>
+      <dt>Document</dt><dd><a href={`/api/invoices/${row.invoice_id}/pdf`} download className="button secondary">Download PDF</a></dd>
     </dl>
     <div className="table-scroll">
       <table>
@@ -274,7 +290,7 @@ export function RecordDetail({ resource }) {
     <ResourceState state={state}>{row && <>
       <PageHeading title={recordTitle(resource, row)}
         action={resource === 'products' && allowed(user.role, 'inventory') &&
-          <Link className="button secondary" to="/app/inventory">Manage stock</Link>}/>
+          <Link className="button secondary" to="/app/inventory" state={{ product: row }}>Manage stock</Link>}/>
       <section className="panel detail-panel"><RecordFields resource={resource} row={row}/></section>
     </>}</ResourceState>
   </>;

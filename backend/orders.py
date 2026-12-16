@@ -1,5 +1,6 @@
 """Checkout for authenticated customer accounts."""
 from datetime import datetime
+from contextlib import closing
 from decimal import Decimal
 from hashlib import sha256
 from typing import Annotated, Literal
@@ -12,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from . import auth, neon_runtime
 from .account_database import account_connection
-from .database import DatabaseAccessError
+from .database import DatabaseAccessError, get_connection
 from .order_email import send_order_confirmation, send_order_status
 from .schemas import Page
 from .search import pattern
@@ -112,6 +113,8 @@ class PurchasedItem(OrderItem):
 
 
 class OrderDetail(OrderSummary):
+    invoice_id: int | None = None
+    payment_status: str | None = None
     payment_method: Literal['cash', 'card']
     address: str | None
     city: str | None
@@ -168,6 +171,18 @@ def my_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12,
     return order_history(page, page_size, customer['user_id'], search=search)
 
 
+@router.post('/{order_id}/cancel', response_model=OrderSummary, dependencies=[Depends(auth.same_origin)])
+def cancel_order(order_id: OrderID, tasks: BackgroundTasks, customer=Depends(auth.require_roles('customer'))):
+    with account_connection() as db:
+        row = db.execute("UPDATE public.customer_orders SET status='cancelled' "
+                         "WHERE order_id=%s AND user_id=%s AND status='pending' RETURNING " + SUMMARY_COLUMNS,
+                         (order_id, customer['user_id'])).fetchone()
+        if not row:
+            raise HTTPException(409, 'Only your pending orders can be cancelled.')
+    tasks.add_task(send_order_status, customer['email'], order_id, 'cancelled')
+    return row
+
+
 @router.get('/{order_id}', response_model=OrderDetail, dependencies=[Depends(auth.same_origin)])
 def my_order(order_id: OrderID, customer=Depends(auth.require_roles('customer'))):
     return read_order(order_id, user_id=customer['user_id'])
@@ -181,6 +196,12 @@ def read_order(order_id, *, user_id=None):
                          (order_id, *params)).fetchone()
     if row is None:
         raise HTTPException(404, 'Order not found.')
+    with closing(get_connection()) as reader:
+        linked = next(reader).execute("""SELECT invoice_id,to_jsonb(invoices)->>'payment_status' AS payment_status
+            FROM public.invoices WHERE invoice_no=%s AND to_jsonb(invoices)->>'order_id'=%s""",
+            (f'WEB-{order_id}', str(order_id))).fetchone()
+        if linked:
+            row.update(linked)
     return row
 
 

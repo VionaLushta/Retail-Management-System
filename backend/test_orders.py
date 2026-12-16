@@ -24,6 +24,17 @@ class OrderTests(TestCase):
         )
         self.db = Mock()
 
+    def test_customer_can_only_cancel_own_pending_order(self):
+        with patch.object(orders, 'account_connection') as connection:
+            connection.return_value.__enter__.return_value = self.db
+            self.db.execute.return_value.fetchone.return_value = None
+            with self.assertRaises(HTTPException) as exc:
+                orders.cancel_order(8, Mock(), {'user_id': 42})
+            self.assertEqual(exc.exception.status_code, 409)
+            sql, args = self.db.execute.call_args.args
+            self.assertEqual(args, (8, 42))
+            self.assertIn("AND user_id=%s AND status='pending'", sql)
+
     def test_saves_catalog_prices_and_replays_original_receipt(self):
         stored = {}
 

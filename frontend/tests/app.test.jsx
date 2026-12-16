@@ -10,14 +10,39 @@ import AppRoutes from '../src/routes/AppRoutes';
 import { localProxy } from '../vite.config';
 import { imageFor, provenance } from '../src/services/product-images';
 import { ProductArt } from '../src/components/UI';
+import { paymentLabel } from '../src/components/PaymentStatus';
 import { existsSync } from 'node:fs';
 const { render, screen, fireEvent, waitFor, cleanup } = await import('@testing-library/react');
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.sessionStorage.clear(); });
 const denied = async () => { throw new ApiError(401); };
-const sampleApi = role => () => ({ ...createDemoApi(), me: async () => demoUser(role) });
+const sampleApi = role => () => {
+  const api = createDemoApi();
+  return { ...api, me: async () => demoUser(role), async list(resource, options) {
+    // The offline import has no active products. Supply one verified storefront item.
+    if (resource === 'catalog/products' && options?.availableOnly) {
+      const row = products.find(product => product.stock_code === '85123A');
+      return {items: [{...row, is_active:true}], total: 1, page:1, page_size:12};
+    }
+    return api.list(resource, options);
+  }};
+};
 function mount(path='/app/overview', apiFactory=sampleApi('super_admin')) {
   return render(<MemoryRouter initialEntries={[path]}><AppProvider apiFactory={apiFactory}><AppRoutes/></AppProvider></MemoryRouter>);
 }
+test('anonymous customers retain the same alias, email and source ID across views', async () => {
+  const customer = Object.freeze({ customer_id: 1, original_customer_id: '16692', country: 'United Kingdom',
+    first_name: null, last_name: null, email: null, phone: null });
+  mount('/app/customers', () => ({ ...sampleApi('super_admin')(),
+    list: async () => ({ items: [customer], total: 1 }), detail: async () => customer }));
+  await screen.findByText('Oliver Meyer');
+  const email = screen.getByText('oliver.meyer.1@example.invalid').textContent;
+  assert.ok(screen.getByText('16692'));
+  fireEvent.click(screen.getByRole('link', { name: /View record Oliver Meyer/ }));
+  await screen.findByRole('heading', { name: 'Oliver Meyer' });
+  assert.ok(screen.getByText(email));
+  assert.ok(screen.getByText('16692'));
+  assert.equal(screen.queryByText('Not provided'), null);
+});
 test('role boundaries match existing backend roles', () => {
   assert.equal(allowed('supervisor', 'users'), false);
   assert.equal(allowed('supervisor', 'products'), true);
@@ -83,6 +108,28 @@ test('API ignores raw server error messages and protects credentials from respon
   const api=createApi({fetcher:async()=>({ok:false,status:503,json:async()=>({error:'DO_NOT_DISPLAY'})})});
   await assert.rejects(api.me(),error=>error instanceof ApiError && !error.message.includes('DO_NOT_DISPLAY'));
 });
+test('product details retry a transient failure once but respect cancellation and access errors', async () => {
+  for (const status of [0, 503, 403, 404]) {
+    let calls = 0;
+    const api = createApi({ fetcher: async url => {
+      assert.equal(url, '/api/products/12');
+      calls++;
+      if (!status) throw new TypeError('offline');
+      return { ok: false, status };
+    }});
+    await assert.rejects(api.detail('products', 12), { status });
+    assert.equal(calls, status === 0 || status === 503 ? 2 : 1);
+  }
+  const controller = new AbortController();
+  let attempts = 0;
+  const api = createApi({ fetcher: async () => {
+    attempts++;
+    controller.abort();
+    return { ok: false, status: 503 };
+  }});
+  await assert.rejects(api.detail('products', 12, { signal: controller.signal }));
+  assert.equal(attempts, 1);
+});
 test('login uses exact cookie-session contract and listing encodes search',async()=>{
   const calls=[];
   const api=createApi({fetcher:async(...args)=>{calls.push(args);return {ok:true,status:200,json:async()=>({})};}});
@@ -115,6 +162,18 @@ test('expense manager interface is distinct and cannot navigate business records
   mount('/app/invoices', sampleApi('payment_admin'));assert.ok(await screen.findByRole('heading',{name:'Invoices'}));
   assert.equal(screen.queryByRole('link',{name:'Products'}),null);
   assert.equal(screen.queryByRole('link',{name:'Expenses'}),null);
+});
+test('visitors land on the public store and direct checkout requires sign-in',async()=>{
+  const guest = () => ({ me: denied, list: async resource => {
+    assert.equal(resource, 'public/products');
+    return {items:[],total:0};
+  }});
+  const home = mount('/', guest);
+  await screen.findByRole('heading',{name:/Little things/});
+  assert.equal(screen.queryByRole('heading',{name:'Choose your role'}), null);
+  home.unmount();
+  mount('/store/checkout', guest);
+  await screen.findByRole('heading',{name:'Choose your role'});
 });
 test('customer lands in storefront without administrative sidebar',async()=>{
   mount('/store', sampleApi('customer'));assert.ok(await screen.findByRole('heading',{name:/Little things/}));
@@ -152,10 +211,12 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
   mount('/store/products/444', apiFactory);
   fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
   fireEvent.click(screen.getByRole('link', { name: 'View bag' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Already have an account? Sign in' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Checkout' }));
+  await screen.findByRole('heading', { name: 'Choose your role' });
+  fireEvent.click(screen.getByRole('link', { name: 'Customer' }));
   fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'guest@example.test' } });
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'A-strong-password' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in securely' }));
   await screen.findByRole('heading', { name: 'Checkout' });
   assert.ok(screen.getByRole('heading', { name: 'Your shopping bag' }));
   const fields = {
@@ -342,12 +403,45 @@ test('product search and numeric sorting work with fixture API data',async()=>{
   await waitFor(()=>assert.ok(screen.getAllByRole('row').slice(1).every(row=>/LANTERN/i.test(row.textContent))));
   assert.ok(screen.getByText('WHITE METAL LANTERN'));
 });
+test('payment labels distinguish demo payments, recorded payments and adjustments', () => {
+  const invoice = { invoice_id: 1, invoice_no: '536365', total: '139.12' };
+  assert.equal(paymentLabel(invoice), 'Paid (demo)');
+  assert.equal(paymentLabel({ ...invoice, invoice_id: 5 }), 'Pending (demo)');
+  assert.equal(paymentLabel({ ...invoice, invoice_id: 8 }), 'Failed (demo)');
+  assert.equal(paymentLabel({ ...invoice, invoice_no: 'C123', total: '-9.00' }), 'Cancelled');
+  assert.equal(paymentLabel({ ...invoice, total: '-9.00' }), 'Credit');
+  assert.equal(paymentLabel({ ...invoice, total: '0.00' }), 'No payment due');
+  assert.equal(paymentLabel({ ...invoice, total: null }), 'Unverified');
+  assert.equal(paymentLabel({ ...invoice, payment_status: 'refunded' }), 'Refunded');
+});
+test('customer cancels only after confirming the pending order', async () => {
+  let cancelled = false;
+  const saved = window.confirm;
+  window.confirm = () => true;
+  try {
+    mount('/store/orders/9', () => ({
+      me: async () => demoUser('customer'),
+      detail: async () => ({ order_id: '9', status: cancelled ? 'cancelled' : 'pending',
+        items: [], total:'10.00', payment_method:'cash', created_at:'2026-01-01T12:00:00Z' }),
+      cancelOrder: async id => { assert.equal(id, '9'); cancelled = true; },
+    }));
+    await screen.findByRole('list', {name:'Order progress'});
+    fireEvent.click(screen.getByRole('button', {name:'Cancel order'}));
+    await screen.findByText('Cancelled');
+    assert.equal(screen.queryByRole('button', {name:'Cancel order'}), null);
+  } finally { window.confirm = saved; }
+});
+test('invoice list shows labeled demo payments', async () => {
+  mount('/app/invoices');
+  await screen.findByRole('columnheader', { name: 'Payment status' });
+  assert.ok(screen.getAllByText('Paid (demo)').length);
+});
 test('invoice details preserve historical item fields',async()=>{
   mount('/app/invoices/1');
   await screen.findByRole('heading',{name:'Invoice DEMO-0001'});
   assert.ok(screen.getByRole('columnheader',{name:'Historical price'}));
   assert.ok(screen.getByText('WHITE HANGING HEART T-LIGHT HOLDER'));
-  assert.ok(screen.getByText('Not tracked in this response'));
+  assert.ok(screen.getByText('Paid (demo)'));
 });
 
 test('real registration submits customer fields without a client-selected role',async()=>{

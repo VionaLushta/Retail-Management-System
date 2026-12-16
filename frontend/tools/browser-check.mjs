@@ -37,6 +37,7 @@ try {
   let inventoryReadFailure;
   let inventoryEmpty = false;
   let inventoryReadGate;
+  let productReads = 0;
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -52,17 +53,28 @@ try {
       return route.fulfill({ json: account(signedInRole), headers: { 'set-cookie': syntheticCookie } });
     }
     const hasSession = signedInRole && (await request.headerValue('cookie'))?.includes('retail_test=session');
+    if (path === '/api/public/products/1' || (hasSession && path === '/api/catalog/products/1')) return route.fulfill({ json: product });
     if (path === '/api/public/products' || (hasSession && path === '/api/catalog/products')) {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (!hasSession) return route.fulfill({ status: 401, json: {} });
+    if (path === '/api/staff/overview') return route.fulfill({ json: {
+      pending: 1, delivered: 2, sales: 25, low: 3, empty: 4, months: [{ month: '2026-01', sales: 25 }],
+    } });
     if (path === '/api/products') {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (path === '/api/products/1') return route.fulfill({ json: product });
+    if (path === '/api/products/12') {
+      if (++productReads === 1) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: { ...product, product_id: 12, description: 'ALARM CLOCK BAKELIKE RED' } });
+    }
     if (path === '/api/customers') return route.fulfill({ json: {
       items: [{ customer_id: 11, first_name: 'Synthetic', last_name: 'Customer',
         original_customer_id: 'SOURCE11', email: 'customer@example.invalid' }], total: 1,
+    } });
+    if (path === '/api/invoices/1') return route.fulfill({ json: {
+      invoice_id: 1, invoice_no: '536365', invoice_date: '2010-12-01T08:26:00', total: '139.12', items: [],
     } });
     if (path === '/api/invoices' || path === '/api/my/invoices') return route.fulfill({ json: {
       items: [{ invoice_id: 12, invoice_no: 'TEST12', invoice_date: '2026-01-01T00:00:00Z', total: '10.00' }], total: 1,
@@ -76,7 +88,7 @@ try {
       if (inventoryReadFailure) return route.fulfill({ status: inventoryReadFailure, json: {} });
       if (inventoryEmpty) return route.fulfill({ json: {
         items: [], total: 0, summary: { total: 0, in_stock: 0, low_stock: 0, out_of_stock: 0 },
-        history_available: true,
+        history_available: true, stock_writes_available: true,
       } });
       const params = new URL(request.url()).searchParams;
       const stockStatus = inventoryQuantity > 5 ? 'in_stock' : inventoryQuantity > 0 ? 'low_stock' : 'out_of_stock';
@@ -84,10 +96,11 @@ try {
       const matches = (!term || product.stock_code.toLowerCase().includes(term))
         && (!params.get('stock_status') || params.get('stock_status') === stockStatus);
       return route.fulfill({ json: {
-        items: matches ? [{ ...product, stock_quantity: inventoryQuantity, stock_status: stockStatus }] : [],
+        items: matches ? [{ ...product, stock_quantity: inventoryQuantity, stock_status: stockStatus,
+          inventory_version: 1, inventory_manual_reserved: 0, inventory_order_reserved: 0, inventory_incoming: 0 }] : [],
         total: matches ? 1 : 0, summary: { total: 1, in_stock: Number(stockStatus === 'in_stock'),
           low_stock: Number(stockStatus === 'low_stock'), out_of_stock: Number(stockStatus === 'out_of_stock') },
-        history_available: true,
+        history_available: true, stock_writes_available: true,
       } });
     }
     if (path === '/api/inventory/export' && signedInRole === 'super_admin') {
@@ -223,9 +236,31 @@ try {
       assert.equal(await quick.getByRole('link', { name: 'Manage team accounts' }).getAttribute('href'), '/app/users');
       assert.equal(await quick.getByRole('link', { name: 'View inventory' }).getAttribute('href'), '/app/inventory');
       assert.equal(await quick.getByRole('link', { name: 'Manage orders' }).getAttribute('href'), '/app/orders');
+      await page.getByRole('heading', {name:/Delivered sales/}).waitFor();
+      await page.goto(base + '/app/products');
+      await page.getByRole('button', {name: 'Add product'}).click();
+      await page.getByRole('dialog').getByLabel('SKU').waitFor();
+      await page.getByRole('button', {name:'Close dialog'}).click();
+      await page.getByRole('button', {name:'Edit 85123A'}).click();
+      assert.equal(await page.getByLabel('Product name', {exact:true}).inputValue(), product.description);
+      await page.getByRole('button', {name:'Close dialog'}).click();
+      console.log('PASS: Live report layout and product editing controls');
+      await page.goto(base + '/app/products/12');
+      await page.getByRole('heading', { name: 'ALARM CLOCK BAKELIKE RED' }).waitFor();
+      assert.equal(productReads, 2);
+      console.log('PASS: Product 12 opens after a temporary service failure');
+      await page.goto(base + '/app/invoices/1');
+      await page.getByText('Paid (demo)', { exact: true }).waitFor();
+      await page.reload();
+      await page.getByText('Paid (demo)', { exact: true }).waitFor();
+      console.log('PASS: Invoice 1 shows a stable, labeled demo payment');
       await page.goto(base + '/app/inventory');
       const inventoryTable = page.getByRole('table', { name: 'Inventory stock' });
       const overview = page.getByRole('region', { name: 'Inventory overview' });
+      await inventoryTable.getByRole('button', {name:'Manage stock'}).click();
+      await page.getByLabel('Adjustment type').selectOption('restock');
+      await page.getByRole('dialog').getByRole('button', {name:'Cancel'}).click();
+      console.log('PASS: Inventory management and restock form');
       await inventoryTable.getByText('Out of Stock', { exact: true }).waitFor();
       for (const [width, columns] of [[1440, 4], [850, 2], [390, 2]]) {
         await page.setViewportSize({ width, height: 844 });
@@ -364,6 +399,32 @@ try {
     console.log(`PASS: ${title} login, reload and logout`);
   }
   assert.equal(logins, roles.length);
+  await page.goto(base + '/');
+  await page.getByRole('heading', { name: /Little things/ }).waitFor();
+  await page.getByRole('link',{name:/Explore the collection/}).click();
+  await page.getByLabel('Category').selectOption('lighting');
+  await page.getByLabel('Max GBP').fill('10');
+  const filtered = page.waitForRequest(req => req.url().includes('category=lighting') && req.url().includes('max_price=10'));
+  await page.getByRole('button',{name:'Apply filters'}).click();
+  await filtered;
+  await page.locator('.product-card').first().click();
+  await page.getByRole('button', { name: 'Add to bag' }).click();
+  await page.getByRole('button', { name: 'Save to wishlist' }).click();
+  await page.getByRole('link', { name: 'View bag' }).click();
+  await page.reload();
+  await page.getByRole('link', { name:'Wishlist' }).click();
+  await page.getByRole('button', { name:'Remove' }).click();
+  await page.getByRole('link', { name:/Shopping bag, 1/ }).click();
+  console.log('PASS: Bag and wishlist survive reload');
+  await page.getByRole('link', { name: 'Checkout' }).click();
+  await page.waitForURL(base + '/login');
+  await page.getByRole('link', { name: 'Customer', exact: true }).click();
+  await page.getByLabel('Email address').fill('test@example.invalid');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Sign in securely' }).click();
+  await page.getByRole('heading', { name: 'Checkout' }).waitFor();
+  await page.getByRole('link', { name: /WHITE HANGING HEART/ }).waitFor();
+  console.log('PASS: Public homepage, guest bag, sign-in and checkout review');
 } finally {
   await browser?.close();
   await server.close();

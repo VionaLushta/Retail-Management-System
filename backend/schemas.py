@@ -28,6 +28,7 @@ class Customer(BaseModel):
 
 
 class Invoice(BaseModel):
+    payment_status: str | None = None
     invoice_id: int
     invoice_no: str
     invoice_date: datetime

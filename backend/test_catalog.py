@@ -53,6 +53,14 @@ class CatalogTests(unittest.TestCase):
         self.user['is_active']=False
         self.assertEqual(self.client.get('/api/catalog/products/3').status_code,401)
 
+    def test_category_and_price_range_are_applied_before_paging(self):
+        for path in ('/api/public/products', '/api/catalog/products'):
+            self.assertEqual(self.client.get(path+'?min_price=5&max_price=1').status_code, 422)
+            response = self.client.get(path+'?category=decor&min_price=9&max_price=9&page_size=1')
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['items'][0]['product_id'], 3)
+            self.assertEqual(self.client.get(path+'?category=unknown').status_code, 422)
+
     def test_guest_catalog_exposes_only_public_product_fields(self):
         self.client.cookies.clear()
         page = self.client.get('/api/public/products', params={'page_size': 1})

@@ -12,9 +12,25 @@ $chrome = @(
 if (!$chrome) { throw 'Google Chrome was not found.' }
 $curl = (Get-Command curl.exe -CommandType Application).Source
 $null = Get-Command npm.cmd -CommandType Application
+$store = 'http://127.0.0.1:5173/'
+
+function Open-RetailStore {
+    Start-Process -FilePath $chrome -ArgumentList '--guest', '--new-window', $store
+    Write-Host "Opened $store in Chrome Guest."
+}
 
 $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
 $occupied = @($listeners | Where-Object { $_.Port -in 8000, 5173 } | Select-Object -ExpandProperty Port -Unique)
+if ($occupied.Count -eq 2) {
+    $page = Invoke-WebRequest -UseBasicParsing -Uri $store -TimeoutSec 5
+    $api = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/openapi.json' -TimeoutSec 5
+    $status = & $curl --noproxy '*' --silent --output NUL --write-out '%{http_code}' --max-time 5 "${store}api/products"
+    if ($page.Content -match '<title>Retail Studio</title>' -and
+        $api.info.title -eq 'Retail Management System' -and $status -eq '401') {
+        Open-RetailStore
+        return
+    }
+}
 if ($occupied.Count) { throw "Local ports already in use: $($occupied -join ', ')." }
 
 $logs = Join-Path ([IO.Path]::GetTempPath()) ('retail-local-' + [guid]::NewGuid().ToString('N'))
@@ -51,8 +67,6 @@ $frontendErrors = Join-Path $logs 'frontend.stderr.log'
 $vite = Start-Process -FilePath $env:ComSpec -ArgumentList '/d /c npm.cmd run dev -- --configLoader runner' `
     -WorkingDirectory $frontend -WindowStyle Hidden -PassThru -RedirectStandardError $frontendErrors `
     -RedirectStandardOutput (Join-Path $logs 'frontend.stdout.log')
-$login = 'http://127.0.0.1:5173/login'
-Wait-ForLocalService $vite 'Frontend' $login '200' $frontendErrors
+Wait-ForLocalService $vite 'Frontend' $store '200' $frontendErrors
 Wait-ForLocalService $vite 'Frontend API proxy' 'http://127.0.0.1:5173/api/products' '401' $frontendErrors
-Start-Process -FilePath $chrome -ArgumentList '--new-window', $login
-Write-Host "Frontend ready. Opened $login in Chrome."
+Open-RetailStore

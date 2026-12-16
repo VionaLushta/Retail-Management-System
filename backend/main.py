@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .routes import public_catalog, router
+from .store_operations import router as store_router
 from .schemas import ErrorResponse
 from .auth import router as auth_router, sessions, attempts, session_versions, lock
 from .accounts import router as accounts_router, account_attempts, rate_lock
@@ -58,6 +59,7 @@ app = FastAPI(title='Retail Management System', version='0.2.0', lifespan=lifesp
               responses={404: {'model': ErrorResponse}, 422: {'model': ErrorResponse},
                          503: {'model': ErrorResponse}, 500: {'model': ErrorResponse}})
 app.include_router(router)
+app.include_router(store_router)
 app.include_router(public_catalog)
 app.include_router(auth_router)
 app.include_router(accounts_router)

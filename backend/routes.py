@@ -12,7 +12,7 @@ from psycopg import Connection, sql
 from psycopg.errors import InsufficientPrivilege, UndefinedColumn
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import auth
+from . import auth, invoice_pdf
 from .account_database import account_connection
 from .database import get_connection
 from .inventory_operations import InventoryOperation, InventoryOperationResult, OperationalStatus, save_operation
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 def validate_query(request: Request):
     allowed = set() if request.path_params else {'page', 'page_size', 'search'}
     if request.url.path in {'/api/catalog/products', '/api/public/products'}:
-        allowed.add('available_only')
+        allowed.update({'available_only', 'category', 'min_price', 'max_price'})
     if request.url.path in {'/api/inventory', '/api/inventory/export'}:
         allowed.update({'low_stock', 'stock_status', 'sort', 'direction', 'product_id', 'operational_status'})
     if request.url.path == '/api/inventory/export':
@@ -90,6 +90,27 @@ OPERATIONAL_FILTERS = {
 INVENTORY_COLUMNS = (STOCK_PRODUCT_COLUMNS + f', {STOCK_STATUS} AS stock_status, {STOCK_UPDATED} AS stock_updated_at, '
                      + ', '.join(f'{value} AS {column}' for column, value in INVENTORY_STATE_SQL.items()))
 CUSTOMER_COLUMNS = 'customer_id,source_customer_id AS original_customer_id,first_name,last_name,email,phone,country'
+
+
+def alias_part(values, step):
+    # Match customer.js using integer arithmetic supported by both PostgreSQL and SQLite.
+    index = sql.SQL('(customer_id * {})').format(sql.Literal(step))
+    cases = sql.SQL(' ').join(sql.SQL('WHEN {} THEN {}').format(sql.Literal(i), sql.Literal(value))
+                              for i, value in enumerate(values))
+    return sql.SQL('(CASE ({0} - ({0} / {1}) * {1}) {2} END)').format(index, sql.Literal(len(values)), cases)
+
+
+# Search and sort display aliases before pagination. Keep original API fields intact.
+_names = json.loads((FilePath(__file__).resolve().parents[1] / 'frontend/src/services/customer-names.json')
+                    .read_text(encoding='utf-8'))
+_given = alias_part(_names['first'], 1)
+_family = alias_part(_names['last'], 7)
+_real_name = sql.SQL("nullif(trim(coalesce(trim(first_name),'') || ' ' || coalesce(trim(last_name),'')), '')")
+CUSTOMER_NAME = sql.SQL("coalesce({}, {} || ' ' || {})").format(_real_name, _given, _family)
+CUSTOMER_EMAIL = sql.SQL("""coalesce(nullif(trim(email),''), CASE WHEN {} IS NULL THEN
+    lower({} || '.' || {} || '.' || CAST(customer_id AS text) || '@example.invalid') END)""").format(
+        _real_name, _given, _family)
+
 IMAGE_DESCRIPTIONS = json.loads(
     (FilePath(__file__).resolve().parents[1] / 'frontend/src/services/product-image-descriptions.json')
     .read_text(encoding='utf-8')
@@ -174,12 +195,36 @@ def product(product_id: ID, db: DB):
     return row
 
 
+Category = Literal['lighting', 'kitchen', 'decor', 'accessories', 'other']
+CATEGORY_WORDS = {
+    'lighting': ('candle', 'lamp', 'lantern', 'light'),
+    'kitchen': ('mug', 'cup', 'bowl', 'plate', 'kitchen', 'teapot', 'glass', 'cake', 'bottle'),
+    'decor': ('heart', 'frame', 'clock', 'cushion', 'hanging', 'mirror', 'vase', 'decoration'),
+    'accessories': ('bag', 'purse', 'scarf', 'necklace', 'bracelet', 'ring', 'earring'),
+}
+PriceFilter = Annotated[Decimal | None, Query(ge=0, le=9999999999, decimal_places=2)]
+
+
 @router.get('/catalog/products', response_model=Page[StockProduct], dependencies=[CATALOG_READ],
             description='Authenticated read-only catalog with stock when inventory tracking is configured.')
 def catalog_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
-                     available_only: bool = False):
+                     available_only: bool = False, category: Category | None = None,
+                     min_price: PriceFilter = None, max_price: PriceFilter = None):
+    filters = []
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(422, 'Minimum price exceeds maximum price.')
+    if min_price is not None:
+        filters.append(('unit_price >= %s', min_price))
+    if max_price is not None:
+        filters.append(('unit_price <= %s', max_price))
+    if category:
+        clauses = []
+        for group, words in CATEGORY_WORDS.items():
+            matches = ' OR '.join(f"strpos(lower(coalesce(description,'')), '{word}') > 0" for word in words)
+            clauses.append(f"WHEN {matches} THEN '{group}'")
+        filters.append(("(CASE " + ' '.join(clauses) + " ELSE 'other' END)=%s", category))
     return listing(db, 'products', CATALOG_STOCK_COLUMNS, ('stock_code', 'description', 'product_id'), search, page, page_size,
-                   images_first=True, available_only=available_only)
+                   images_first=True, available_only=available_only, conditions=filters)
 
 
 @router.get('/catalog/products/{product_id}', response_model=StockProduct, dependencies=[CATALOG_READ],
@@ -194,8 +239,9 @@ def catalog_product(product_id: ID, db: DB):
 
 @public_catalog.get('/products', response_model=Page[StockProduct])
 def public_products(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
-                    available_only: bool = False):
-    return catalog_products(db, page, page_size, search, available_only)
+                    available_only: bool = False, category: Category | None = None,
+                    min_price: PriceFilter = None, max_price: PriceFilter = None):
+    return catalog_products(db, page, page_size, search, available_only, category, min_price, max_price)
 
 
 @public_catalog.get('/products/{product_id}', response_model=StockProduct)
@@ -431,10 +477,11 @@ def customers(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = Non
               country: Annotated[str | None, Query(max_length=100)] = None,
               sort: CUSTOMER_SORT | None = None, direction: DIRECTION = 'asc'):
     conditions = [('lower(country)=lower(%s)', country.strip())] if country and country.strip() else ()
-    return listing(db, 'customers', CUSTOMER_COLUMNS, ('source_customer_id', 'customer_id', 'email'),
+    ordering = CUSTOMER_NAME if sort == 'first_name' else sql.Identifier(sort) if sort else None
+    return listing(db, 'customers', CUSTOMER_COLUMNS, ('source_customer_id', 'customer_id'),
                    search, page, page_size, conditions=conditions,
-                   sort_expression=sql.Identifier(sort) if sort else None, direction=direction,
-                   search_expressions=(sql.SQL("(coalesce(first_name,'') || ' ' || coalesce(last_name,''))"),))
+                   sort_expression=ordering, direction=direction,
+                   search_expressions=(CUSTOMER_NAME, CUSTOMER_EMAIL))
 
 
 @router.get('/customers/{customer_id}', response_model=Customer, dependencies=[CUSTOMER_STAFF])
@@ -474,7 +521,8 @@ def invoices(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None
                            ' WHERE invoice_items.invoice_id=invoices.invoice_id), 0)')
     else:
         ordering = sql.Identifier(sort) if sort else None
-    result = listing(db, 'invoices', 'invoice_id,invoice_no,invoice_date,customer_id',
+    result = listing(db, 'invoices', "invoice_id,invoice_no,invoice_date,customer_id,"
+                     "to_jsonb(invoices)->>'payment_status' AS payment_status",
                      ('invoice_no', 'invoice_id'), search, page, page_size, conditions=conditions,
                      sort_expression=ordering, direction=direction)
     attach_customers(db, result['items'], restricted=user['role'] == 'payment_admin')
@@ -491,12 +539,13 @@ def invoices(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None
             'Read an invoice and historical lines. Requires super_admin, supervisor or payment_admin. '
             'For payment_admin, customer is always null (withheld); customer personal data is not fetched.')
 def invoice(invoice_id: ID, db: DB, user=Depends(require_permission('invoices:read'))):
-    row = db.execute('SELECT invoice_id,invoice_no,invoice_date,customer_id FROM public.invoices WHERE invoice_id=%s', (invoice_id,)).fetchone()
+    row = db.execute("SELECT invoice_id,invoice_no,invoice_date,customer_id,"
+                     "to_jsonb(invoices)->>'payment_status' AS payment_status FROM public.invoices WHERE invoice_id=%s", (invoice_id,)).fetchone()
     if row is None:
         raise HTTPException(404, 'Invoice not found.')
     attach_customers(db, [row], restricted=user['role'] == 'payment_admin')
     lines = db.execute('''SELECT l.invoice_item_id,l.quantity,l.unit_price,
-        p.product_id,p.stock_code,p.description,p.unit_price AS current_price,p.is_active
+        p.product_id,p.stock_code,coalesce(to_jsonb(l)->>'sale_description',p.description) AS description,p.unit_price AS current_price,p.is_active
         FROM public.invoice_items l JOIN public.products p ON p.product_id=l.product_id
         WHERE l.invoice_id=%s ORDER BY l.invoice_item_id''', (invoice_id,)).fetchall()
     row['items'] = [dict(invoice_item_id=line['invoice_item_id'], quantity=line['quantity'],
@@ -517,7 +566,8 @@ def my_invoices(db: DB, user=Depends(require_permission('invoices:read_own')),
         where += " AND (i.invoice_no ILIKE %s ESCAPE '!' OR CAST(i.invoice_id AS text) LIKE %s ESCAPE '!')"
         params.extend([pattern(search)] * 2)
     total = db.execute('SELECT count(*) AS total FROM public.invoices i' + where, params).fetchone()['total']
-    rows = db.execute('SELECT i.invoice_id,i.invoice_no,i.invoice_date,i.customer_id FROM public.invoices i'
+    rows = db.execute("SELECT i.invoice_id,i.invoice_no,i.invoice_date,i.customer_id,"
+                      "to_jsonb(i)->>'payment_status' AS payment_status FROM public.invoices i"
                       + where + ' ORDER BY i.invoice_id LIMIT %s OFFSET %s', [*params,page_size,(page-1)*page_size]).fetchall()
     attach_customers(db, rows)
     ids = [r['invoice_id'] for r in rows]
@@ -527,3 +577,17 @@ def my_invoices(db: DB, user=Depends(require_permission('invoices:read_own')),
     for row in rows:
         row['total'] = mapping.get(row['invoice_id'],Decimal('0.00'))
     return dict(items=rows,total=total,page=page,page_size=page_size)
+
+
+@router.get('/invoices/{invoice_id}/pdf', response_class=Response)
+def staff_pdf(invoice_id: ID, db: DB, user=Depends(require_permission('invoices:read'))):
+    return invoice_pdf.download(invoice(invoice_id, db, user))
+
+
+@router.get('/my/invoices/{invoice_id}/pdf', response_class=Response)
+def customer_pdf(invoice_id: ID, db: DB, user=Depends(require_permission('invoices:read_own'))):
+    owned = db.execute("""SELECT 1 FROM public.invoices i JOIN public.customers c USING(customer_id)
+        WHERE i.invoice_id=%s AND c.user_id=%s""", (invoice_id, user['user_id'])).fetchone()
+    if not owned:
+        raise HTTPException(404, 'Invoice not found.')
+    return invoice_pdf.download(invoice(invoice_id, db, user))

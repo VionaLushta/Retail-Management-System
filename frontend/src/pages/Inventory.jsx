@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, History, Minus, Package, Plus, XCircle } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, Empty, Modal, PageHeading, Pagination, ResourceState } from '../components/UI';
 import { SearchForm } from '../components/SearchAutocomplete';
+
+import InventoryManagementDialog, { operationalBadges, operationalLabels, operationLabel } from './InventoryManagementDialog';
 
 const MAX_QUANTITY = 1_000_000_000;
 const statuses = {
@@ -69,7 +72,7 @@ function QuantityInput({ label, value, onChange, disabled }) {
   </div>;
 }
 
-function StockRow({ product, selected, onSelect, save, busy, saving, historyAvailable, showHistory }) {
+function StockRow({ product, selected, onSelect, save, busy, saving, historyAvailable, showHistory, manage }) {
   const [draft, setDraft] = useState(String(product.stock_quantity ?? ''));
   const [reason, setReason] = useState('');
   const tracked = product.stock_quantity != null;
@@ -80,7 +83,10 @@ function StockRow({ product, selected, onSelect, save, busy, saving, historyAvai
   return <tr>
     <td><input type="checkbox" aria-label={`Select ${product.stock_code}`} checked={selected}
       disabled={busy || !tracked || !historyAvailable} onChange={onSelect}/></td>
-    <td className="inventory-product"><strong>{productName(product)}</strong><small>{product.stock_code}</small></td>
+    <td className="inventory-product"><strong>{productName(product)}</strong><small>{product.stock_code}</small>
+      {operationalBadges(product).map(flag => <small key={flag}>{operationalLabels[flag]}</small>)}
+      {product.inventory_version != null && <button type="button" className="text-link" disabled={busy}
+        onClick={() => manage(product)}>Manage stock</button>}</td>
     <td className="inventory-quantity">{product.stock_quantity?.toLocaleString() ?? '—'}</td>
     <td><Badge tone={`inventory-status ${product.stock_status ?? 'untracked'}`}>{status?.label ?? 'Tracking unavailable'}</Badge></td>
     <td>{tracked && <form id={formId} onSubmit={event => {
@@ -113,7 +119,7 @@ function HistoryDialog({ product, onClose }) {
     <ResourceState state={state}>{state.data && <>
       {state.data.items.length ? <ol className="inventory-history">{state.data.items.map(entry => <li key={entry.adjustment_id}>
         <strong>{entry.description} · {entry.stock_code}</strong>
-        <span>{entry.previous_quantity} → {entry.new_quantity} ({entry.quantity_difference > 0 ? '+' : ''}{entry.quantity_difference})</span>
+        <strong>{operationLabel(entry.operation || 'set')}</strong> <span>{entry.previous_quantity} → {entry.new_quantity} ({entry.quantity_difference > 0 ? '+' : ''}{entry.quantity_difference})</span>
         <small>{entry.administrator} · <time dateTime={entry.changed_at}>{displayTime(entry.changed_at)}</time></small>
         {entry.reason && <p>{entry.reason}</p>}
       </li>)}</ol> : <Empty title="No stock adjustments recorded"/>}
@@ -155,12 +161,15 @@ function BulkDialog({ products, saving, feedback, onClose, onSave }) {
 
 export default function Inventory() {
   const { api } = useApp();
-  const [query, setQuery] = useState('');
+  const initial = useLocation().state;
+  const [query, setQuery] = useState(initial?.product ? productName(initial.product) : '');
   const [search, setSearch] = useState('');
-  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [selectedProduct, setSelectedProduct] = useState(initial?.product || null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
-  const [stockStatus, setStockStatus] = useState('');
+  const [managed, setManaged] = useState(null);
+  const [operationalStatus, setOperationalStatus] = useState('');
+  const [stockStatus, setStockStatus] = useState(initial?.stockStatus || '');
   const [ordering, setOrdering] = useState('');
   const [selected, setSelected] = useState([]);
   const [bulkProducts, setBulkProducts] = useState(null);
@@ -173,7 +182,7 @@ export default function Inventory() {
   const [sort, direction] = ordering.split(':');
   const [summary, setSummary] = useState(null);
   const state = useResource('inventory', {
-    page, pageSize, search, stockStatus, sort, direction, productId: selectedProduct?.product_id,
+    page, pageSize, search, stockStatus, operationalStatus, sort, direction, productId: selectedProduct?.product_id,
   });
   const incompatible = state.data && (
     !overview.every(([key]) => Number.isInteger(state.data.summary?.[key])) ||
@@ -225,6 +234,7 @@ export default function Inventory() {
     try {
       const result = await operation();
       setBulkProducts(null);
+      setManaged(null);
       setSelected([]);
       setFeedback({ message: successMessage(result) });
       state.retry();
@@ -234,6 +244,7 @@ export default function Inventory() {
         : error.status === 503 ? 'Stock updates are currently unavailable. Contact your administrator if this continues.'
           : error.message });
       if (error.status === 409) {
+        setManaged(null);
         setBulkProducts(null);
         setSelected([]);
         state.retry();
@@ -248,7 +259,7 @@ export default function Inventory() {
     setExporting(true);
     setFeedback(null);
     try {
-      const blob = await api.exportInventory({ search, stockStatus, sort, direction, productId: selectedProduct?.product_id });
+      const blob = await api.exportInventory({ search, stockStatus, operationalStatus, sort, direction, productId: selectedProduct?.product_id });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -264,7 +275,7 @@ export default function Inventory() {
     }
   }
 
-  const showFeedback = feedback && (!bulkProducts || !feedback.error);
+  const showFeedback = feedback && (!(bulkProducts || managed) || !feedback.error);
   return <div className="inventory-page">
     <PageHeading title="Inventory" description="Monitor stock levels and adjust available quantities."
       action={<button type="button" className="button secondary" onClick={exportCsv}
@@ -282,7 +293,7 @@ export default function Inventory() {
     <section className="panel records-panel">
       <div className="inventory-toolbar">
         <SearchForm className="inventory-search" resource="inventory" label="Search by product name or SKU"
-            placeholder="Search product name, SKU or ID" value={query} stockStatus={stockStatus}
+            placeholder="Search product name, SKU or ID" value={query} stockStatus={stockStatus} operationalStatus={operationalStatus}
             onChange={setQuery} onViewAll={applySearch} onSelect={product => {
               setQuery(productName(product));
               setSearch('');
@@ -297,6 +308,12 @@ export default function Inventory() {
           <option value="">All Products</option>
           {Object.entries(statuses).map(([key, status]) => <option key={key} value={key}>{status.label}</option>)}
         </select>
+        <select aria-label="Inventory activity" value={operationalStatus} onChange={event => {
+          setOperationalStatus(event.target.value); resetPage();
+        }}>
+          <option value="">All activity</option>
+          {Object.entries(operationalLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
         <select aria-label="Sort inventory" value={ordering} onChange={event => {
           setOrdering(event.target.value);
           resetPage();
@@ -306,17 +323,17 @@ export default function Inventory() {
           <option value="stock_quantity:asc">Quantity: low to high</option>
           <option value="stock_quantity:desc">Quantity: high to low</option>
         </select>
-        <button type="button" className="button secondary" disabled={!query && !search && !selectedProduct && !stockStatus && !ordering}
+        <button type="button" className="button secondary" disabled={!query && !search && !selectedProduct && !stockStatus && !operationalStatus && !ordering}
           onClick={() => {
             setQuery('');
             applySearch('');
-            setStockStatus('');
+            setStockStatus(''); setOperationalStatus('');
             setOrdering('');
           }}>Clear filters</button>
       </div>
       <InventoryLoadState state={incompatible
         ? { ...state, error: 'Inventory status and totals could not be loaded. Contact your administrator if retrying doesn’t help.' }
-        : state} filtered={Boolean(search || selectedProduct || stockStatus || ordering)}>{data && <>
+        : state} filtered={Boolean(search || selectedProduct || stockStatus || operationalStatus || ordering)}>{data && <>
         <div className="inventory-result-bar">
           <span>{data.total.toLocaleString()} {data.total === 1 ? 'product' : 'products'}</span>
           {data.history_available ? <button type="button" className="button secondary"
@@ -338,7 +355,7 @@ export default function Inventory() {
             <tbody>{rows.map(product => <StockRow key={`${product.product_id}:${product.stock_quantity}`}
               product={product} selected={selected.includes(product.product_id)} busy={busy}
               saving={saving === product.product_id} historyAvailable={data.history_available}
-              showHistory={setHistoryProduct} onSelect={() => setSelected(current => current.includes(product.product_id)
+              manage={product => { setFeedback(null); setManaged(product); }} showHistory={setHistoryProduct} onSelect={() => setSelected(current => current.includes(product.product_id)
                 ? current.filter(id => id !== product.product_id) : [...current, product.product_id])}
               save={(row, quantity, reason) => persist(row.product_id,
                 () => api.updateStock(row.product_id, row.stock_quantity, quantity, reason),
@@ -363,6 +380,11 @@ export default function Inventory() {
       role={feedback.error ? 'alert' : 'status'}>
       {feedback.message}<button type="button" onClick={() => setFeedback(null)} aria-label="Dismiss notification">×</button>
     </div>}
+    {managed && <InventoryManagementDialog product={managed} writesAvailable={data?.stock_writes_available}
+      availability={statuses[managed.stock_status]?.label} busy={busy} feedback={feedback}
+      onClose={() => { setManaged(null); setFeedback(null); }}
+      onSave={body => persist('manage', () => api.manageInventory(managed.product_id, body),
+        () => `Inventory updated for ${managed.stock_code}.`)}/>}
     {historyProduct && <HistoryDialog product={historyProduct} onClose={() => setHistoryProduct(null)}/>}
     {bulkProducts && <BulkDialog products={bulkProducts} saving={saving === 'bulk'} feedback={feedback}
       onClose={() => { setBulkProducts(null); setFeedback(null); }}

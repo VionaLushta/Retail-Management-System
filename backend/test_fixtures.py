@@ -100,6 +100,9 @@ class FixtureDB:
                        r'\1' if self.inventory else 'NULL', query)
         # Legacy audit records have no operation or status metadata.
         query = re.sub(r"to_jsonb\(inventory_adjustments\)->>?'\w+'", 'NULL', query)
+        query = re.sub(r"to_jsonb\((?:i|invoices)\)->>'payment_status'", 'NULL', query)
+        query = query.replace("to_jsonb(l)->>'sale_description'", "NULL")
+        query = query.replace('strpos(', 'instr(')
         values = []
         # Expand PostgreSQL array parameters only in test SQL.
         parts = re.split(r'(=ANY\(%s\)|%s)', query)
@@ -111,7 +114,8 @@ class FixtureDB:
                 values.extend(array)
             elif part == '%s':
                 parts[i] = '?'
-                values.append(next(parameters))
+                value = next(parameters)
+                values.append(float(value) if isinstance(value, Decimal) else value)
         cursor = self.connection.execute(''.join(parts), values)
         result = []
         for raw in cursor.fetchall():

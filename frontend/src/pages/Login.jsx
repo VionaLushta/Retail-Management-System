@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Eye, LockKeyhole, ShieldCheck, ShoppingBag } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { roles } from '../services/policy';
@@ -13,7 +13,6 @@ const choices = [
 
 function RoleSignIn({ choice, loading }) {
   const { login, setNotice } = useApp();
-  const navigate = useNavigate();
   const { state } = useLocation();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -32,8 +31,6 @@ function RoleSignIn({ choice, loading }) {
       if (user.role !== choice.role) {
         setNotice(`You're signed in as ${roles[user.role].title}. Sign out and use a ${title} account to open that workspace.`);
       }
-      navigate(user.role === "customer" && state?.checkout ? "/store/cart" : roles[user.role].home,
-        { replace: true, state: state?.checkout ? { reviewCheckout: true } : undefined });
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -43,12 +40,12 @@ function RoleSignIn({ choice, loading }) {
   }
 
   return <>
-    <Link className="back-link auth-back" to="/login"><ArrowLeft size={16}/> Change role</Link>
+    <Link className="back-link auth-back" to="/login" state={state}><ArrowLeft size={16}/> Change role</Link>
     <h1>{title} sign in</h1>
     <form onSubmit={submit}>
       <label>Email address<input name="email" type="email" autoComplete="username" maxLength={255} required/></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" maxLength={128} required/></label>
-      <Link className="text-link auth-forgot" to="/forgot-password">Forgot password?</Link>
+      <Link className="text-link auth-forgot" to="/forgot-password" state={state}>Forgot password?</Link>
       {error && <p role="alert" className="field-error">{error}</p>}
       <button className="button primary full" disabled={busy || loading}>
         {busy ? 'Signing in...' : 'Sign in securely'}<ArrowRight size={18}/>
@@ -69,7 +66,11 @@ function RoleSignIn({ choice, loading }) {
 export default function Login() {
   const { user, notice, loading } = useApp();
   const { role } = useParams();
+  const { state } = useLocation();
   const choice = choices.find(item => item.slug === role);
+  if (user?.role === 'customer' && state?.checkout) {
+    return <Navigate to="/store/cart" state={{ reviewCheckout: true }} replace/>;
+  }
   if (user) return <Navigate to={roles[user.role].home} replace/>;
   if (role && !choice) return <Navigate to="/login" replace/>;
 
@@ -78,9 +79,10 @@ export default function Login() {
         {notice && <p role="status" className="notice">{notice}</p>}
         {choice ? <RoleSignIn key={choice.role} choice={choice} loading={loading}/> : <>
           <h1>Choose your role</h1>
-          <p>Sign in to shop or open your staff workspace.</p>
+          <p>{state?.checkout ? 'Choose Customer to sign in and complete your order.' : 'Sign in to shop or open your staff workspace.'}</p>
+          {state?.checkout && <Link className="back-link" to="/store/cart"><ArrowLeft size={16}/> Back to bag</Link>}
           <div className="auth-role-grid">
-            {choices.map(({slug, role, icon: Icon, description}) => <Link className="auth-role" key={role} to={`/login/${slug}`}
+            {choices.map(({slug, role, icon: Icon, description}) => <Link className="auth-role" key={role} to={`/login/${slug}`} state={state}
                 aria-labelledby={`role-${slug}`} aria-describedby={`description-${slug}`}>
               <span className="auth-role-top"><span className="auth-role-icon"><Icon size={19} aria-hidden="true"/></span>
                 <ArrowRight size={16} aria-hidden="true"/></span>
@@ -88,7 +90,7 @@ export default function Login() {
               <span className="auth-role-description" id={`description-${slug}`}>{description}</span>
             </Link>)}
           </div>
-          <Link className="text-link" to="/forgot-password">Forgot password?</Link>
+          <Link className="text-link" to="/forgot-password" state={state}>Forgot password?</Link>
         </>}
   </AuthLayout>;
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'reac
 import { createPortal } from 'react-dom';
 import { Search } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { customerLabel, customerEmail } from '../services/customer';
 import './SearchAutocomplete.css';
 
 const DEBOUNCE_MS = 275;
@@ -26,7 +27,13 @@ function highlight(value, query) {
 }
 
 function suggestion(resource, item) {
-  if (resource === 'accounts' || resource === 'customers') {
+  if (resource === 'customers') {
+    return {
+      title: customerLabel(item),
+      detail: [customerEmail(item), item.original_customer_id, item.country, 'Record #' + item.customer_id].filter(Boolean).join(' · '),
+    };
+  }
+  if (resource === 'accounts') {
     return {
       title: [item.first_name, item.last_name].filter(Boolean).join(' ') || item.email || 'Name unavailable',
       detail: [item.email, item.original_customer_id, '#' + (item.user_id ?? item.customer_id)].filter(Boolean).join(' · '),
@@ -44,7 +51,7 @@ function suggestion(resource, item) {
 
 export default function SearchAutocomplete({
   resource, value, onChange, onSelect, onViewAll, label, placeholder, stockStatus, catalogStatus,
-  country, year, availableOnly, orderStatus, operationalStatus, getMeta, name, required, type = 'search', disabled, maxLength = 200,
+  country, year, availableOnly, category, minPrice, maxPrice, orderStatus, operationalStatus, getMeta, name, required, type = 'search', disabled, maxLength = 200,
 }) {
   const { api } = useApp();
   const id = useId();
@@ -71,7 +78,7 @@ export default function SearchAutocomplete({
         const { items } = resource === 'accounts'
           ? await api.searchAccounts(query, options)
           : await api.list(resource, { ...options, search: query, stockStatus, catalogStatus, country, year,
-            availableOnly, orderStatus, operationalStatus });
+            availableOnly, category, minPrice, maxPrice, orderStatus, operationalStatus });
         if (!controller.signal.aborted) setResult({ query, items: items.slice(0, SUGGESTION_LIMIT) });
       } catch {
         if (!controller.signal.aborted) setResult({ query, error: true, items: [] });
@@ -81,7 +88,7 @@ export default function SearchAutocomplete({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [visible, api, resource, query, stockStatus, catalogStatus, country, year, availableOnly, orderStatus, operationalStatus]);
+  }, [visible, api, resource, query, stockStatus, catalogStatus, country, year, availableOnly, category, minPrice, maxPrice, orderStatus, operationalStatus]);
 
   useLayoutEffect(() => {
     if (!visible) return;

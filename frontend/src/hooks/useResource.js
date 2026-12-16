@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../contexts/AppContext';
-export function useResource(resource, { id, page = 1, pageSize = 12, search = '', availableOnly = false, lowStock = false, stockStatus,
+export function useResource(resource, { id, page = 1, pageSize = 12, search = '', availableOnly = false, category, minPrice, maxPrice, lowStock = false, stockStatus,
   catalogStatus, country, year, orderStatus, sort, direction, productId, operationalStatus, enabled = true } = {}) {
   const { api, user } = useApp();
   const [state, setState] = useState({ loading: true, data: null, error: null });
@@ -15,7 +15,7 @@ export function useResource(resource, { id, page = 1, pageSize = 12, search = ''
       if (resource === 'inventoryHistory') return api.inventoryHistory(id, page, signal, search);
       if (resource === 'accounts') return api.searchAccounts(search, { page, pageSize, signal });
       if (id) return api.detail(resource, id, { signal });
-      return api.list(resource, { page, pageSize, search, availableOnly, lowStock, stockStatus, catalogStatus,
+      return api.list(resource, { page, pageSize, search, availableOnly, category, minPrice, maxPrice, lowStock, stockStatus, catalogStatus,
         country, year, orderStatus, sort, direction, productId, operationalStatus, signal });
     });
     task.then(data => { if (active) setState({ loading: false, data, error: null }); })
@@ -23,7 +23,7 @@ export function useResource(resource, { id, page = 1, pageSize = 12, search = ''
         if (active) setState({ loading: false, data: null, error: error.message, errorStatus: error.status });
       });
     return () => { active = false; controller.abort(); };
-  }, [api, resource, id, page, pageSize, search, availableOnly, lowStock, stockStatus, catalogStatus, country, year,
+  }, [api, resource, id, page, pageSize, search, availableOnly, category, minPrice, maxPrice, lowStock, stockStatus, catalogStatus, country, year,
     orderStatus, sort, direction, productId, operationalStatus, revision, enabled, user]);
   return { ...state, retry: () => setRevision(value => value + 1) };
 }

@@ -93,11 +93,32 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.get('/api/customers/' + str(customer['customer_id'])), customer)
         self.assertIsNone(self.get('/api/customers', search='12431')['items'][0]['country'])
 
+    def test_customer_alias_search_and_sort_preserve_source_fields(self):
+        for term in ('oliver meyer', 'oliver.meyer.1@example.invalid'):
+            page = self.get('/api/customers', search=term)
+            self.assertEqual(page['total'], 1)
+            self.assertEqual(page['items'][0]['original_customer_id'], '17850')
+            self.assertIsNone(page['items'][0]['email'])
+        page = self.get('/api/customers', sort='first_name', page_size=1)
+        self.assertEqual(page['items'][0]['customer_id'], 3)
+
     def test_customers_pagination(self):
         a = self.get('/api/customers', page_size=2)
         b = self.get('/api/customers', page=2, page_size=2)
         self.assertEqual(a['total'], 3)
         self.assertNotEqual(a['items'], b['items'])
+
+    def test_download_invoice_pdf_and_owner_scope(self):
+        doc = self.client.get('/api/invoices/1/pdf')
+        self.assertEqual(doc.status_code, 200)
+        self.assertEqual(doc.headers['content-type'], 'application/pdf')
+        self.assertTrue(doc.content.startswith(b'%PDF'))
+        app.dependency_overrides[get_current_user] = lambda: dict(user_id=1234, role='customer')
+        self.assertEqual(self.client.get('/api/invoices/1/pdf').status_code, 403)
+        self.assertEqual(self.client.get('/api/my/invoices/1/pdf').status_code, 404)
+        self.assertEqual(self.client.get('/api/staff/overview').status_code, 403)
+        self.assertEqual(self.client.post('/api/staff/catalog', json={}).status_code, 403)
+        self.assertEqual(self.client.post('/api/staff/orders/1/collect').status_code, 403)
 
     def test_invoice_listing_and_linked_customer(self):
         page = self.get('/api/invoices', search='536365')

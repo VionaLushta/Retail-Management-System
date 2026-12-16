@@ -6,6 +6,11 @@ only authenticated catalog:read for customer and authorized product-reading staf
 
 ## Start on Windows
 
+With dependencies and the Neon runtime configured, double-click **Open Retail Studio.cmd**
+in the repository root. It opens the storefront in Chrome Guest, separate from
+your regular Chrome profile. Close all Guest windows after shopping to end the
+Guest session. If both project servers are already running, the launcher reuses them.
+
 Use Node 22.12+ (tested with Node 26.13.0). From the repository root:
 
 ```powershell
@@ -32,7 +37,7 @@ localStorage or sessionStorage.
 
 | Experience | Backend role | Pages and boundaries |
 | --- | --- | --- |
-| Super Admin | `super_admin` | Overview, products/customers/invoices and details, team/role interfaces, reports. Management forms/deletion confirmations cannot persist. |
+| Super Admin | `super_admin` | Overview, products/customers/invoices and details, team/role interfaces, reports. Individual product edits and payment confirmations require migration 010. |
 | Read-Only Admin | `supervisor` | Overview, products/customers/invoices and details, reports. No team or write controls. |
 | Expense Manager | `payment_admin` | Existing accounts retain the invoice workspace. The role can no longer be assigned. |
 | Customer | `customer` | Store, catalog, bag, delivery checkout, account settings, registration and linked invoices. |
@@ -43,7 +48,10 @@ backend; existing permissions are not expanded.
 
 Guests use `/api/public/products` and `/api/public/products/{id}`. Signed-in
 customers use the authenticated catalog. Both return product fields only.
-Guest checkout redirects to sign-in and preserves the bag during the navigation.
+Guest checkout redirects to sign-in and preserves the bag during navigation.
+The bag and wishlist use tab-scoped session storage and clear on logout.
+Restored bag items are checked against the authenticated catalog before checkout.
+The storefront starts with available items. Categories are inferred from product descriptions.
 
 Local AI-generated product illustrations are matched by StockCode AND
 normalized description and shared by staff/customer views. Unmatched products or
@@ -60,7 +68,8 @@ Posta Mali and Posta Ylli are test couriers. Customers choose cash or card on
 delivery. Live checkout requires the protected Neon backend,
 configured account writer and migrations
 [`002_customer_orders.sql`](../database/migrations/002_customer_orders.sql)
-through [`004_order_status_and_profile.sql`](../database/migrations/004_order_status_and_profile.sql).
+through [009](../database/migrations/009_inventory_operations.sql).
+See [store operations](../docs/STORE_OPERATIONS.md) for migration 010.
 My Account lets customers edit their names and view their own order history.
 Super Admin manages statuses under Orders. Placing orders requires sign-in. SMTP account and order
 notifications use the backend's Gmail configuration in `backend/.env`.
@@ -76,9 +85,7 @@ notifications use the backend's Gmail configuration in `backend/.env`.
 
 Automated tests use mocks and synthetic ASGI fixtures. Search and pagination use the documented contract. Sorting and catalog
 status filters apply to the displayed page. Live dashboard counts use API totals;
-complete revenue is not inferred from one page. There are no supported user-list,
-expense, report, order, profile-update or business-write endpoints.
-Views that depend on these endpoints remain unavailable. Historical invoice prices remain separate from current catalog prices.
+complete revenue is not inferred from one page. The sales chart uses delivered orders grouped by order month. Historical invoice prices remain separate from current catalog prices.
 Current display currency is GBP; cart arithmetic uses integer pence.
 
 ## Same-origin proxy and session security
@@ -87,7 +94,7 @@ Vite proxies only `/api` to fixed `http://127.0.0.1:8000`, with
 `changeOrigin: false`. Browser Host and Origin are preserved together, retaining
 FastAPI's origin equality check and HttpOnly cookie behavior. No permissive CORS,
 origin rewrites, auth overrides or frontend database credentials. Requests use
-same-origin credentials, bounded timeouts, safe errors and no automatic retries.
+same-origin credentials, bounded timeouts, safe errors and one retry for transient record detail failures. Writes are never retried automatically.
 No passwords, cookies or tokens are logged.
 
 `VITE_API_BASE` accepts only `/api`; arbitrary remote URLs are rejected.
