@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { createApi, ApiError } from '../src/services/api';
-import { allowed, cartTotal, pence, money, cartCompatiblePrice } from '../src/services/policy';
+import { allowed, cartTotal, pence, money, cartCompatiblePrice, productCanBeOrdered } from '../src/services/policy';
 import { createDemoApi, demoUser, products } from '../src/demo/fixtures';
 import { AppProvider } from '../src/contexts/AppContext';
 import AppRoutes from '../src/routes/AppRoutes';
@@ -26,6 +26,32 @@ test('role boundaries match existing backend roles', () => {
   assert.equal(allowed('expense_demo', 'expenses'), false);
   assert.equal(allowed('customer', 'customers'), false);
   assert.equal(allowed('invented', 'overview'), false);
+});
+test('restocking restores ordering only when other catalog requirements are met', () => {
+  const item = { stock_code: 'SKU1', is_active: true, current_price: '1.25' };
+  assert.equal(productCanBeOrdered({ ...item, stock_quantity: 0 }), false);
+  assert.equal(productCanBeOrdered({ ...item, stock_quantity: 1 }), true);
+  assert.equal(productCanBeOrdered({ ...item, stock_quantity: 1, is_active: false }), false);
+  assert.equal(productCanBeOrdered({ ...item, stock_quantity: 1, current_price: '0.00' }), false);
+  assert.equal(productCanBeOrdered({ ...item, stock_quantity: 1, stock_code: 'POST' }), false);
+});
+test('inventory requests use the FastAPI filter names and omit inactive defaults', async () => {
+  const requests = [];
+  const api = createApi({ fetcher: async path => {
+    const url = new URL(path, 'http://127.0.0.1');
+    requests.push([url.pathname, Object.fromEntries(url.searchParams)]);
+    return new Response(path.startsWith('/api/inventory/export') ? 'SKU\n' : '{"items":[]}');
+  } });
+  await api.list('inventory', { page: 1, pageSize: 25, search: ' ', stockStatus: '', sort: '', direction: '' });
+  assert.deepEqual(requests.shift(), ['/api/inventory', { page: '1', page_size: '25' }]);
+  for (const stockStatus of ['in_stock', 'low_stock', 'out_of_stock']) {
+    const controls = { search: ' A&B ', stockStatus, sort: 'stock_quantity', direction: 'desc' };
+    const filters = { search: 'A&B', stock_status: stockStatus, sort: 'stock_quantity', direction: 'desc' };
+    await api.list('inventory', { ...controls, page: 2, pageSize: 50 });
+    assert.deepEqual(requests.shift(), ['/api/inventory', { ...filters, page: '2', page_size: '50' }]);
+    await api.exportInventory(controls);
+    assert.deepEqual(requests.shift(), ['/api/inventory/export', filters]);
+  }
 });
 test('integer-pence cart totals and quantity bounds',()=>{
   assert.equal(cartTotal([{product:{current_price:'0.10'},quantity:3},{product:{current_price:'0.20'},quantity:1}]),50);
@@ -223,13 +249,40 @@ test('Team & access lets a Super Admin update an existing account by email', asy
   fireEvent.change(screen.getByLabelText('Account email'), { target: { value: 'user@example.test' } });
   fireEvent.change(screen.getByLabelText('New role'), { target: { value: 'supervisor' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save role' }));
-  assert.match((await screen.findByRole('status')).textContent, /Read-Only Admin/);
+  assert.ok(await screen.findByText(/now has the.*Read-Only Admin/));
   assert.deepEqual(submitted, { email: 'user@example.test', role: 'supervisor' });
 });
 test('Read-Only Admin cannot open the role change form directly', async () => {
   mount('/app/users/change-role', sampleApi('supervisor'));
   assert.ok(await screen.findByText('This space is not available to your account'));
   assert.equal(screen.queryByLabelText('New role'), null);
+});
+test('Inventory autocomplete ignores a superseded response and selects by exact ID', async () => {
+  const summary = { total: 2, in_stock: 1, low_stock: 0, out_of_stock: 1 };
+  const item = { product_id: 8, stock_code: 'BETA', description: 'Beta lamp', stock_quantity: 8, stock_status: 'in_stock' };
+  const first = { ...item, product_id: 1, stock_code: 'ALPHA', description: 'Alpha lamp' };
+  const requests = [];
+  let releaseFirst;
+  const page = items => ({ items, total: items.length, summary, history_available: false });
+  mount('/app/inventory', () => ({
+    me: async () => demoUser('super_admin'),
+    list: async (_resource, options) => {
+      requests.push(options);
+      if (options.search === 'al') return new Promise(resolve => { releaseFirst = () => resolve(page([first])); });
+      return page([item]);
+    },
+  }));
+  const input = await screen.findByRole('combobox', { name: 'Search by product name or SKU' });
+  fireEvent.change(input, { target: { value: 'al' } });
+  await waitFor(() => assert.equal(typeof releaseFirst, 'function'));
+  fireEvent.change(input, { target: { value: 'BE' } });
+  assert.ok(await screen.findByRole('option', { name: /Beta lamp/ }));
+  assert.equal(requests.find(request => request.search === 'al').signal.aborted, true);
+  releaseFirst();
+  await waitFor(() => assert.equal(screen.queryByRole('option', { name: /Alpha lamp/ }), null));
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => assert.equal(requests.some(request => request.productId === 8 && !request.search), true));
 });
 test('missing real session redirects to login',async()=>{
   mount('/app/overview',()=>({me:async()=>{throw new ApiError(401);}}));
@@ -284,7 +337,7 @@ test('product search and numeric sorting work with fixture API data',async()=>{
   assert.equal(screen.getByRole('columnheader',{name:'Price'}).getAttribute('aria-sort'),'ascending');
   const prices=rows.slice(1).map(row=>Number(row.cells[2].textContent.replace(/[^0-9.]/g,'')));
   assert.deepEqual(prices,[...prices].sort((a,b)=>a-b));
-  fireEvent.change(screen.getByRole('textbox',{name:'Search products'}),{target:{value:'lantern'}});
+  fireEvent.change(screen.getByRole('combobox',{name:'Search products'}),{target:{value:'lantern'}});
   fireEvent.click(screen.getByRole('button',{name:'Search',exact:true}));
   await waitFor(()=>assert.ok(screen.getAllByRole('row').slice(1).every(row=>/LANTERN/i.test(row.textContent))));
   assert.ok(screen.getByText('WHITE METAL LANTERN'));

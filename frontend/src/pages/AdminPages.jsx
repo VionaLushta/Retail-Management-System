@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowUpRight, Package, Users, Receipt, Search, ArrowLeft, ClipboardList, ShieldCheck, X } from 'lucide-react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { ArrowUpRight, Package, Users, Receipt, ArrowLeft, ClipboardList, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, DataTable, Empty, PageHeading, Pagination, ProductArt, ResourceState, Stat } from '../components/UI';
+import SearchAutocomplete, { SearchForm } from '../components/SearchAutocomplete';
 import { allowed, money, roles } from '../services/policy';
 import { provenance } from '../services/product-images';
 
@@ -48,9 +49,21 @@ export function Overview() {
 
 export function TeamAccounts() {
   const { accountApi, user } = useApp();
+  const { state: locationState } = useLocation();
   const [account, setAccount] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [query, setQuery] = useState(locationState?.accountSearch || '');
+  const [search, setSearch] = useState(locationState?.accountSearch || '');
+  const [page, setPage] = useState(1);
+  const matches = useResource('accounts', { search, page, enabled: Boolean(search) });
+
+  function chooseAccount(row) {
+    setQuery(row.email);
+    setError('');
+    setSearch('');
+    setAccount(row);
+  }
 
   async function lookup(event) {
     event.preventDefault();
@@ -58,6 +71,7 @@ export function TeamAccounts() {
     const email = new FormData(event.currentTarget).get('email');
     setBusy(true);
     setError('');
+    setSearch('');
     setAccount(null);
     try {
       setAccount(await accountApi.lookupAccount(email));
@@ -77,10 +91,26 @@ export function TeamAccounts() {
     <section className="panel account-management-form">
       <h2>Find an account</h2>
       <form onSubmit={lookup}>
-        <label>Account email<input type="email" name="email" maxLength={255} autoComplete="off" required/></label>
+        <label>Account email
+          <SearchAutocomplete resource="accounts" label="Account email" name="email" type="email" required
+            placeholder="Search name, email or ID" maxLength={255} value={query} onChange={setQuery}
+            disabled={busy} onSelect={chooseAccount} onViewAll={term => {
+              setError('');
+              setAccount(null);
+              setSearch(term);
+              setPage(1);
+            }}/>
+        </label>
         <button className="button secondary" disabled={busy}>{busy ? 'Searching…' : 'Find account'}</button>
       </form>
       {error && <p role="alert" className="field-error">{error}</p>}
+      {search && <ResourceState state={matches}>{matches.data && <>
+        {matches.data.items.length ? <ul className="account-search-results">{matches.data.items.map(row =>
+          <li key={row.user_id}><button type="button" className="text-link" onClick={() => chooseAccount(row)}>
+            {names(row)} · {row.email}
+          </button></li>)}</ul> : <p>No matching accounts.</p>}
+        <Pagination total={matches.data.total} page={page} onPage={setPage}/>
+      </>}</ResourceState>}
       {account && <div className="account-lookup-result">
         <dl aria-live="polite">
           <dt>Account</dt><dd>{names(account)} · {account.email}</dd>
@@ -96,6 +126,7 @@ export function TeamAccounts() {
 
 export function RecordList({ resource, selectedId }) {
   const { user } = useApp();
+  const navigate = useNavigate();
   const explorer = user.role === 'supervisor';
   const detailPanel = useRef(null);
   useEffect(() => {
@@ -116,9 +147,9 @@ export function RecordList({ resource, selectedId }) {
   const title = resource[0].toUpperCase() + resource.slice(1);
   const filterLabel = { products: 'Catalog status', customers: 'Customer country', invoices: 'Invoice year' }[resource];
   const searchLabel = {
-    products: 'Search by stock code or description',
-    customers: 'Search by source customer ID',
-    invoices: 'Search by invoice number',
+    products: 'Search product name, SKU or ID',
+    customers: 'Search name, email or customer ID',
+    invoices: 'Search invoice number or ID',
   }[resource];
   const key = { products: 'product_id', customers: 'customer_id', invoices: 'invoice_id' }[resource];
   const detail = row => <Link className="row-link" to={`/app/${resource}/${row[key]}`}
@@ -145,15 +176,12 @@ export function RecordList({ resource, selectedId }) {
     <div className={explorer ? 'records-explorer-grid' : undefined}>
     <section className="panel records-panel">
       <div className="table-toolbar">
-        <form className="search-field" onSubmit={event => {
-          event.preventDefault();
-          setSearch(query);
-          setPage(1);
-        }}>
-          <Search size={17}/>
-          <input aria-label={`Search ${resource}`} placeholder={searchLabel} value={query} onChange={event => setQuery(event.target.value)}/>
-          <button type="submit">Search</button>
-        </form>
+        <SearchForm resource={resource} label={`Search ${resource}`} placeholder={searchLabel}
+          value={query} onChange={setQuery}
+          catalogStatus={resource === 'products' ? filter : undefined}
+          country={resource === 'customers' ? filter : undefined} year={resource === 'invoices' ? filter : undefined}
+          onViewAll={term => { setSearch(term); setPage(1); }}
+          onSelect={row => navigate(`/app/${resource}/${row[key]}`)}/>
         {resource === 'products' ? <select aria-label={filterLabel} value={filter} onChange={event => {
           setFilter(event.target.value);
           setPage(1);

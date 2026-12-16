@@ -35,8 +35,12 @@ no role supplied in headers, query parameters or request JSON is trusted.
 | `/api/my/orders` | POST | 201 OrderReceipt | Save a signed-in customer's order and delivery details |
 | `/api/public/products` | GET | 200 Page<StockProduct> | Guest catalog with product fields only |
 | `/api/public/products/{product_id}` | GET | 200 StockProduct | Guest product detail |
-| `/api/inventory` | GET | 200 Page<StockProduct> | Super Admin inventory, with optional `low_stock=true` |
-| `/api/inventory/{product_id}` | PATCH | 200 StockLevel | Super Admin sets `stock_quantity` with the last-read `expected_quantity` |
+| `/api/inventory` | GET | 200 InventoryPage | Super Admin inventory, full inventory summary and history availability |
+| `/api/inventory/export` | GET | 200 CSV | Super Admin export of every matching result in the active sort order |
+| `/api/inventory/{product_id}` | PATCH | 200 StockLevel | Super Admin sets `stock_quantity` with the last-read `expected_quantity` and optional `reason` |
+| `/api/inventory/bulk` | PATCH | 200 count | Super Admin applies up to 50 adjustments in one transaction |
+| `/api/inventory/{product_id}/history` | GET | 200 page | Super Admin sees adjustment history for one product, newest first |
+| `/api/inventory/{product_id}/operations` | POST | 200 InventoryOperationResult | Super Admin adjusts stock, manages reservations and deliveries, or changes discontinued status |
 | `/api/auth/me` | PATCH | 200 AuthUser | Update the authenticated user's first and last names |
 | `/api/my/orders` | GET | 200 Page<OrderSummary> | Customer's own orders |
 | `/api/my/orders/{order_id}` | GET | 200 OrderDetail | Customer's own order detail |
@@ -141,25 +145,80 @@ Catalog and record lists accept:
 
 Unknown or repeated query parameters yield 422. Blank search is ignored. Search
 is a case-insensitive literal substring, with SQL wildcard characters escaped.
-Products search stock code/description; customers search source customer ID;
-invoice lists search invoice number. The public and authenticated storefront catalogs
+Products and inventory search stock code, description, and product ID. Customer
+search matches name, email, source ID, and internal ID. Invoice lists search invoice
+number and internal ID. The public and authenticated storefront catalogs
 also search illustrated product names and accept `available_only=true` to limit
 results to active products with positive prices, excluding discount and postage entries.
 Those catalogs place illustrated products first. They return `stock_quantity` as
 null before inventory tracking is enabled. With tracking enabled, the availability
-filter also requires positive stock. Inventory limits low-stock results to active
-products with five units or fewer. Other record lists use ascending
+filter also requires positive stock. Inventory classifies zero as `out_of_stock`,
+one through five as `low_stock`, and six or more as `in_stock`. Untracked stock
+has a null status. Other record lists use ascending
 primary key by default. The administrative product, customer and invoice lists
 accept `catalog_status`, `country` (exact, case-insensitive), and `year`,
 respectively. They honor the route's allowed `sort` values and `direction=asc|desc`.
-Inventory supports sorting by description or stock quantity. Staff orders support
-filtering by `status` and sorting by ID, creation date, total or status. Filters and
+Inventory accepts `stock_status` and supports sorting by description or stock quantity.
+The inventory page and CSV export also accept an exact `product_id` filter.
+The legacy `low_stock=true` parameter uses the same low-stock range. Summary counts
+cover the entire catalog, independent of filters and pagination. Staff orders support
+filtering by `status` and sorting by ID, creation date, total or status.
+Order search matches order ID and status. Staff can also search by customer account ID.
+Customer order and invoice searches retain their existing owner scope. Filters and
 sorting run before pagination. An out-of-range page has empty items
-and retains the filtered total. Detail routes accept no query parameters; IDs
+and retains the filtered total. Inventory history accepts `page` and `page_size`.
+Other detail routes accept no query parameters. IDs
 must be positive signed-64-bit integers. Treat identifiers as opaque, not values
 to compute with; future large IDs may need explicit JavaScript precision handling.
 
 Every Page<T> has `items: T[]`, `total: integer`, `page: integer`, `page_size: integer`.
+
+Autocomplete uses the first six rows of the same authorized list APIs. Team Accounts
+uses `POST /api/auth/accounts/suggestions` with `search` (2–200 characters),
+optional `page`, and optional `page_size` (up to 12). It matches name, email or
+account ID and returns paginated account profiles to Super Admins only. The search
+term stays in the request body and the response excludes credential fields.
+
+Apply [inventory tracking](../database/migrations/007_product_inventory.sql) before
+[inventory adjustment history](../database/migrations/008_inventory_adjustment_history.sql)
+on a reviewed database branch. Deploy the updated backend before granting the new
+read-only table access, because older backends reject unexpected table privileges.
+Migration 008 adds a timestamp for future stock movements and records administrator
+adjustments with their optional reasons. It does not backfill historical adjustments
+or alter existing quantities. It also grants the existing writer role access to
+update the stock quantity column on branches where that grant is absent.
+Bulk writes and history require migration 008.
+Apply [inventory operations](../database/migrations/009_inventory_operations.sql)
+after 008 for versioned operations and order reservation tracking. Existing orders
+keep their original deductions. New pending orders reserve units until confirmation
+or cancellation. Filter inventory with `operational_status=pending_restock`,
+`reserved`, or `discontinued`. A product can match several filters.
+
+Send the last read `inventory_version` as `expected_version` and a fresh UUID as
+`request_id` for each operation. Retry the same payload with the same UUID to
+avoid applying a change twice. A replay returns current quantities and
+`replayed=true`. A stale version or conflicting request ID returns HTTP 409.
+
+Single adjustments without a reason work on migration 007 if the writer has the
+existing stock grant. A stale quantity returns HTTP 409, and a bulk conflict rolls
+back every adjustment and history row in the request.
+
+After confirming migration 007 is already present and obtaining approval for the
+target branch, run this from the repository root in an existing authorized
+`psql` session connected to that branch:
+
+```sql
+\set ON_ERROR_STOP on
+\i database/migrations/008_inventory_adjustment_history.sql
+\i database/migrations/009_inventory_operations.sql
+```
+
+The database operator must own the affected tables or have the equivalent DDL
+and grant authority. The application roles must already exist. The migration
+gives the reader SELECT on the audit table and the writer column-level stock
+UPDATE and audit INSERT. It adds a trigger that records the time of future stock
+changes, including order-driven changes. Bulk adjustments and their administrator
+audit entries are committed in the same transaction. No environment setting changes.
 
 ## Response models
 

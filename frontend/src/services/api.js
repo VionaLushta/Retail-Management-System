@@ -10,10 +10,23 @@ const messages = {
 export class ApiError extends Error {
   constructor(status) { super(messages[status] || 'Unable to complete the request.'); this.status = status; }
 }
+function inventoryFilters({ search, stockStatus, sort, direction, productId, operationalStatus }) {
+  const params = new URLSearchParams();
+  if (search?.trim()) params.set('search', search.trim());
+  if (stockStatus) params.set('stock_status', stockStatus);
+  if (operationalStatus) params.set('operational_status', operationalStatus);
+  if (productId) params.set('product_id', productId);
+  if (sort) {
+    params.set('sort', sort);
+    if (direction) params.set('direction', direction);
+  }
+  return params;
+}
+
 export function createApi({ base = '/api', fetcher = (...args) => fetch(...args), onExpired = () => {} } = {}) {
   // Same-origin API only; never accept arbitrary URLs or database settings.
   if (base !== '/api') throw new Error('Only the same-origin /api profile is supported.');
-  async function request(path, { method = 'GET', body, signal, notifyOnUnauthorized = true } = {}) {
+  async function request(path, { method = 'GET', body, signal, notifyOnUnauthorized = true, download = false } = {}) {
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
@@ -29,6 +42,7 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
         throw new ApiError(response.status);
       }
       if (response.status === 204) return null;
+      if (download) return await response.blob();
       try { return await response.json(); } catch { throw new ApiError(502); }
     } catch (error) {
       if (error instanceof ApiError || signal?.aborted) throw error;
@@ -58,17 +72,37 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     resetPassword: (token, new_password) => request('/auth/reset-password', { method: 'POST', body: { token, new_password } }),
     changePassword: (current_password, new_password) => request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
     logout: () => request('/auth/logout', { method: 'POST' }),
-    updateStock: (id, expectedQuantity, stockQuantity) => request(`/inventory/${id}`, {
-      method: 'PATCH', body: { expected_quantity: expectedQuantity, stock_quantity: stockQuantity },
+    updateStock: (id, expectedQuantity, stockQuantity, reason) => request(`/inventory/${id}`, {
+      method: 'PATCH', body: { expected_quantity: expectedQuantity, stock_quantity: stockQuantity, reason },
     }),
+    updateStockBulk: items => request('/inventory/bulk', { method: 'PATCH', body: { items } }),
+    inventoryHistory(id, page, signal, search) {
+      const params = new URLSearchParams({ page });
+      if (search) params.set('search', search);
+      return request(`/inventory/${id}/history?${params}`, { signal });
+    },
+    manageInventory: (id, body) => request(`/inventory/${id}/operations`, { method: 'POST', body }),
+    exportInventory(filters) {
+      const params = inventoryFilters(filters);
+      return request(`/inventory/export?${params}`, { download: true });
+    },
     lookupAccount: email => request('/auth/accounts/lookup', { method: 'POST', body: { email } }),
-    list(resource, { page = 1, search = '', availableOnly = false, lowStock = false,
-      catalogStatus, country, year, orderStatus, sort, direction, signal } = {}) {
+    searchAccounts: (search, { page = 1, pageSize = 6, signal } = {}) => request('/auth/accounts/suggestions', {
+      method: 'POST', body: { search, page, page_size: pageSize }, signal,
+    }),
+    list(resource, { page = 1, pageSize = 12, search = '', availableOnly = false, lowStock = false, stockStatus,
+      catalogStatus, country, year, orderStatus, sort, direction, productId, operationalStatus, signal } = {}) {
       if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','staff/orders','inventory'].includes(resource)) throw new ApiError(404);
-      const params = new URLSearchParams({ page: String(page), page_size: '12' });
+      if (resource === 'inventory') {
+        const params = inventoryFilters({ search, stockStatus, sort, direction, productId, operationalStatus });
+        params.set('page', String(page));
+        params.set('page_size', String(pageSize));
+        if (lowStock) params.set('low_stock', 'true');
+        return request(`/inventory?${params}`, { signal });
+      }
+      const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
       if (search) params.set('search', search);
       if (availableOnly) params.set('available_only', 'true');
-      if (lowStock) params.set('low_stock', 'true');
       if (catalogStatus) params.set('catalog_status', catalogStatus);
       if (country) params.set('country', country);
       if (year) params.set('year', year);

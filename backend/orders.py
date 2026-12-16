@@ -15,11 +15,12 @@ from .account_database import account_connection
 from .database import DatabaseAccessError
 from .order_email import send_order_confirmation, send_order_status
 from .schemas import Page
+from .search import pattern
 
 def order_list_request(request: Request):
     auth.check_origin(request)
     params = request.query_params
-    allowed = {'page', 'page_size'}
+    allowed = {'page', 'page_size', 'search'}
     if request.url.path == '/api/staff/orders':
         allowed |= {'status', 'sort', 'direction'}
     if set(params) - allowed or any(len(params.getlist(key)) != 1 for key in params):
@@ -136,7 +137,7 @@ DETAIL_COLUMNS = SUMMARY_COLUMNS + (', payment_method, address, city, postal_cod
                                     'delivery_latitude, delivery_longitude')
 
 
-def order_history(page, page_size, user_id=None, *, status=None, sort='order_id', direction='desc'):
+def order_history(page, page_size, user_id=None, *, status=None, sort='order_id', direction='desc', search=None):
     conditions, params = [], []
     if user_id is not None:
         conditions.append('user_id=%s')
@@ -144,6 +145,10 @@ def order_history(page, page_size, user_id=None, *, status=None, sort='order_id'
     if status is not None:
         conditions.append('status=%s')
         params.append(status)
+    if search and search.strip():
+        fields = ['order_id', 'status'] if user_id is not None else ['order_id', 'status', 'user_id']
+        conditions.append('(' + ' OR '.join(f"CAST({field} AS text) ILIKE %s ESCAPE '!'" for field in fields) + ')')
+        params.extend([pattern(search)] * len(fields))
     where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
     order_by = {
         'order_id': 'order_id', 'created_at': 'created_at', 'total': 'total', 'status': 'status',
@@ -158,8 +163,9 @@ def order_history(page, page_size, user_id=None, *, status=None, sort='order_id'
 
 @router.get('', response_model=Page[OrderSummary], dependencies=[Depends(order_list_request)])
 def my_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100),
+              search: str | None = Query(None, max_length=200),
               customer=Depends(auth.require_roles('customer'))):
-    return order_history(page, page_size, customer['user_id'])
+    return order_history(page, page_size, customer['user_id'], search=search)
 
 
 @router.get('/{order_id}', response_model=OrderDetail, dependencies=[Depends(auth.same_origin)])
@@ -180,10 +186,11 @@ def read_order(order_id, *, user_id=None):
 
 @staff_router.get('', response_model=Page[OrderSummary], dependencies=[Depends(order_list_request)])
 def staff_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100),
+                 search: str | None = Query(None, max_length=200),
                  status: OrderStatus | None = None,
                  sort: Literal['order_id', 'created_at', 'total', 'status'] = 'order_id',
                  direction: Literal['asc', 'desc'] = 'desc'):
-    return order_history(page, page_size, status=status, sort=sort, direction=direction)
+    return order_history(page, page_size, status=status, sort=sort, direction=direction, search=search)
 
 
 @staff_router.get('/{order_id}', response_model=OrderDetail, dependencies=[Depends(auth.same_origin)])

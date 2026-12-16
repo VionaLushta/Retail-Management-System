@@ -184,6 +184,14 @@ class SessionTests(unittest.TestCase):
 
     def test_successful_read_only_session(self):secure.verify_session(self.db,self.kwargs)
 
+    def test_inventory_history_read_grant_is_optional_and_never_writable(self):
+        grant = dict(nspname='public', relname='inventory_adjustments', sel=True, colsel=True, writes=False)
+        self.access.append(grant)
+        secure.verify_session(self.db, self.kwargs)
+        grant['writes'] = True
+        with self.assertRaises(secure.NeonRuntimeError):
+            secure.verify_session(self.db, self.kwargs)
+
     def test_tls_identity_role_and_read_only_rejections(self):
         self.db.pgconn.ssl_in_use=False
         with self.assertRaises(secure.NeonRuntimeError):secure.verify_session(self.db,self.kwargs)

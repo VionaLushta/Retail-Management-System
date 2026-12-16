@@ -207,9 +207,13 @@ def verify_session(db, kwargs):
             FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND c.relkind IN ('r','p','v','m','f')""").fetchall()
         stage = 'required_table_select_set'
-        require({(r['nspname'],r['relname']) for r in access if r['sel']} == {('public',t) for t in TABLES})
+        required_tables = {('public', table) for table in TABLES}
+        readable_tables = required_tables | {('public', 'inventory_adjustments')}
+        selected_tables = {(r['nspname'], r['relname']) for r in access if r['sel']}
+        require(required_tables <= selected_tables <= readable_tables)
         stage = 'unexpected_table_or_column_privileges'
-        require(not any(r['writes'] or (r['colsel'] and (r['nspname'] != 'public' or r['relname'] not in TABLES)) for r in access))
+        require(not any(r['writes'] or (r['colsel'] and (r['nspname'], r['relname']) not in readable_tables)
+                        for r in access))
         stage = 'forbidden_privilege_query'
         forbidden = db.execute("""SELECT has_database_privilege(current_user,current_database(),'CREATE,TEMP') AS db_create,
             EXISTS(SELECT 1 FROM pg_namespace WHERE has_schema_privilege(current_user,oid,'CREATE')) AS schema_create,

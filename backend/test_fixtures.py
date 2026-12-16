@@ -15,7 +15,8 @@ class Rows:
 
 
 class FixtureDB:
-    def __init__(self, *, include_invoices=True):
+    def __init__(self, *, include_invoices=True, inventory=False):
+        self.inventory = inventory
         self.connection = sqlite3.connect(':memory:', check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self.connection.create_function(
@@ -35,6 +36,31 @@ class FixtureDB:
                     (3,'HEART','WHITE HANGING HEART',9,True)]
         products += [(i,'SKU'+str(i),'Fixture product',9,True) for i in range(4,161)]
         self.connection.executemany('INSERT INTO products VALUES (?,?,?,?,?)', products)
+        if inventory:
+            self.connection.executescript("""
+                ALTER TABLE products ADD COLUMN stock_quantity INTEGER;
+                ALTER TABLE products ADD COLUMN stock_updated_at TEXT;
+                ALTER TABLE products ADD COLUMN inventory_manual_reserved INTEGER DEFAULT 0;
+                ALTER TABLE products ADD COLUMN inventory_order_reserved INTEGER DEFAULT 0;
+                ALTER TABLE products ADD COLUMN inventory_incoming INTEGER DEFAULT 0;
+                ALTER TABLE products ADD COLUMN inventory_expected_date TEXT;
+                ALTER TABLE products ADD COLUMN inventory_supplier TEXT;
+                ALTER TABLE products ADD COLUMN inventory_reference TEXT;
+                ALTER TABLE products ADD COLUMN inventory_notes TEXT;
+                ALTER TABLE products ADD COLUMN inventory_discontinued INTEGER DEFAULT 0;
+                ALTER TABLE products ADD COLUMN inventory_version INTEGER DEFAULT 0;
+                UPDATE products SET stock_quantity=CASE product_id
+                    WHEN 3 THEN 0 WHEN 4 THEN 1 WHEN 5 THEN 5 WHEN 6 THEN 6 END;
+                CREATE TABLE inventory_adjustments(
+                    adjustment_id INTEGER PRIMARY KEY, product_id INTEGER, description TEXT, stock_code TEXT,
+                    previous_quantity INTEGER, new_quantity INTEGER, administrator_id INTEGER, administrator TEXT,
+                    changed_at TEXT DEFAULT '2026-01-01T00:00:00Z', reason TEXT
+                );
+                CREATE TRIGGER stamp_stock_update AFTER UPDATE OF stock_quantity ON products
+                WHEN OLD.stock_quantity <> NEW.stock_quantity BEGIN
+                    UPDATE products SET stock_updated_at='2026-01-01T00:00:00Z' WHERE product_id=NEW.product_id;
+                END;
+            """)
         self.connection.executemany('INSERT INTO customers VALUES (?,?,?,?,?,?,?,?)', [
             (1,'17850',None,None,None,None,'UK',None),
             (2,'12431',None,None,None,None,None,None),
@@ -62,7 +88,18 @@ class FixtureDB:
         if not query.lstrip().upper().startswith('SELECT '):
             raise AssertionError('Fixture accepts SELECT only')
         query = query.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
-        query = query.replace("(to_jsonb(products)->>'stock_quantity')::bigint", 'NULL')
+        query = query.replace("(to_jsonb(products)->>'stock_quantity')::bigint",
+                              'stock_quantity' if self.inventory else 'NULL')
+        query = query.replace("(to_jsonb(products)->>'stock_updated_at')::timestamptz",
+                              'stock_updated_at' if self.inventory else 'NULL')
+        query = query.replace("to_regclass('inventory_adjustments') IS NOT NULL",
+                              '1' if self.inventory else '0')
+        if 'FROM pg_roles r CROSS JOIN pg_attribute' in query:
+            return Rows([{'stock_writes_available': self.inventory}])
+        query = re.sub(r"\(to_jsonb\(products\)->>'(inventory_\w+)'\)::\w+",
+                       r'\1' if self.inventory else 'NULL', query)
+        # Legacy audit records have no operation or status metadata.
+        query = re.sub(r"to_jsonb\(inventory_adjustments\)->>?'\w+'", 'NULL', query)
         values = []
         # Expand PostgreSQL array parameters only in test SQL.
         parts = re.split(r'(=ANY\(%s\)|%s)', query)

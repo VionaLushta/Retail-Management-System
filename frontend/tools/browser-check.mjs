@@ -33,6 +33,10 @@ try {
   let signedInRole;
   let expectedRole;
   let logins = 0;
+  let inventoryQuantity = 0;
+  let inventoryReadFailure;
+  let inventoryEmpty = false;
+  let inventoryReadGate;
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -56,8 +60,64 @@ try {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (path === '/api/products/1') return route.fulfill({ json: product });
+    if (path === '/api/customers') return route.fulfill({ json: {
+      items: [{ customer_id: 11, first_name: 'Synthetic', last_name: 'Customer',
+        original_customer_id: 'SOURCE11', email: 'customer@example.invalid' }], total: 1,
+    } });
+    if (path === '/api/invoices' || path === '/api/my/invoices') return route.fulfill({ json: {
+      items: [{ invoice_id: 12, invoice_no: 'TEST12', invoice_date: '2026-01-01T00:00:00Z', total: '10.00' }], total: 1,
+    } });
+    if (path === '/api/my/orders' && signedInRole === 'customer') return route.fulfill({ json: {
+      items: [{ order_id: '9', user_id: '12', status: 'pending', total: '5.10', created_at: '2026-01-01T00:00:00Z' }],
+      total: 1,
+    } });
+    if (path === '/api/inventory' && signedInRole === 'super_admin') {
+      await inventoryReadGate?.promise;
+      if (inventoryReadFailure) return route.fulfill({ status: inventoryReadFailure, json: {} });
+      if (inventoryEmpty) return route.fulfill({ json: {
+        items: [], total: 0, summary: { total: 0, in_stock: 0, low_stock: 0, out_of_stock: 0 },
+        history_available: true,
+      } });
+      const params = new URL(request.url()).searchParams;
+      const stockStatus = inventoryQuantity > 5 ? 'in_stock' : inventoryQuantity > 0 ? 'low_stock' : 'out_of_stock';
+      const term = params.get('search')?.toLowerCase();
+      const matches = (!term || product.stock_code.toLowerCase().includes(term))
+        && (!params.get('stock_status') || params.get('stock_status') === stockStatus);
+      return route.fulfill({ json: {
+        items: matches ? [{ ...product, stock_quantity: inventoryQuantity, stock_status: stockStatus }] : [],
+        total: matches ? 1 : 0, summary: { total: 1, in_stock: Number(stockStatus === 'in_stock'),
+          low_stock: Number(stockStatus === 'low_stock'), out_of_stock: Number(stockStatus === 'out_of_stock') },
+        history_available: true,
+      } });
+    }
+    if (path === '/api/inventory/export' && signedInRole === 'super_admin') {
+      assert.equal(new URL(request.url()).searchParams.get('stock_status'), 'out_of_stock');
+      return route.fulfill({ body: 'SKU\r\n85123A\r\n', contentType: 'text/csv' });
+    }
+    if (path === '/api/inventory/1' && request.method() === 'PATCH' && signedInRole === 'super_admin') {
+      const { expected_quantity, stock_quantity, reason } = request.postDataJSON();
+      assert.equal(expected_quantity, inventoryQuantity);
+      assert.equal(reason, 'Restock');
+      if (stock_quantity === 9) return route.fulfill({ status: 409, json: {} });
+      inventoryQuantity = stock_quantity;
+      return route.fulfill({ json: { stock_quantity } });
+    }
+    if (path === '/api/inventory/bulk' && signedInRole === 'super_admin') {
+      assert.deepEqual(request.postDataJSON().items, [{ product_id: 1, expected_quantity: 6, stock_quantity: 5 }]);
+      inventoryQuantity = 5;
+      return route.fulfill({ json: { updated: 1 } });
+    }
+    if (path === '/api/inventory/1/history' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { items: [{ adjustment_id: 1, description: product.description,
+        stock_code: product.stock_code, previous_quantity: 0, new_quantity: 6,
+        quantity_difference: 6, administrator: 'test@example.invalid', reason: 'Restock',
+        changed_at: '2026-01-01T00:00:00Z' }], total: 1 } });
+    }
     if (path === '/api/auth/accounts/lookup' && signedInRole === 'super_admin') {
       return route.fulfill({ json: { ...account('supervisor'), email: request.postDataJSON().email } });
+    }
+    if (path === '/api/auth/accounts/suggestions' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { items: [{ ...account('supervisor'), user_id: 12, email: 'team@example.test' }], total: 1 } });
     }
     if (path === '/api/staff/orders' && signedInRole === 'super_admin') {
       return route.fulfill({ json: { items: [{ order_id: '9', user_id: '12', status: 'pending',
@@ -163,21 +223,128 @@ try {
       assert.equal(await quick.getByRole('link', { name: 'Manage team accounts' }).getAttribute('href'), '/app/users');
       assert.equal(await quick.getByRole('link', { name: 'View inventory' }).getAttribute('href'), '/app/inventory');
       assert.equal(await quick.getByRole('link', { name: 'Manage orders' }).getAttribute('href'), '/app/orders');
+      await page.goto(base + '/app/inventory');
+      const inventoryTable = page.getByRole('table', { name: 'Inventory stock' });
+      const overview = page.getByRole('region', { name: 'Inventory overview' });
+      await inventoryTable.getByText('Out of Stock', { exact: true }).waitFor();
+      for (const [width, columns] of [[1440, 4], [850, 2], [390, 2]]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.equal(await overview.evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length), columns);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      }
+      await page.getByLabel('Rows per page').selectOption('10');
+      const searchInventory = page.getByRole('combobox', { name: 'Search by product name or SKU' });
+      await searchInventory.fill('85');
+      await searchInventory.fill('85123a');
+      const inventoryOption = page.getByRole('option', { name: /85123A.*0 available.*Out of Stock/ });
+      await inventoryOption.waitFor();
+      await searchInventory.press('ArrowDown');
+      assert.equal(await inventoryOption.getAttribute('aria-selected'), 'true');
+      const selectedStock = page.waitForRequest(request => new URL(request.url()).searchParams.get('product_id') === '1');
+      await searchInventory.press('Enter');
+      await selectedStock;
+      await inventoryTable.getByText('Out of Stock', { exact: true }).waitFor();
+      await searchInventory.fill('no matches');
+      await page.getByRole('status').filter({ hasText: 'No results found' }).waitFor();
+      await page.getByRole('option', { name: 'View all matching results' }).click();
+      await page.getByRole('heading', { name: 'No matching products' }).waitFor();
+      await page.getByRole('button', { name: 'Clear filters' }).click();
+      await page.getByLabel('Stock status', { exact: true }).selectOption('out_of_stock');
+      const download = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Export CSV' }).click();
+      assert.equal((await download).suggestedFilename(), 'inventory.csv');
+      await page.getByRole('button', { name: 'Clear filters' }).click();
+      const quantity = page.getByRole('textbox', { name: 'Stock quantity for 85123A', exact: true });
+      const save = inventoryTable.getByRole('button', { name: 'Save', exact: true });
+      assert.equal(await save.isDisabled(), true);
+      await quantity.fill('-1');
+      assert.equal(await save.isDisabled(), true);
+      await quantity.fill('1.5');
+      assert.equal(await save.isDisabled(), true);
+      await quantity.fill('5');
+      await page.getByRole('button', { name: 'Increase Stock quantity for 85123A' }).click();
+      await page.getByText('Add reason', { exact: true }).click();
+      await page.getByLabel('Reason for 85123A').fill('Restock');
+      await save.click();
+      await page.getByRole('status').filter({ hasText: 'Stock saved for 85123A.' }).waitFor();
+      await inventoryTable.getByText('In Stock', { exact: true }).waitFor();
+      assert.match(await overview.getByRole('article').filter({ hasText: 'In Stock' }).innerText(), /1/);
+      await page.getByRole('button', { name: 'History for 85123A' }).click();
+      await page.getByRole('dialog').getByText('Restock', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Close dialog' }).click();
+      await quantity.fill('9');
+      await page.getByText('Add reason', { exact: true }).click();
+      await page.getByLabel('Reason for 85123A').fill('Restock');
+      await save.click();
+      await page.getByRole('alert').filter({ hasText: 'Stock changed' }).waitFor();
+      await page.getByLabel('Select all products on this page').check();
+      await page.getByRole('button', { name: 'Bulk update (1)' }).click();
+      await page.getByRole('dialog').getByRole('textbox', { name: 'New quantity', exact: true }).fill('5');
+      await page.getByRole('button', { name: 'Apply changes' }).click();
+      await inventoryTable.getByText('Low Stock', { exact: true }).waitFor();
+      inventoryReadFailure = 422;
+      await page.reload();
+      await page.getByRole('alert').getByText(/default request \(HTTP 422\)/).waitFor();
+      await page.getByRole('button', { name: 'Try again' }).waitFor();
+      inventoryReadFailure = undefined;
+      inventoryReadGate = Promise.withResolvers();
+      await page.getByRole('button', { name: 'Try again' }).click();
+      await page.getByRole('status').filter({ hasText: 'Loading records' }).waitFor();
+      inventoryReadGate.resolve();
+      inventoryReadGate = undefined;
+      await inventoryTable.getByText('Low Stock', { exact: true }).waitFor();
+      inventoryEmpty = true;
+      await page.reload();
+      await page.getByRole('heading', { name: 'Inventory is empty' }).waitFor();
+      inventoryEmpty = false;
+      console.log('PASS: Inventory filters, updates, CSV, history and responsive layouts');
+      await page.goto(base + '/app/overview');
       await quick.getByRole('link', { name: 'Manage team accounts' }).click();
+      await page.getByRole('combobox', { name: 'Account email' }).fill('TEA');
+      await page.getByRole('option', { name: /team@example.test/ }).click();
+      await page.getByRole('link', { name: 'Change role for this account' }).waitFor();
       await page.getByLabel('Account email').fill('team@example.test');
       await page.getByRole('button', { name: 'Find account' }).click();
       await page.getByRole('link', { name: 'Change role for this account' }).click();
       assert.equal(await page.getByLabel('Account email').inputValue(), 'team@example.test');
+      await page.getByRole('combobox', { name: 'Account email' }).fill('TEAM');
+      await page.getByRole('option', { name: /team@example.test/ }).click();
+      assert.equal(await page.getByLabel('Account email').inputValue(), 'team@example.test');
       await page.goto(base + '/app/orders');
+      await page.getByRole('combobox', { name: 'Search orders' }).fill('pe');
+      await page.getByRole('option', { name: /Order #9/ }).waitFor();
+      await page.getByRole('combobox', { name: 'Search orders' }).press('Escape');
+      await page.getByRole('option', { name: /Order #9/ }).waitFor({ state: 'hidden' });
       await page.getByRole('link', { name: 'View order 9' }).click();
       await page.getByText('1 Test Street', { exact: true }).waitFor();
       await page.reload();
       await page.getByText('1 Test Street', { exact: true }).waitFor();
+      for (const [resource, term, option] of [
+        ['products', '851', /85123A/], ['customers', 'synt', /Synthetic Customer/], ['invoices', 'test', /TEST12/],
+      ]) {
+        await page.goto(base + '/app/' + resource);
+        await page.getByRole('combobox', { name: `Search ${resource}` }).fill(term);
+        await page.getByRole('option', { name: option }).waitFor();
+        await page.getByRole('heading', { name: new RegExp(resource, 'i') }).click();
+        await page.getByRole('option', { name: option }).waitFor({ state: 'hidden' });
+      }
+    }
+    if (role === 'customer') {
+      for (const [path, label, term, option] of [
+        ['/store', 'Search collection', '851', /85123A/],
+        ['/store/catalog', 'Search collection', '851', /85123A/],
+        ['/store/orders', 'Search my orders', 'pe', /Order #9/],
+        ['/store/invoices', 'Search my invoices', 'test', /TEST12/],
+      ]) {
+        await page.goto(base + path);
+        await page.getByRole('combobox', { name: label }).fill(term);
+        await page.getByRole('option', { name: option }).waitFor();
+      }
     }
     const forbidden = {
       super_admin: ['/store/catalog'],
       supervisor: ['/app/overview', '/app/users/create', '/app/users/change-role', '/app/inventory', '/app/orders/9', '/store/catalog'],
-      customer: ['/app/overview', '/app/products', '/app/orders/9'],
+      customer: ['/app/overview', '/app/products', '/app/inventory', '/app/orders/9'],
     }[role];
     for (const path of forbidden) {
       await page.goto(base + path);

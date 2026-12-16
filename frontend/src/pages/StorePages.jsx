@@ -1,26 +1,36 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
-import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package, Search } from 'lucide-react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, Empty, PageHeading, Pagination, ProductArt, ResourceState } from '../components/UI';
 import { money, cartTotal, cartCompatiblePrice, productCanBeOrdered, orderQuantityLimit } from '../services/policy';
+import { SearchForm } from '../components/SearchAutocomplete';
 import { provenance, productName } from '../services/product-images';
 export function StoreHome() {
   return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Transparent catalog experience</span><span><ShoppingBag size={20}/> Your bag, in your browser memory</span></section><Catalog featured/></>;
 }
 export function Catalog({ featured = false }) {
   const { user, loading } = useApp();
+  const navigate = useNavigate();
+  const { state: locationState } = useLocation();
   const [page,setPage] = useState(1);
-  const [search,setSearch] = useState('');
-  const [query,setQuery] = useState('');
+  const [search,setSearch] = useState(locationState?.catalogSearch || '');
+  const [query,setQuery] = useState(locationState?.catalogSearch || '');
   const [availableOnly, setAvailableOnly] = useState(false);
   const [sort,setSort] = useState('default');
-  const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{ page,search,availableOnly,enabled: !loading });
+  const resource = user?.role === 'customer' ? 'catalog/products' : 'public/products';
+  const state = useResource(resource, { page, search, availableOnly, enabled: !loading });
+  function applySearch(term) {
+    if (featured) navigate('/store/catalog', { state: { catalogSearch: term } });
+    else { setSearch(term); setPage(1); }
+  }
   let rows = [...(state.data?.items || [])];
   if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (productName(a) || '').localeCompare(productName(b) || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
   if (featured) rows = rows.slice(0,4);
-  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description="Database catalog - API prices in GBP - AI illustrations where available" action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Illustrated products first</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select><label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> Available to order</label></div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <div className="product-grid">{rows.map(row => <Link className="product-card" key={row.product_id} to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{productName(row) || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span></Link>)}</div> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
+  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description="Database catalog - API prices in GBP - AI illustrations where available" action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><SearchForm resource={resource} label="Search collection" placeholder="Search product name, SKU or ID"
+    value={query} onChange={setQuery} onViewAll={applySearch} availableOnly={availableOnly}
+    onSelect={row => navigate('/store/products/' + row.product_id)}/><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Illustrated products first</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select><label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> Available to order</label></div><p className="table-note">Sorting applies to the displayed page. Product origin is unavailable. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <div className="product-grid">{rows.map(row => <Link className="product-card" key={row.product_id} to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{productName(row) || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span></Link>)}</div> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
 }
 function ArrowUpRightIcon() { return <ArrowRight size={15} className="diagonal-arrow"/>; }
 export function StoreProduct() {
@@ -418,10 +428,17 @@ export function Account() {
 
 export function Invoices() {
   const [page,setPage] = useState(1);
-  const state = useResource('my/invoices',{page});
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
+  const state = useResource('my/invoices', { page, search });
   const [selected,setSelected] = useState(null);
   // Own-invoice API is the only live customer data source. It has no detail route.
-  return <section className="store-section"><PageHeading eyebrow="YOUR ACCOUNT" title="My invoices" description="Invoices returned for your authenticated identity. Historical invoices are not newly placed orders."/><ResourceState state={state}>{state.data?.items.length ? <section className="panel">{state.data.items.map(row => <div className="rank-row" key={row.invoice_id}><div><strong>{row.invoice_no}</strong><small>{row.invoice_date.slice(0,10)}</small></div><strong>{money(row.total)}</strong><button className="text-link" onClick={() => setSelected(row)}>View summary</button></div>)}<Pagination page={page} total={state.data.total} onPage={value => {setPage(value);setSelected(null);}}/></section> : <Empty title="No linked invoices">No customer link or historical invoices are available for this account.</Empty>}</ResourceState>{selected && <section className="panel"><h2>Invoice {selected.invoice_no}</h2><p>{selected.invoice_date.slice(0,10)} · {money(selected.total)}</p><p className="muted">The customer API does not expose an invoice-detail endpoint. No staff-only invoice request is made.</p><button onClick={() => setSelected(null)} className="text-link">Close summary</button></section>}</section>;
+  return <section className="store-section"><PageHeading eyebrow="YOUR ACCOUNT" title="My invoices" description="Invoices returned for your authenticated identity. Historical invoices are not newly placed orders."/>
+    <div className="catalog-toolbar">
+      <SearchForm resource="my/invoices" label="Search my invoices" placeholder="Search invoice number or ID"
+        value={query} onChange={setQuery} onViewAll={term => { setSearch(term); setPage(1); setSelected(null); }}
+        onSelect={setSelected}/>
+    </div><ResourceState state={state}>{state.data?.items.length ? <section className="panel">{state.data.items.map(row => <div className="rank-row" key={row.invoice_id}><div><strong>{row.invoice_no}</strong><small>{row.invoice_date.slice(0,10)}</small></div><strong>{money(row.total)}</strong><button className="text-link" onClick={() => setSelected(row)}>View summary</button></div>)}<Pagination page={page} total={state.data.total} onPage={value => {setPage(value);setSelected(null);}}/></section> : <Empty title={search ? 'No matching invoices' : 'No linked invoices'}>{search ? 'Try a different invoice number or ID.' : 'No customer link or historical invoices are available for this account.'}</Empty>}</ResourceState>{selected && <section className="panel"><h2>Invoice {selected.invoice_no}</h2><p>{selected.invoice_date.slice(0,10)} · {money(selected.total)}</p><p className="muted">The customer API does not expose an invoice-detail endpoint. No staff-only invoice request is made.</p><button onClick={() => setSelected(null)} className="text-link">Close summary</button></section>}</section>;
 }
 
 const nextStatuses = {
@@ -437,14 +454,18 @@ const orderDate = value => new Date(value).toLocaleString();
 
 export function Orders({ staff = false }) {
   const { api } = useApp();
+  const navigate = useNavigate();
   const [page, setPage] = useState(1);
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
   const [orderStatus, setOrderStatus] = useState('');
   const [ordering, setOrdering] = useState('order_id:desc');
   const [sort, direction] = ordering.split(':');
-  const state = useResource(staff ? 'staff/orders' : 'my/orders', {
-    page, ...(staff ? { orderStatus, sort, direction } : {}),
+  const resource = staff ? 'staff/orders' : 'my/orders';
+  const state = useResource(resource, {
+    page, search, ...(staff ? { orderStatus, sort, direction } : {}),
   });
 
   async function setStatus(id, status) {
@@ -467,8 +488,13 @@ export function Orders({ staff = false }) {
 
   return <section className="store-section">
     <PageHeading title={staff ? 'Orders' : 'My orders'}/>
-    {staff && <div className="catalog-toolbar">
-      <select aria-label="Order status" value={orderStatus} onChange={event => {
+    <div className="catalog-toolbar">
+      <SearchForm resource={resource} label={staff ? 'Search orders' : 'Search my orders'}
+        placeholder={staff ? 'Search order ID, customer ID or status' : 'Search order ID or status'}
+        value={query} onChange={setQuery} orderStatus={staff ? orderStatus : undefined}
+        onViewAll={term => { setSearch(term); setPage(1); }}
+        onSelect={row => navigate((staff ? '/app' : '/store') + '/orders/' + row.order_id)}/>
+      {staff && <><select aria-label="Order status" value={orderStatus} onChange={event => {
         setOrderStatus(event.target.value);
         setPage(1);
       }}>
@@ -483,8 +509,8 @@ export function Orders({ staff = false }) {
         <option value="created_at:asc">Oldest orders first</option>
         <option value="total:desc">Highest total first</option>
         <option value="total:asc">Lowest total first</option>
-      </select>
-    </div>}
+      </select></>}
+    </div>
     {error && <p className="field-error" role="alert">{error}</p>}
     <ResourceState state={state}>
       {state.data?.items.length ? <section className="panel">
@@ -508,7 +534,7 @@ export function Orders({ staff = false }) {
           </div> : <Link to={`/store/orders/${order.order_id}`}>View order</Link>}
         </div>)}
         <Pagination page={page} total={state.data.total} onPage={setPage}/>
-      </section> : <Empty title={orderStatus ? 'No orders match this status' : 'No orders yet'}/>}
+      </section> : <Empty title={orderStatus || search ? 'No matching orders' : 'No orders yet'}/>}
     </ResourceState>
   </section>;
 }

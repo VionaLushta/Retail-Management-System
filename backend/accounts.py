@@ -1,5 +1,6 @@
 """Transactional account writes and one-use reset tokens. No startup writes."""
 from collections import defaultdict, deque
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import logging
@@ -14,9 +15,11 @@ from psycopg.errors import InsufficientPrivilege, UniqueViolation
 from . import auth
 from .account_database import account_connection, account_settings
 from .account_schemas import (AccountRoleRequest, RegisterRequest, StaffAccountRequest, EmailRequest, ProfileRequest,
-                              ChangePasswordRequest, ResetPasswordRequest)
+                              AccountSearchRequest, ChangePasswordRequest, ResetPasswordRequest)
+from .database import get_connection
 from .email_service import notify_account_event, notify_reset_link
-from .schemas import AuthUser
+from .schemas import AuthUser, Page
+from .search import pattern
 
 logger = logging.getLogger(__name__)
 RESET_MINUTES = 15
@@ -27,20 +30,22 @@ router = APIRouter(prefix='/api/auth', tags=['accounts'], dependencies=[Depends(
 
 
 def rate_limit(request, operation, identity):
+    limits, window = ((60, 90, 180), 60) if operation == 'staff_account_suggestions' else ((5, 30, 100), 900)
     now = time.monotonic()
     digest = sha256(identity.encode('utf-8')).hexdigest()
-    keys = [(operation, 'account', digest, 5),
-            (operation, 'peer', request.client.host, 30),
-            (operation, 'global', 'local', 100)]
+    keys = [(operation, 'account', digest, limits[0]),
+            (operation, 'peer', request.client.host, limits[1]),
+            (operation, 'global', 'local', limits[2])]
     with rate_lock:
         for key, times in list(account_attempts.items()):
-            while times and times[0] <= now-900:
+            expiry = 60 if key[0] == 'staff_account_suggestions' else 900
+            while times and times[0] <= now-expiry:
                 times.popleft()
             if not times:
                 del account_attempts[key]
         if len(account_attempts) >= 10000 or any(
                 len(account_attempts[k[:3]]) >= k[3] for k in keys):
-            raise HTTPException(429, 'Too many attempts.', headers={'Retry-After': '900'})
+            raise HTTPException(429, 'Too many attempts.', headers={'Retry-After': str(window)})
         for key in keys:
             account_attempts[key[:3]].append(now)
 
@@ -200,12 +205,29 @@ def persist_account_role(db, target, role):
 def lookup_account(payload: EmailRequest, request: Request,
                    admin=Depends(auth.require_permission('users:read'))):
     rate_limit(request, 'staff_account_lookup', str(admin['user_id']))
-    with account_connection() as db:
+    with contextmanager(get_connection)() as db:
         row = db.execute('''SELECT user_id,first_name,last_name,email,role,is_active
             FROM public.users WHERE email=%s''', (payload.email,)).fetchone()
     if row is None:
         raise HTTPException(404, 'Account not found.')
     return row
+
+
+@router.post('/accounts/suggestions', response_model=Page[AuthUser])
+def suggest_accounts(payload: AccountSearchRequest, request: Request,
+                     admin=Depends(auth.require_permission('users:read'))):
+    rate_limit(request, 'staff_account_suggestions', str(admin['user_id']))
+    match = pattern(payload.search)
+    where = """ FROM public.users
+        WHERE email ILIKE %s ESCAPE '!' OR (first_name || ' ' || last_name) ILIKE %s ESCAPE '!'
+            OR CAST(user_id AS text) LIKE %s ESCAPE '!'"""
+    params = (match, match, match)
+    with contextmanager(get_connection)() as db:
+        total = db.execute('SELECT count(*) AS total' + where, params).fetchone()['total']
+        rows = db.execute('SELECT user_id,first_name,last_name,email,role,is_active' + where +
+                          ' ORDER BY lower(email),user_id LIMIT %s OFFSET %s',
+                          (*params, payload.page_size, (payload.page-1)*payload.page_size)).fetchall()
+    return dict(items=rows, total=total, page=payload.page, page_size=payload.page_size)
 
 
 @router.patch('/accounts/role', response_model=AuthUser)

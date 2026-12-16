@@ -81,7 +81,7 @@ class CatalogTests(unittest.TestCase):
         connection = MagicMock()
         db = connection.__enter__.return_value
         result = db.execute.return_value.fetchone
-        result.side_effect = [{'stock_quantity': 7}, None]
+        result.side_effect = [{'stock_quantity': 7}, {'available': False}, None]
         with patch('backend.routes.account_connection', return_value=connection):
             self.assertEqual(self.client.patch(path, json=payload).json(), {'stock_quantity': 7})
             self.assertEqual(self.client.patch(path, json=payload).status_code, 409)

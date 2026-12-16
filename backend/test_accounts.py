@@ -42,7 +42,7 @@ class MemoryAccounts:
         self.connection.commit()
 
     def execute(self, sql, params=()):
-        sql = sql.replace('public.', '').replace(' FOR UPDATE', '').replace('%s','?')
+        sql = sql.replace('public.', '').replace(' FOR UPDATE', '').replace(' ILIKE ', ' LIKE ').replace('%s','?')
         params = tuple(p.isoformat() if isinstance(p, datetime) else p for p in params)
         try:
             return Rows(self.connection.execute(sql, params))
@@ -186,11 +186,34 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.login('customer').status_code, 200)
         self.assertEqual(self.client.post(path, json=payload).status_code, 403)
         self.assertEqual(self.login('super_admin').status_code, 200)
-        result = self.client.post(path, json=payload)
-        self.assertEqual(result.status_code, 200)
-        self.assertEqual(result.json()['role'], 'customer')
-        self.assertEqual(set(result.json()), {'user_id', 'first_name', 'last_name', 'email', 'role', 'is_active'})
-        self.assertEqual(self.client.post(path, json={'email': 'missing@example.test'}).status_code, 404)
+        def fixture_connection():
+            with self.db.transaction() as db:
+                yield db
+
+        with patch.object(accounts, 'get_connection', fixture_connection), patch.object(
+            accounts, 'account_connection', side_effect=AssertionError('Lookup must use the reader')
+        ):
+            result = self.client.post(path, json=payload)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()['role'], 'customer')
+            self.assertEqual(set(result.json()), {'user_id', 'first_name', 'last_name', 'email', 'role', 'is_active'})
+            self.assertEqual(self.client.post(path, json={'email': 'missing@example.test'}).status_code, 404)
+
+    def test_account_suggestions_require_users_read_and_are_paginated(self):
+        path = '/api/auth/accounts/suggestions'
+        body = {'search': 'SYNTHETIC u', 'page_size': 1, 'page': 2}
+        self.assertEqual(self.client.post(path, json=body).status_code, 401)
+        self.assertEqual(self.login('supervisor').status_code, 200)
+        self.assertEqual(self.client.post(path, json=body).status_code, 403)
+        self.assertEqual(self.login('super_admin').status_code, 200)
+        with patch.object(accounts, 'get_connection', return_value=iter([self.db])):
+            response = self.client.post(path, json=body)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['total'], 4)
+        self.assertEqual(len(response.json()['items']), 1)
+        self.assertNotIn('password', response.text)
+        self.assertEqual(self.client.post(path, json={'search': 'a'}).status_code, 422)
+        self.assertEqual(self.client.post(path, json=body, headers={'Origin': 'https://example.com'}).status_code, 403)
 
     def test_role_change_requires_super_admin_and_replaces_target_session(self):
         path = '/api/auth/accounts/role'

@@ -63,6 +63,13 @@ class AccountRoleRequest(EmailRequest):
     role: AccountRole
 
 
+class AccountSearchRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    search: str = Field(min_length=2, max_length=200)
+    page: int = Field(default=1, ge=1, le=1000000)
+    page_size: int = Field(default=6, ge=1, le=12)
+
+
 class ChangePasswordRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     current_password: SecretStr

@@ -222,7 +222,6 @@ class DiskVerifierTests(unittest.TestCase):
         self.assertFalse(self.verified.stopped())
 
     def test_generated_os_verifier_scripts_parse_without_executing_them(self):
-        import base64
         sources=[]
         def collect(source,label):
             sources.append(source)
@@ -233,12 +232,13 @@ class DiskVerifierTests(unittest.TestCase):
         for source in sources:
             # ParseInput compiles syntax only: none of the generated inventory,
             # signature or ACL commands are executed by this synthetic test.
-            payload=base64.b64encode(source.encode('utf-8')).decode('ascii')
-            parser="$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+payload+"')); $t=$null; $e=$null; [System.Management.Automation.Language.Parser]::ParseInput($s,[ref]$t,[ref]$e)|Out-Null; if($e.Count -gt 0){exit 1}; exit 0"
-            encoded=base64.b64encode(parser.encode('utf-16-le')).decode('ascii')
+            parser=("[Console]::InputEncoding=[Text.Encoding]::UTF8; "
+                    "$s=[Console]::In.ReadToEnd(); $t=$null; $e=$null; "
+                    "[System.Management.Automation.Language.Parser]::ParseInput($s,[ref]$t,[ref]$e)|Out-Null; "
+                    "if(!$s -or $e.Count -gt 0){exit 1}; exit 0")
             executable=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
-            result=subprocess.run([str(executable),'-NoProfile','-NonInteractive','-EncodedCommand',encoded],
-                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+            result=subprocess.run([str(executable),'-NoProfile','-NonInteractive','-Command',parser],
+                input=source.encode('utf-8'),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                 timeout=10,creationflags=subprocess.CREATE_NO_WINDOW)
             self.assertEqual(result.returncode,0)
 

@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from psycopg.errors import CheckViolation
 
 from . import auth, orders, order_email
 from .main import app
@@ -104,11 +105,24 @@ class OrderTests(TestCase):
                     url = path + '?page=2&page_size=12'
                     self.assertEqual(client.get(url).status_code, 200)
                     if role == 'customer':
-                        history.assert_called_once_with(2, 12, *owner)
+                        history.assert_called_once_with(2, 12, *owner, search=None)
                     else:
-                        history.assert_called_once_with(2, 12, status=None, sort='order_id', direction='desc')
+                        history.assert_called_once_with(2, 12, status=None, sort='order_id', direction='desc', search=None)
                     self.assertEqual(client.get(url + '&page=3').status_code, 422)
                     self.assertEqual(client.get(url, headers={'Origin': 'https://example.com'}).status_code, 403)
+
+    def test_customer_order_search_keeps_owner_scope_and_escapes_patterns(self):
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = {'total': 0}
+        db.execute.return_value.fetchall.return_value = []
+        with patch.object(orders, 'account_connection') as connection:
+            connection.return_value.__enter__.return_value = db
+            result = orders.order_history(1, 6, 12, search='  123%  ')
+        self.assertEqual(result['items'], [])
+        query, params = db.execute.call_args.args
+        self.assertIn('WHERE user_id=%s AND (', query)
+        self.assertNotIn('CAST(user_id AS text)', query)
+        self.assertEqual(params, (12, '%123!%%', '%123!%%', 6, 0))
 
     def test_only_super_admin_can_fetch_staff_order_detail(self):
         item = dict(product_id=2, stock_code='T2', description='Fixture', quantity=3, unit_price='2.50')
@@ -149,6 +163,22 @@ class OrderTests(TestCase):
             self.assertEqual(orders.place_order(self.payload, tasks, customer), receipt)
         self.assertEqual(events, ['commit', 'email', 'commit'])
         tasks.add_task.assert_called_once_with(orders.send_order_confirmation, customer, receipt, self.payload, items)
+
+    def test_checkout_returns_conflict_if_reservation_fails_and_does_not_notify(self):
+        class OutOfStock(CheckViolation):
+            @property
+            def diag(self):
+                return Mock(constraint_name='customer_orders_stock_available')
+
+        customer = {'user_id': 12, 'role': 'customer', 'email': 'customer@example.test'}
+        tasks = Mock()
+        with patch.object(orders.neon_runtime, 'required', return_value=True), \
+                patch.object(orders, 'account_connection'), \
+                patch.object(orders, 'save_order', side_effect=OutOfStock()), \
+                self.assertRaises(HTTPException) as failure:
+            orders.place_order(self.payload, tasks, customer)
+        self.assertEqual(failure.exception.status_code, 409)
+        tasks.add_task.assert_not_called()
 
     def test_email_has_escaped_product_text_and_a_map_link(self):
         receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card',

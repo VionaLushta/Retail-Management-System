@@ -138,6 +138,10 @@ async def unexpected_error(request: Request, exc: Exception):
     return error(500, 'internal_error', 'Unable to complete request.')
 
 
-if __name__ == '__main__':
+def serve(port: int = 8000):
     import uvicorn
-    uvicorn.run(app, host='127.0.0.1', port=8000, proxy_headers=False, access_log=False)
+    uvicorn.run(app, host='127.0.0.1', port=port, proxy_headers=False, access_log=False)
+
+
+if __name__ == '__main__':
+    serve()
