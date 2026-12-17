@@ -56,7 +56,7 @@ def verify_writer(db, kwargs):
             AND c.relkind IN ('r','p','v','m','f') AND
             (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses',
                 'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
-            'communication_threads','communication_messages','communication_notifications','product_pricing_audit')) AND
+            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
              OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
              OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
@@ -78,7 +78,7 @@ def verify_writer(db, kwargs):
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
         WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses',
             'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
-            'communication_threads','communication_messages','communication_notifications','product_pricing_audit')''').fetchall()
+            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments')''').fetchall()
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
@@ -103,7 +103,9 @@ def verify_writer(db, kwargs):
         if catalog_writes:
             allowed_update['products'] |= allowed_insert['products'] | {'is_active', 'catalog_revision'}
         allowed_update['products'] |= product_columns & {
-            'catalog_metadata','promotion_kind','promotion_value','promotion_starts_at','promotion_ends_at'}
+            'catalog_metadata','promotion_kind','promotion_value','promotion_starts_at','promotion_ends_at',
+            'inventory_manual_reserved','inventory_incoming','inventory_expected_date',
+            'inventory_supplier','inventory_reference','inventory_notes','inventory_discontinued'}
     customer_columns = {row['attname'] for row in columns if row['relname'] == 'customers'}
     if customer_columns:
         fields = {'first_name','last_name','email','phone','country','city','address'}
@@ -111,6 +113,10 @@ def verify_writer(db, kwargs):
         allowed_insert['customers'] = fields | {'source_customer_id'} if enabled else set()
         allowed_update['customers'] = fields | {'customer_revision'} if enabled else set()
     extension_grants = {
+        'inventory_adjustments': ({
+            'product_id','description','stock_code','previous_quantity','new_quantity','administrator_id',
+            'administrator','reason','operation','previous_operational_status','new_operational_status',
+            'request_id','request_hash'}, set()),
         'product_pricing_audit': (set(), set()),
         'communication_threads': ({'id','creator_id','recipient_id','kind','subject','order_id'},
                                   {'creator_archived','recipient_archived'}),
@@ -155,7 +161,7 @@ def verify_writer(db, kwargs):
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='public' AND c.relname IN ('customer_orders','expenses',
             'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
-            'communication_threads','communication_messages','communication_notifications','product_pricing_audit') ''').fetchone()
+            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments') ''').fetchone()
     if order_grants and order_grants['forbidden']:
         raise DatabaseAccessError('Order writer table grants rejected.')
 

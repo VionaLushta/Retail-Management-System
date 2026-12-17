@@ -1,0 +1,328 @@
+"""Disposable PostgreSQL release rehearsal. Never connects to a configured target."""
+import argparse
+import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from statistics import median
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+import psycopg
+from psycopg.rows import dict_row
+
+from backend import auth, bi_analytics, bi_live, bi_readiness, inventory_operations, logistics, orders
+from backend.database import get_connection
+from backend.main import app
+
+ROOT = Path(__file__).resolve().parents[1]
+PR = '5dfe7f4a3b98d6d955029522c55bf18bebc7c4a8'
+PR_FILES = ('007_product_inventory.sql','008_inventory_adjustment_history.sql',
+            '009_inventory_operations.sql','010_store_operations.sql')
+
+
+def run(bin_dir, output, profile, load_orders=0):
+    with tempfile.TemporaryDirectory(prefix='cluster-',dir=output) as directory:
+        lab = Path(directory)
+        data = lab/'data'
+        secret = secrets.token_hex(32)
+        pwfile = lab/'password'
+        pwfile.write_text(secret,encoding='ascii')
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1',0))
+            port = probe.getsockname()[1]
+
+        def pg(tool,*args,input_text=None):
+            env = {key:value for key,value in os.environ.items() if not key.upper().startswith('PG')}
+            env['PGPASSWORD'] = secret
+            return subprocess.run([str(bin_dir/(tool+'.exe')),*map(str,args)], input=input_text,
+                                  capture_output=True,text=True,check=True,timeout=45,env=env)
+
+        def connect(database='neondb'):
+            return psycopg.connect(host='127.0.0.1', port=port, dbname=database,user='bi_owner',
+                                   password=secret,row_factory=dict_row,connect_timeout=3)
+
+        pg('initdb','-D',data,'--username=bi_owner','--auth=scram-sha-256','--pwfile='+str(pwfile))
+        pwfile.unlink()
+        with (lab/'server.log').open('w') as log:
+            server = subprocess.Popen([str(bin_dir/'postgres.exe'),'-D',str(data),'-h','127.0.0.1','-p',str(port)],
+                                      stdout=log,stderr=subprocess.STDOUT)
+            try:
+                for _ in range(100):
+                    if server.poll() is not None:
+                        raise RuntimeError((lab/'server.log').read_text())
+                    if 'ready to accept connections' in (lab/'server.log').read_text(errors='replace'):
+                        break
+                    time.sleep(.15)
+                else:
+                    raise RuntimeError('Disposable PostgreSQL did not become ready.')
+                args = ('-h','127.0.0.1','-p',port,'-U','bi_owner')
+                with connect('postgres') as db:
+                    db.autocommit=True
+                    db.execute('CREATE ROLE retail_api_readonly NOINHERIT')
+                    db.execute('CREATE ROLE retail_account_writer NOINHERIT')
+                    db.execute('CREATE DATABASE neondb')
+                    db.execute('CREATE DATABASE bi_restore')
+                    if load_orders:
+                        db.execute('CREATE DATABASE bi_full_restore')
+                        db.execute('CREATE ROLE retail_backup_reader LOGIN NOINHERIT')
+                pg('psql',*args,'-d','neondb','-v','ON_ERROR_STOP=1','-f',ROOT/'database/schema.sql')
+                with connect() as db:
+                    db.execute('GRANT SELECT ON users,customers,products,invoices,invoice_items TO retail_api_readonly')
+                    db.execute("INSERT INTO products(stock_code,description,unit_price) VALUES ('BI-QA','Staging fixture',10)")
+                    db.execute("INSERT INTO invoices(invoice_no,invoice_date) VALUES ('10001','2011-12-01')")
+                backup = output/f'{profile}-before-migrations.dump'
+                pg('pg_dump',*args,'-Fc','-f',backup,'neondb')
+                pg('pg_restore',*args,'--exit-on-error','-d','bi_restore',backup)
+                with connect('bi_restore') as db:
+                    assert db.execute("SELECT invoice_no FROM invoices").fetchone()['invoice_no']=='10001'
+                    assert db.execute("SELECT to_regclass('public.customer_orders') AS t").fetchone()['t'] is None
+                print(profile,'backup restored and fixture invoice reconciled',flush=True)
+
+                for path in sorted((ROOT/'database/migrations').glob('*.sql')):
+                    name = path.name
+                    if name=='016_main_inventory_ledger.sql' and profile=='pr2':
+                        continue
+                    if name=='006_activate_illustrated_products.sql':
+                        print('SKIP dataset-pinned activation:',name,flush=True)
+                        continue
+                    if profile=='pr2' and name=='007_product_inventory.sql':
+                        for migration in PR_FILES:
+                            sql = subprocess.check_output(['git','show',f'{PR}:database/migrations/{migration}'],cwd=ROOT).decode()
+                            pg('psql',*args,'-d','neondb','-v','ON_ERROR_STOP=1',input_text=sql)
+                            print('PR2',migration,flush=True)
+                        continue
+                    pg('psql',*args,'-d','neondb','-v','ON_ERROR_STOP=1','-f',path)
+                    print('Applied',name,flush=True)
+                exercise(connect,profile,output)
+                if load_orders:
+                    measure_load(connect,load_orders)
+                    # Use the same explicit class of rights as the DBA script,
+                    # including sequences added by operational migrations.
+                    with connect() as db:
+                        db.execute("ALTER ROLE retail_backup_reader PASSWORD " +
+                                   psycopg.sql.Literal(secret).as_string(db))
+                        db.execute("ALTER ROLE retail_backup_reader SET default_transaction_read_only=on")
+                        db.execute("GRANT CONNECT ON DATABASE neondb TO retail_backup_reader")
+                        db.execute("GRANT USAGE ON SCHEMA public TO retail_backup_reader")
+                        db.execute("GRANT SELECT ON ALL TABLES IN SCHEMA public TO retail_backup_reader")
+                        db.execute("GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO retail_backup_reader")
+                    full=output/f'{profile}-{load_orders}-operational.dump'
+                    pg('pg_dump','-h','127.0.0.1','-p',port,'-U','retail_backup_reader','--no-password',
+                       '-Fc','-f',full,'neondb')
+                    pg('pg_restore',*args,'--exit-on-error','-d','bi_full_restore',full)
+                    with connect() as source, connect('bi_full_restore') as restored:
+                        for query in ('SELECT count(*) AS n FROM customer_orders',
+                                      'SELECT count(*) AS n FROM invoices',
+                                      'SELECT count(*) AS n FROM order_returns',
+                                      'SELECT last_value,is_called FROM customer_orders_order_id_seq'):
+                            assert source.execute(query).fetchone()==restored.execute(query).fetchone(),query
+                    print(profile,'PASS dedicated backup login, restored order/invoice/return counts and sequence state',flush=True)
+            finally:
+                if server.poll() is None:
+                    try:
+                        pg('pg_ctl','stop','-w','-t','12','-D',data,'-m','fast')
+                    finally:
+                        if server.poll() is None:
+                            server.terminate()
+                            server.wait(timeout=10)
+
+
+def exercise(connect,profile,output):
+    with connect() as db:
+        users = db.execute("""INSERT INTO users(first_name,last_name,email,password_hash,role)
+            VALUES ('QA','Buyer','buyer@example.invalid','disabled fixture','customer'),
+                   ('QA','Admin','staff@example.invalid','disabled fixture','super_admin'),
+                   ('QA','Logistics','logistics@example.invalid','disabled fixture','logistics_manager')
+            RETURNING user_id,role,email""").fetchall()
+        product = db.execute("""UPDATE products SET stock_quantity=5,is_active=true
+            WHERE stock_code='BI-QA' RETURNING product_id""").fetchone()['product_id']
+    actors = {user['role']:user for user in users}
+    current = actors['customer']
+
+    @contextmanager
+    def writer():
+        with connect() as db:
+            db.execute('SET LOCAL ROLE retail_account_writer')
+            try:
+                yield db
+            except psycopg.Error as exc:
+                print('Staging writer:',exc.diag.message_primary,exc.diag.context,flush=True)
+                raise
+
+    def reader():
+        with connect() as db:
+            db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+            db.execute('SET LOCAL ROLE retail_api_readonly')
+            yield db
+
+    def checkout(client,quantity):
+        return client.post('/api/my/orders',json={
+            'request_id':str(uuid4()),'address':'1 Test Street','city':'Prishtin\xeb','postal_code':'10000',
+            'country':'Kosovo','phone':'+383 44 123456','payment_method':'cash',
+            'items':[{'product_id':product,'quantity':quantity,'unit_price':'10.00'}]})
+
+    app.dependency_overrides.update({get_connection:reader,auth.get_current_user:lambda: current})
+    today = datetime.now(timezone.utc).date().isoformat()
+    try:
+        with TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',50000)) as client:
+            with patch.object(orders,'account_connection',writer), patch.object(orders.neon_runtime,'required',return_value=True),                     patch.object(orders,'send_order_confirmation'), patch.object(orders,'send_order_status'):
+                # Two independent transactions contend for the same five units.
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    attempts = list(pool.map(lambda _: checkout(client,4),range(2)))
+                assert sorted(res.status_code for res in attempts)==[201,409],[(r.status_code,r.text) for r in attempts]
+                first = next(res.json()['order_id'] for res in attempts if res.status_code==201)
+                reserved = checkout(client,1)
+                assert reserved.status_code==201,reserved.text
+                second = reserved.json()['order_id']
+                assert client.get('/api/my/orders/'+first).status_code==200
+                assert client.get('/api/bi/reports?source=live').status_code==403
+                current = actors['super_admin']
+                with patch.object(inventory_operations,'account_connection',writer):
+                    inventory_url = f'/api/inventory/{product}'
+                    first_product = client.get('/api/inventory').json()['items'][0]
+                    ledger_payload = {'request_id':str(uuid4()),'operation':'restock','quantity':6,
+                                      'expected_version':first_product['inventory_version'],
+                                      'expected_date':today}
+                    planned = client.post(inventory_url+'/operations',json=ledger_payload)
+                    assert planned.status_code==200,planned.text
+                    assert client.post(inventory_url+'/operations',json=ledger_payload).json()['replayed']
+                    entries = client.get(inventory_url+'/history')
+                    assert entries.status_code==200,entries.text
+                    assert entries.json()['items'][0]['operation']=='restock'
+                    assert 'administrator' not in entries.json()['items'][0]
+                    with contextmanager(reader)() as db:
+                        access = db.execute("""
+                            SELECT has_table_privilege('public.inventory_adjustments','SELECT') AS broad,
+                              has_column_privilege('public.inventory_adjustments','administrator','SELECT') AS personal,
+                              has_column_privilege('public.inventory_adjustments','operation','SELECT') AS operation,
+                              has_sequence_privilege('public.inventory_adjustments_adjustment_id_seq','USAGE') AS sequence
+                        """).fetchone()
+                        assert access==dict(broad=False,personal=False,operation=True,sequence=False),access
+
+                def status(order,value):
+                    response = client.patch(f'/api/staff/orders/{order}/status',json={'status':value})
+                    assert response.status_code==200,response.text
+
+                status(second,'cancelled')
+                status(second,'cancelled')
+                current=actors['logistics_manager']
+                with patch.object(logistics,'account_connection',writer):
+                    company=client.post('/api/logistics/couriers',json={'name':'Staging Courier'})
+                    assert company.status_code==201,company.text
+                    courier_id=int(company.json()['courier_id'])
+                    zone=client.post('/api/logistics/zones',json={'courier_id':courier_id,'city':'Prishtin\xeb'})
+                    assert zone.status_code==201,zone.text
+                    confirm=client.post(f'/api/logistics/orders/{first}/confirm')
+                    assert confirm.status_code==204,confirm.text
+                    shipment=f'/api/logistics/shipments/{first}'
+                    registered=client.post(shipment,json={'courier_id':courier_id})
+                    assert registered.status_code==201,registered.text
+                    def dispatch(steps):
+                        for step in steps:
+                            payload={'status':step, **({'collection':'collected'} if step=='delivered' else {})}
+                            transition=client.patch(shipment,json=payload)
+                            assert transition.status_code==200,transition.text
+                    dispatch(('ready','picked_up','in_transit','out_for_delivery','delivered'))
+                    assert client.get('/api/bi/reports?source=live').status_code==403
+                current=actors['super_admin']
+                url = f'/api/bi/reports?source=live&start={today}&end={today}'
+                before = client.get(url).json()['rows'][0]
+                assert (before['units'],before['cancelled'])==(4,1)
+                body = {'request_id':str(uuid4()),'product_id':product,'quantity':2,'restock':True}
+                endpoint=f'/api/staff/orders/{first}/returns'
+                original=client.post(endpoint,json=body)
+                assert original.status_code==200,original.text
+                assert client.post(endpoint,json=body).json()==original.json()
+                assert client.post(endpoint,json={**body,'request_id':str(uuid4()),'quantity':3}).status_code==409
+                after=client.get(url).json()['rows'][0]
+                assert (after['returned_units'],after['restocked_units'],after['units'])==(2,2,4)
+                with connect() as db:
+                    stock = db.execute('SELECT stock_quantity FROM products WHERE product_id=%s',(product,)).fetchone()
+                    assert stock['stock_quantity']==3
+                    assert db.execute("SELECT count(*) AS n FROM invoices WHERE invoice_no='10001'").fetchone()['n']==1
+                with connect() as db:
+                    if profile=='pr2':
+                        db.execute("""UPDATE products SET inventory_incoming=6,
+                                   inventory_expected_date=current_date+1 WHERE product_id=%s""", (product,))
+                    db.execute('UPDATE products SET stock_quantity=stock_quantity+2 WHERE product_id=%s',(product,))
+                inventory = client.get('/api/bi/inventory?source=live').json()
+                with contextmanager(reader)() as db:
+                    stock = bi_live.inventory(db,bi_live.period(None,None),7)['rows'][0]
+                    assert stock['stock']==5
+                    if profile=='pr2':
+                        assert stock['incoming']==6 and stock['reserved_orders']==0
+                    historical = bi_analytics.window(db,None,None,complete_only=False)
+                    assert historical['end'].isoformat()=='2011-12-01'
+                    indexes = db.execute("""
+                        SELECT count(*) AS healthy FROM pg_index WHERE indisvalid AND indisready
+                        AND indexrelid IN ('public.customer_orders_bi_created_at_idx'::regclass,
+                                           'public.inventory_adjustments_product_time'::regclass)
+                    """).fetchone()
+                    assert indexes['healthy']==2,indexes
+                    readiness=bi_readiness.check(db)
+                    assert readiness['returns_available'] and readiness['stock_available']
+                    assert not any(row['ready'] for row in readiness['evaluations'])
+                for name,value in (('reports-live',client.get(url).json()),('inventory-live',inventory),
+                                   ('readiness',readiness)):
+                    (output/f'{profile}-{name}.json').write_text(json.dumps(value,default=str),encoding='utf-8')
+    finally:
+        app.dependency_overrides.clear()
+    print(profile,'PASS checkout race, delivery, cancellation replay, return replay, instant BI visibility, and readiness',flush=True)
+
+
+def measure_load(connect, count):
+    with connect() as db:
+        db.execute("""
+            INSERT INTO customer_orders(user_id,request_id,request_hash,address,city,postal_code,country,
+                phone,payment_method,items,total,created_at,status,stock_reserved)
+            SELECT u.user_id,gen_random_uuid(),'load-fixture','Test','Test','10000','Test','0','cash',
+                    jsonb_build_array(jsonb_build_object('product_id',p.product_id,
+                        'quantity',1,'unit_price','10','stock_code',p.stock_code,'description',p.description)),
+                    10, current_date-mod(i,180)*interval '1 day', 'delivered',false
+            FROM generate_series(1,%s) i
+            CROSS JOIN (SELECT user_id FROM users WHERE role='customer' LIMIT 1) u
+            CROSS JOIN (SELECT product_id,stock_code,description FROM products WHERE stock_code='BI-QA') p
+        """, (count,))
+        db.commit()
+        db.execute('ANALYZE customer_orders')
+        db.commit()
+    def read(index):
+        started=time.perf_counter()
+        with connect() as db:
+            db.execute('SET TRANSACTION READ ONLY')
+            db.execute('SET LOCAL ROLE retail_api_readonly')
+            from datetime import timedelta
+            end=datetime.now(timezone.utc).date()
+            params=bi_live.period(end-timedelta(days=179),end)
+            if index % 2:
+                assert bi_live.report(db,params)
+            else:
+                assert bi_live.inventory(db,params,30)['rows']
+        return (time.perf_counter()-started)*1000
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        timings=sorted(pool.map(read,range(32)))
+    print(f'Load: {count} isolated orders; 32 report/inventory reads, 8 workers; '
+          f'p50={median(timings):.1f}ms p95={timings[30]:.1f}ms max={timings[-1]:.1f}ms',flush=True)
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--postgres-bin',type=Path,required=True)
+    parser.add_argument('--profile',choices=('main','pr2'),required=True)
+    parser.add_argument('--load-orders',type=int,choices=(0,50000),default=0)
+    args=parser.parse_args()
+    output=(ROOT/'local-artifacts/bi-phase3').resolve()
+    output.mkdir(parents=True,exist_ok=True)
+    try:
+        run(args.postgres_bin.resolve(),output,args.profile,args.load_orders)
+    except subprocess.CalledProcessError as exc:
+        print(exc.stderr)
+        raise

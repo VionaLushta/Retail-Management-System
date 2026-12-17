@@ -1,0 +1,17 @@
+{
+  "evaluated_on": "2026-12-17",
+  "start": "2011-11-09",
+  "end": "2011-12-08",
+  "sample": 20,
+  "eligible": 13,
+  "selection_start": "2011-10-10",
+  "selection_end": "2011-11-08",
+  "selected_model": "Customer neighbors",
+  "rows": [
+    {"model": "Previous co-purchase ranker", "precision": 5.54, "recall": 10.95},
+    {"model": "Customer neighbors", "precision": 5.54, "recall": 12.82},
+    {"model": "Item cosine similarity", "precision": 6.77, "recall": 11.12},
+    {"model": "Popularity", "precision": 3.38, "recall": 8.23},
+    {"model": "Weighted hybrid", "precision": 4.92, "recall": 6.58}
+  ]
+}

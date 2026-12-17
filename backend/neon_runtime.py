@@ -18,6 +18,7 @@ ENDPOINT_SHA256 = '991f7dff6ee17f8e5723d1ec0fc088770fe41a32eb7f791b80bfbfb0f9f14
 CA_SHA256 = '22b557a27055b33606b6559f37703928d3e4ad79f110b407d04986e1843543d1'
 ROLE = 'retail_api_readonly'
 TABLES = frozenset({'users','customers','products','invoices','invoice_items'})
+BI_ORDER_COLUMNS = {'order_id', 'created_at', 'status', 'items', 'total'}
 ORDER_HISTORY_COLUMNS = {'order_id', 'user_id', 'request_id', 'items', 'total', 'created_at', 'payment_method'}
 EXPENSE_READ_COLUMNS = {'expense_id', 'category', 'description', 'amount', 'expense_date', 'cancelled_at'}
 _required = False
@@ -213,8 +214,14 @@ def verify_session(db, kwargs):
         stage = 'unexpected_table_or_column_privileges'
         extra = {(r['nspname'], r['relname']) for r in access
                  if r['colsel'] and (r['nspname'] != 'public' or r['relname'] not in TABLES)}
-        approved = {('public', 'customer_orders'): (ORDER_HISTORY_COLUMNS, ORDER_HISTORY_COLUMNS | {'status'}),
-                    ('public', 'expenses'): (EXPENSE_READ_COLUMNS,)}
+        approved = {('public', 'customer_orders'): (ORDER_HISTORY_COLUMNS, ORDER_HISTORY_COLUMNS | {'status'},
+                                                   ORDER_HISTORY_COLUMNS | {'status', 'currency'},
+                                                   BI_ORDER_COLUMNS, BI_ORDER_COLUMNS | {'currency'}),
+                    ('public', 'expenses'): (EXPENSE_READ_COLUMNS,),
+                    ('public', 'inventory_adjustments'): ({
+                        'adjustment_id','product_id','stock_code','description','previous_quantity',
+                        'new_quantity','changed_at','operation','previous_operational_status','new_operational_status'},),
+                    ('public', 'order_returns'): ({'order_id','product_id','quantity','restock','received_at'},)}
         require(not any(r['writes'] for r in access) and extra <= approved.keys())
         for schema, table in sorted(extra):
             columns = db.execute("""SELECT attname FROM pg_attribute

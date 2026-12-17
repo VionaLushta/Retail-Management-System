@@ -190,12 +190,31 @@ class SessionTests(unittest.TestCase):
     def test_optional_order_status_grant_does_not_allow_customer_contact_columns(self):
         self.access.append(dict(nspname='public', relname='customer_orders',
                                 sel=False, colsel=True, writes=False))
-        for columns in (secure.ORDER_HISTORY_COLUMNS, secure.ORDER_HISTORY_COLUMNS | {'status'}):
+        for columns in (secure.ORDER_HISTORY_COLUMNS, secure.ORDER_HISTORY_COLUMNS | {'status'},
+                        secure.ORDER_HISTORY_COLUMNS | {'status','currency'}, secure.BI_ORDER_COLUMNS,
+                        secure.BI_ORDER_COLUMNS | {'currency'}):
             self.order_columns = columns
             secure.verify_session(self.db, self.kwargs)
         self.order_columns |= {'phone'}
         with self.assertRaises(secure.NeonRuntimeError):
             secure.verify_session(self.db, self.kwargs)
+
+    def test_inventory_ledger_grants_exclude_personal_fields_and_writes(self):
+        ledger = dict(nspname='public',relname='inventory_adjustments',sel=False,colsel=True,writes=False)
+        self.access.append(ledger)
+        self.order_columns = {
+            'adjustment_id','product_id','stock_code','description','previous_quantity',
+            'new_quantity','changed_at','operation','previous_operational_status','new_operational_status',
+        }
+        secure.verify_session(self.db,self.kwargs)
+        for field in ('administrator','request_hash','reason'):
+            self.order_columns.add(field)
+            with self.assertRaises(secure.NeonRuntimeError):
+                secure.verify_session(self.db,self.kwargs)
+            self.order_columns.remove(field)
+        ledger['sel']=True
+        with self.assertRaises(secure.NeonRuntimeError):
+            secure.verify_session(self.db,self.kwargs)
 
     def test_tls_identity_role_and_read_only_rejections(self):
         self.db.pgconn.ssl_in_use=False

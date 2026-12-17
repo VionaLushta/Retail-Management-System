@@ -7,11 +7,11 @@ import { Badge } from '../components/UI';
 import { NotificationBell } from '../components/Communication';
 import AdminSearch from '../components/AdminSearch';
 import './admin-workspace.css';
-const items = { overview: ['Overview', LayoutDashboard], products: ['Products', Package], customers: ['Customers', Users], invoices: ['Invoices', Receipt], users: ['Team & access', ShieldCheck], inventory: ['Inventory', Package], orders: ['Orders', ClipboardList], expenses: ['Expenses', Wallet], reports: ['Reports & analytics', ChartNoAxesCombined] };
+const items = { overview: ['Overview', LayoutDashboard], products: ['Products', Package], customers: ['Customers', Users], invoices: ['Invoices', Receipt], users: ['Team & access', ShieldCheck], inventory: ['Inventory', Package], orders: ['Orders', ClipboardList], expenses: ['Expenses', Wallet], reports: ['Reports & analytics', ChartNoAxesCombined], intelligence: ['AI & Business Intelligence', ChartNoAxesCombined] };
 const navGroups = [
   { pages: ['overview'] },
   { label: 'Management', pages: ['users', 'inventory', 'orders'] },
-  { label: 'Business Records', pages: ['products', 'customers', 'invoices', 'reports', 'expenses'] },
+  { label: 'Business Records', pages: ['products', 'customers', 'invoices', 'reports', 'intelligence', 'expenses'] },
 ];
 export default function AdminLayout() {
   const { user, demo, exitDemo, logout } = useApp();

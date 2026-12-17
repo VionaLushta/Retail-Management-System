@@ -1,0 +1,25 @@
+# Operator-owned staging rehearsal template. Replace example.invalid before use.
+# Requires RETAIL_HTTPS_ORIGIN=https://retail.example.invalid on the loopback API.
+retail.example.invalid {
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "same-origin"
+        -Server
+    }
+
+    @private path /docs /redoc /openapi.json /api/ready
+    respond @private 404
+
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8000 {
+            header_up Host 127.0.0.1:8000
+        }
+    }
+
+    handle {
+        root * /srv/retail-studio/frontend/dist
+        try_files {path} /index.html
+        file_server
+    }
+}

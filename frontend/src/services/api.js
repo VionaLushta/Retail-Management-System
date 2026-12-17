@@ -13,7 +13,7 @@ export class ApiError extends Error {
 export function createApi({ base = '/api', fetcher = (...args) => fetch(...args), onExpired = () => {} } = {}) {
   // Same-origin API only; never accept arbitrary URLs or database settings.
   if (base !== '/api') throw new Error('Only the same-origin /api profile is supported.');
-  async function request(path, { method = 'GET', body, signal, notifyOnUnauthorized = true } = {}) {
+  async function request(path, { method = 'GET', body, signal, notifyOnUnauthorized = true, download = false } = {}) {
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
@@ -29,6 +29,7 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
         throw new ApiError(response.status);
       }
       if (response.status === 204) return null;
+      if (download) return response.blob();
       try { return await response.json(); } catch { throw new ApiError(502); }
     } catch (error) {
       if (error instanceof ApiError || signal?.aborted) throw error;
@@ -49,6 +50,14 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
   }
   return {
     readiness: () => request('/ready'),
+    intelligence(module, filters, signal) {
+      if (!['forecast', 'segments', 'recommendations', 'basket', 'inventory', 'abc', 'anomalies', 'reports', 'performance'].includes(module)) throw new ApiError(404);
+      return request('/bi/' + module + '?' + new URLSearchParams(filters), { signal });
+    },
+    intelligenceExport(format, filters) {
+      if (!['csv', 'xlsx', 'pdf'].includes(format)) throw new ApiError(404);
+      return request('/bi/reports/export/' + format + '?' + new URLSearchParams(filters), { download: true });
+    },
     communicationList: (view, params = {}, signal) => {
       if (!['staff', 'threads', 'notifications'].includes(view)) throw new ApiError(404);
       const query = new URLSearchParams(params).toString();
@@ -80,6 +89,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     register: body => request('/auth/register', { method: 'POST', body }),
     placeOrder: body => request('/my/orders', { method: 'POST', body }),
     updateProfile: body => request('/auth/me', { method: 'PATCH', body }),
+    recordOrderReturn(id, body) {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request('/staff/orders/' + id + '/returns', { method: 'POST', body });
+    },
     updateOrderStatus: (id, status) => {
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
       return request(`/staff/orders/${id}/status`, { method: 'PATCH', body: { status } });
@@ -127,6 +140,14 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     bulkProductPricing: body => request('/products/pricing/bulk', { method: 'POST', body }),
     updateProduct: (id, body) => request(productPath(id), { method: 'PATCH', body }),
     setProductStatus: (id, body) => request(productPath(id) + '/status', { method: 'PATCH', body }),
+    inventoryOperation(id, body) {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request('/inventory/' + id + '/operations', { method: 'POST', body });
+    },
+    inventoryHistory(id, page = 1, signal) {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request('/inventory/' + id + '/history?' + new URLSearchParams({ page }), { signal });
+    },
     updateStock: (id, expectedQuantity, stockQuantity) => request(`/inventory/${id}`, {
       method: 'PATCH', body: { expected_quantity: expectedQuantity, stock_quantity: stockQuantity },
     }),

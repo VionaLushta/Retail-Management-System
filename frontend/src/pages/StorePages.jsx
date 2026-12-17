@@ -657,6 +657,49 @@ export function StaffOrders() {
   return <Orders staff/>;
 }
 
+function ReturnForm({ order, id }) {
+  const { api } = useApp();
+  const [product, setProduct] = useState(String(order.items[0]?.product_id ?? ''));
+  const [quantity, setQuantity] = useState('1');
+  const [restock, setRestock] = useState(false);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [recorded, setRecorded] = useState(false);
+  const pending = useRef(null);
+  const selected = order.items.find(item => String(item.product_id) === product);
+
+  async function submit(event) {
+    event.preventDefault();
+    const payload = { product_id: Number(product), quantity: Number(quantity), restock };
+    const key = JSON.stringify(payload);
+    if (pending.current?.key !== key) pending.current = { key, id: crypto.randomUUID() };
+    setBusy(true);
+    setStatus('');
+    try {
+      await api.recordOrderReturn(id, { ...payload, request_id: pending.current.id });
+      setRecorded(true);
+      setStatus('Return received. Review the live order report for updated return totals.');
+    } catch (error) {
+      setStatus(error.status === 409 ? 'The return exceeds remaining delivered units or conflicts with a prior request.' : error.message);
+    } finally { setBusy(false); }
+  }
+
+  return <form className="catalog-toolbar" onSubmit={submit}>
+    <h2>Record received return</h2>
+    <label>Product <select value={product} onChange={event => setProduct(event.target.value)} required>
+      {order.items.map(item => <option key={item.product_id} value={item.product_id}>{productName(item)}</option>)}
+    </select></label>
+    <label>Units <input type="number" min="1" max={selected?.quantity} value={quantity} required
+      onChange={event => setQuantity(event.target.value)}/></label>
+    <label><input type="checkbox" checked={restock} onChange={event => setRestock(event.target.checked)}/> Return to available stock</label>
+    {recorded ? <button className="button" type="button" onClick={() => {
+      pending.current = null;
+      setRecorded(false);
+      setStatus('');
+    }}>Record another return</button> : <button className="button primary" disabled={busy || !selected} type="submit">Record return</button>}
+    {status && <p role="status">{status}</p>}
+  </form>;
+}
 export function OrderDetails({ staff = false }) {
   const { id } = useParams();
   const state = useResource(staff ? 'staff/orders' : 'my/orders', { id });
@@ -682,6 +725,7 @@ export function OrderDetails({ staff = false }) {
       {order.phone && <p>{order.phone}</p>}
       {order.courier && <p>Courier · {couriers[order.courier]}</p>}
       {mapQuery && <a href={googleMapsSearch(mapQuery)} target="_blank" rel="noreferrer">View delivery location in Google Maps</a>}
+      {staff && order.status === 'delivered' && <ReturnForm key={id} order={order} id={id}/>}
     </section>}</ResourceState>
   </section>;
 }

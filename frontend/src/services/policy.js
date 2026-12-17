@@ -1,5 +1,5 @@
 export const roles = {
-  super_admin: { title: 'Super Admin', home: '/admin', pages: ['overview','products','customers','invoices','users','inventory','orders','expenses','reports'] },
+  super_admin: { title: 'Super Admin', home: '/admin', pages: ['overview','products','customers','invoices','users','inventory','orders','expenses','reports','intelligence'] },
   supervisor: { title: 'Read-Only Admin', home: '/app/products', pages: ['overview','products','customers','invoices','reports'] },
   expense_demo: { title: 'Expense Manager', home: '/app/overview', pages: ['overview','expenses','reports'] },
   payment_admin: { title: 'Finance workspace', home: '/app/invoices', pages: ['invoices'] },
@@ -10,7 +10,7 @@ export const assignableRoles = ['customer', 'supervisor', 'logistics_manager', '
 
 export function allowed(role, page, demo = false) {
   if (role === 'expense_demo' && !demo) return false;
-  if (role === 'super_admin' && demo && ['expenses','inventory','orders'].includes(page)) return false;
+  if (role === 'super_admin' && demo && ['expenses','inventory','orders','intelligence'].includes(page)) return false;
   return Object.hasOwn(roles, role) && roles[role].pages.includes(page);
 }
 export const unavailable = 'Unavailable: no approved backend endpoint. No database changes will be made.';

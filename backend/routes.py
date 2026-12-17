@@ -1,4 +1,4 @@
-﻿import json
+import json
 from decimal import Decimal
 from pathlib import Path as FilePath
 from typing import Annotated, Literal
@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import auth
 from .account_database import account_connection
+from .inventory_operations import InventoryOperation, InventoryOperationResult, save_operation
 from .database import get_connection
 from .pricing import EFFECTIVE_PRICE, PROMOTION_PROJECTION, REGULAR_PRICE, audit_context
 from .schemas import (AuthUser, Customer, Invoice, InvoiceDetail, Page, Product,
@@ -296,13 +297,54 @@ class StockLevel(BaseModel):
     stock_quantity: int
 
 
-@router.get('/inventory', response_model=Page[StockProduct], dependencies=[SUPER_ADMIN])
+INVENTORY_LEDGER_FIELDS = {
+    'inventory_version':'bigint', 'inventory_manual_reserved':'bigint', 'inventory_order_reserved':'bigint',
+    'inventory_incoming':'bigint', 'inventory_expected_date':'text', 'inventory_discontinued':'boolean',
+    'inventory_supplier':'text', 'inventory_reference':'text',
+}
+INVENTORY_COLUMNS = STOCK_PRODUCT_COLUMNS + ''.join(
+    f", (to_jsonb(products)->>'{name}')::{kind} AS {name}" for name,kind in INVENTORY_LEDGER_FIELDS.items())
+
+
+class InventoryProduct(StockProduct):
+    inventory_version: int | None = None
+    inventory_manual_reserved: int | None = None
+    inventory_order_reserved: int | None = None
+    inventory_incoming: int | None = None
+    inventory_expected_date: str | None = None
+    inventory_discontinued: bool | None = None
+    inventory_supplier: str | None = None
+    inventory_reference: str | None = None
+
+
+@router.get('/inventory', response_model=Page[InventoryProduct], dependencies=[SUPER_ADMIN])
 def inventory(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None,
               low_stock: bool = False, sort: Literal['description', 'stock_quantity'] | None = None,
               direction: DIRECTION = 'asc'):
-    return listing(db, 'products', STOCK_PRODUCT_COLUMNS, ('stock_code', 'description'),
+    return listing(db, 'products', INVENTORY_COLUMNS, ('stock_code', 'description'),
                    search, page, page_size, low_stock=low_stock,
                    sort_expression=sql.Identifier(sort) if sort else None, direction=direction)
+
+
+
+@router.post('/inventory/{product_id}/operations', response_model=InventoryOperationResult,
+             dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
+def inventory_operation(product_id: ID, operation: InventoryOperation, actor=Depends(auth.get_current_user)):
+    return save_operation(product_id, operation, actor)
+
+
+@router.get('/inventory/{product_id}/history', dependencies=[SUPER_ADMIN])
+def inventory_history(product_id: ID, db: DB, page: PAGE = 1, page_size: SIZE = 20):
+    if not db.execute("SELECT to_regclass('public.inventory_adjustments') IS NOT NULL AS ready").fetchone()['ready']:
+        raise HTTPException(503, 'Inventory history is not configured.')
+    total = db.execute('SELECT count(*) AS total FROM public.inventory_adjustments WHERE product_id=%s',
+                       (product_id,)).fetchone()['total']
+    items = db.execute('''SELECT adjustment_id,changed_at,operation,previous_quantity,new_quantity,
+                          previous_operational_status,new_operational_status
+        FROM public.inventory_adjustments WHERE product_id=%s
+        ORDER BY changed_at DESC,adjustment_id DESC LIMIT %s OFFSET %s''',
+        (product_id,page_size,(page-1)*page_size)).fetchall()
+    return {'items':items,'total':total,'page':page,'page_size':page_size}
 
 
 @router.patch('/inventory/{product_id}', response_model=StockLevel,

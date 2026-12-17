@@ -22,10 +22,13 @@ from .finance import router as finance_router
 from .logistics import router as logistics_router
 from .communication import router as communication_router
 from .product_pricing import router as pricing_router
+from .bi_routes import router as bi_router
 from .database import DatabaseAccessError, check_database_readiness, read_only_connection
 from . import neon_runtime
 from .email_service import configure_notification_logging
 from .config import ConfigurationError
+from .observability import observe, configure as configure_http_logging
+from .https_profile import https_origin
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +36,8 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(application):
     configure_notification_logging()
+    configure_http_logging()
+    https_origin()
     if os.getenv('APP_ENV', 'development') not in ('development', 'local', 'test'):
         raise RuntimeError('This API supports local single-process development only.')
     neon = neon_runtime.required() or os.getenv('DB_ENV') == 'neon_development'
@@ -72,8 +77,13 @@ app.include_router(finance_router)
 app.include_router(logistics_router)
 app.include_router(communication_router)
 app.include_router(pricing_router)
+app.include_router(bi_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '::1'])
 
+
+@app.get('/api/live', tags=['status'], summary='Check application liveness')
+def liveness() -> dict[str, Literal['alive']]:
+    return {'status': 'alive'}
 
 @app.get('/api/ready', tags=['status'], summary='Check read-only database readiness')
 def readiness() -> dict[str, Literal['ready']]:
@@ -102,6 +112,10 @@ async def local_requests_only(request: Request, call_next):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
 
+
+@app.middleware('http')
+async def request_telemetry(request: Request, call_next):
+    return await observe(request, call_next)
 
 def error(status, code, message, headers=None):
     return JSONResponse(status_code=status, content={'error': {'code': code, 'message': message}}, headers=headers)

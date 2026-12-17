@@ -9,6 +9,7 @@ import Expenses from '../pages/Expenses';
 import Login from '../pages/Login';
 import AccountForm from '../pages/AccountForms';
 import Inventory from '../pages/Inventory';
+import BusinessIntelligence from '../pages/BusinessIntelligence';
 import ChangeAccountRole from '../pages/ChangeAccountRole';
 import { Overview, RecordList, RecordDetail, TeamAccounts, Reports } from '../pages/AdminPages';
 import { StoreHome, Catalog, StoreProduct, Cart, Checkout, Account, Orders, OrderDetails, StaffOrders, Invoices } from '../pages/StorePages';
@@ -81,6 +82,7 @@ export default function AppRoutes() {
       <Route path="products/:id/preview" element={<Access page="products" liveOnly><StoreProduct preview/></Access>}/>
       {['products','customers','invoices'].map(resource => <Route key={resource} path={`${resource}/:id?`}
         element={<Access page={resource}><RecordRoute key={resource} resource={resource}/></Access>}/>)}
+      <Route path="intelligence" element={<Access page="intelligence" liveOnly><BusinessIntelligence/></Access>}/>
       <Route path="inventory" element={<Access page="inventory" liveOnly><Inventory/></Access>}/>
       <Route path="orders" element={<Access page="orders" liveOnly><StaffOrders/></Access>}/>
       <Route path="orders/:id" element={<Access page="orders" liveOnly><OrderDetails staff/></Access>}/>

@@ -105,6 +105,9 @@ class FixtureDB:
         customer_revision = 'CAST(customer_revision AS TEXT)' if self.writable_customers else 'NULL'
         query = query.replace("to_jsonb(customers)->>'customer_revision'", customer_revision)
         query = query.replace('customer_revision::text', customer_revision)
+        from .routes import INVENTORY_LEDGER_FIELDS
+        for name, kind in INVENTORY_LEDGER_FIELDS.items():
+            query = query.replace(f"(to_jsonb(products)->>'{name}')::{kind}", 'NULL')
         values = []
         # Expand PostgreSQL array parameters only in test SQL.
         parts = re.split(r'(=ANY\(%s\)|%s)', query)

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 
@@ -31,6 +33,11 @@ const historyOrder = {
 };
 const historyPage = items => ({ items, total: items.length, page: 1, page_size: 12 });
 const syntheticCookie = 'retail_test=session; HttpOnly; SameSite=Strict; Path=/api';
+const screenshotDir = process.env.RETAIL_TEST_SCREENSHOTS;
+if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
+async function capture(page, label) {
+  if (screenshotDir) await page.screenshot({ path: join(screenshotDir, label + '.png') });
+}
 let browser;
 try {
   await server?.listen();
@@ -64,6 +71,22 @@ try {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (!hasSession) return route.fulfill({ status: 401, json: {} });
+    if (path === '/api/inventory' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: historyPage([{ ...product, stock_quantity: 5, inventory_version: 1,
+        inventory_manual_reserved: 1, inventory_order_reserved: 2, inventory_incoming: 7,
+        inventory_expected_date: '2026-12-29' }]) });
+    }
+    if (path === '/api/inventory/1/operations' && signedInRole === 'super_admin') {
+      const body = request.postDataJSON();
+      assert.equal(body.operation, 'receive');
+      assert.equal(body.quantity, 7);
+      assert.equal(body.expected_version, 1);
+      return route.fulfill({ json: { stock_quantity: 12, inventory_version: 2, replayed: false } });
+    }
+    if (path === '/api/bi/forecast' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { period: {start:'2011-11-01',end:'2011-12-08'},
+        rows:[{date:'2011-12-09',predicted_gbp:100}], explanation:'Historical fixture forecast.' } });
+    }
     if (path === '/api/products') {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
@@ -218,6 +241,7 @@ try {
     await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
     await page.getByRole('button', { name: 'Sign in securely' }).click();
     await page.waitForURL(base + home);
+    if (role === 'customer') { await page.getByRole('main').waitFor(); await capture(page, 'customer'); }
     const restored = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/me' && response.ok());
     await page.reload();
     await restored;
@@ -226,6 +250,7 @@ try {
       await page.waitForURL(base + '/admin');
       await page.getByRole('heading', { name: 'Business overview' }).waitFor();
       await page.setViewportSize({ width: 1440, height: 920 });
+      await capture(page, 'super-admin');
       await page.getByRole('searchbox', { name: 'Search business records' }).fill('85123A');
       await page.getByRole('region', { name: 'Products' }).getByRole('link', { name: product.description }).click();
       await page.waitForURL(base + '/app/products/1');
@@ -239,6 +264,16 @@ try {
       await page.getByRole('button', { name: 'Save pricing' }).click();
       await page.getByText('Pricing saved.', { exact: true }).waitFor();
 
+      await page.goto(base + '/app/inventory');
+      await page.getByRole('button', { name: 'Manage stock' }).click();
+      await page.getByRole('dialog', { name: 'Manage Inventory' }).waitFor();
+      await capture(page, 'inventory-ledger');
+      await page.getByLabel('Adjustment type').selectOption('receive_all');
+      await page.getByRole('button', { name: 'Save Changes' }).click();
+      await page.getByText('Inventory operation recorded.').waitFor();
+      await page.goto(base + '/app/intelligence');
+      await page.getByRole('heading', { name: 'Predicted daily sales' }).waitFor();
+      await capture(page, 'bi-forecast-fixture');
       await page.getByRole('link', { name: 'Account security' }).click();
       await page.getByRole('rowheader', { name: 'This session' }).waitFor();
       await page.getByRole('button', { name: 'Use dark mode' }).click();
@@ -254,6 +289,10 @@ try {
     }
     if (role === 'supervisor') {
       await page.getByText('Records Explorer', { exact: true }).waitFor();
+      await capture(page, 'supervisor');
+      await page.goto(base + '/app/intelligence');
+      await page.waitForURL(base + '/unauthorized');
+      await page.goto(base + '/app/products');
       await page.locator('.records-profile summary').click();
     }
     if (role === 'logistics_manager') {
@@ -280,6 +319,7 @@ try {
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, section);
         }
       }
+      await capture(page, 'logistics');
       await page.getByRole('link', { name: 'Awaiting pickup, 2 shipments' }).click();
       await page.waitForURL(base + '/logistics-manager/shipments?status=ready');
       assert.equal(await page.getByLabel('Status', { exact: true }).inputValue(), 'ready');

@@ -19,8 +19,6 @@ from .routes import DB, STOCK_VALUE
 from .pricing import EFFECTIVE_PRICE
 from .schemas import Page
 
-router = APIRouter(prefix='/api/my/orders', tags=['orders'],
-                   dependencies=[Depends(auth.check_same_origin)])
 CUSTOMER = Depends(auth.require_roles('customer'))
 ORDER_COLUMNS = 'order_id,created_at,payment_method,total'
 
@@ -268,10 +266,23 @@ def order_by_request(request_id: UUID, db: DB, customer=CUSTOMER):
 
 def available_products(db, items, *, include_stock=False):
     stock = f', {STOCK_VALUE} AS stock_quantity' if include_stock else ''
+    source = 'public.products'
+    if not include_stock and neon_runtime.required():
+        # Whole-row JSON requires every column. Project just the readable pricing fields.
+        optional = ('catalog_metadata','promotion_kind','promotion_value',
+                    'promotion_starts_at','promotion_ends_at','inventory_discontinued')
+        readable = {row['attname'] for row in db.execute("""
+            SELECT attname FROM pg_attribute WHERE attrelid='public.products'::regclass
+            AND attname=ANY(%s) AND NOT attisdropped
+            AND has_column_privilege(current_user,attrelid,attnum,'SELECT')
+        """, (list(optional),)).fetchall()}
+        fields = ', '.join(('product_id','stock_code','description','unit_price','is_active',
+                            *(name for name in optional if name in readable)))
+        source = f"(SELECT {fields} FROM public.products) AS products"
     return db.execute(f'''SELECT product_id, stock_code, description, ({EFFECTIVE_PRICE}) AS unit_price{stock}
-        FROM public.products WHERE product_id=ANY(%s) AND is_active AND unit_price>0 AND stock_code NOT IN ('D', 'POST')''',
+        FROM {source} WHERE product_id=ANY(%s) AND is_active AND unit_price>0 AND stock_code NOT IN ('D', 'POST')
+        AND NOT coalesce((to_jsonb(products)->>'inventory_discontinued')::boolean,false)''',
         ([item.product_id for item in items],)).fetchall()
-
 
 @router.post('/quote', response_model=list[QuoteItem], dependencies=[Depends(auth.same_origin), CUSTOMER])
 def order_quote(payload: QuoteRequest, db: DB, customer=CUSTOMER):
@@ -355,3 +366,26 @@ def place_order(payload: CheckoutRequest, tasks: BackgroundTasks, customer=CUSTO
     if new_items is not None:
         tasks.add_task(send_order_confirmation, {'email': customer['email']}, receipt, new_items)
     return receipt
+
+class RecordReturn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    request_id: UUID
+    product_id: Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]
+    quantity: Annotated[int, Field(strict=True, gt=0, le=2147483647)]
+    restock: Annotated[bool, Field(strict=True)]
+
+
+@staff_router.post('/{order_id}/returns', dependencies=[Depends(auth.same_origin)])
+def record_return(order_id: OrderID, payload: RecordReturn, actor=Depends(auth.get_current_user)):
+    from psycopg.errors import UndefinedFunction
+
+    try:
+        with account_connection() as db:
+            return db.execute("""SELECT public.record_order_return(%s,%s,%s,%s,%s,%s)
+                                 AS received_at""",
+                              (order_id,payload.request_id,payload.product_id,payload.quantity,
+                               payload.restock,actor['user_id'])).fetchone()
+    except CheckViolation as exc:
+        raise HTTPException(409, 'Return exceeds delivered units, or the request conflicts.') from exc
+    except UndefinedFunction as exc:
+        raise HTTPException(503, 'Return recording is unavailable in this database profile.') from exc

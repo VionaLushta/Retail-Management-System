@@ -12,6 +12,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from .https_profile import https_origin
 from .database import get_connection
 from .schemas import AuthUser, LoginRequest
 from .permissions import PERMISSIONS, has_permission
@@ -159,7 +160,7 @@ def same_origin(request: Request):
 
 def check_same_origin(request: Request):
     origin = request.headers.get('origin')
-    if origin is not None and origin != str(request.base_url).rstrip('/'):
+    if origin is not None and origin != (https_origin() or str(request.base_url).rstrip('/')):
         raise HTTPException(403, 'Cross-origin authentication request denied.')
     if request.headers.get('sec-fetch-site') == 'cross-site':
         raise HTTPException(403, 'Cross-site authentication request denied.')
@@ -206,7 +207,7 @@ def login(payload: LoginRequest, request: Request, response: Response, backgroun
                                credential_version=user.get('credential_version', 0), lifetime=lifetime)
         max_age = None if customer and not remember else lifetime
         response.set_cookie(COOKIE, token, max_age=max_age, httponly=True,
-                            secure=False, samesite='strict', path='/api')
+                            secure=bool(https_origin()), samesite='strict', path='/api')
         if user['role'] in ENABLED_ROLES:
             background_tasks.add_task(
                 notify_account_event,
@@ -288,5 +289,6 @@ def logout(request: Request):
     else:
         revoke(token)
     response = Response(status_code=204)
-    response.delete_cookie(COOKIE, path='/api', httponly=True, samesite='strict')
+    response.delete_cookie(COOKIE, path='/api', httponly=True,
+                           secure=bool(https_origin()), samesite='strict')
     return response
