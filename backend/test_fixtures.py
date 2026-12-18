@@ -86,6 +86,8 @@ class FixtureDB:
             ('INSERT INTO PUBLIC.CUSTOMERS ', 'UPDATE PUBLIC.CUSTOMERS '))
         if not (command.startswith('SELECT ') or catalog_write or customer_write):
             raise AssertionError('Fixture accepts SELECT and explicitly enabled mutations only')
+        if "FROM PG_ATTRIBUTE" in command and "ATTNAME='CURRENCY'" in command:
+            return Rows([{"present":False}])
         if command.startswith("SELECT SET_CONFIG("):
             return self.connection.execute('SELECT 1')
         query = query.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
@@ -108,6 +110,7 @@ class FixtureDB:
         from .routes import INVENTORY_LEDGER_FIELDS
         for name, kind in INVENTORY_LEDGER_FIELDS.items():
             query = query.replace(f"(to_jsonb(products)->>'{name}')::{kind}", 'NULL')
+        query = query.replace("'GBP'::text", "'GBP'")
         values = []
         # Expand PostgreSQL array parameters only in test SQL.
         parts = re.split(r'(=ANY\(%s\)|%s)', query)

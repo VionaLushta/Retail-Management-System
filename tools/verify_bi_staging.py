@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 import psycopg
 from psycopg.rows import dict_row
 
-from backend import auth, bi_analytics, bi_live, bi_readiness, inventory_operations, logistics, orders
+from backend import auth, bi_analytics, bi_live, bi_readiness, inventory_operations, logistics, operations, orders
 from backend.database import get_connection
 from backend.main import app
 
@@ -50,7 +50,7 @@ def run(bin_dir, output, profile, load_orders=0):
             return psycopg.connect(host='127.0.0.1', port=port, dbname=database,user='bi_owner',
                                    password=secret,row_factory=dict_row,connect_timeout=3)
 
-        pg('initdb','-D',data,'--username=bi_owner','--auth=scram-sha-256','--pwfile='+str(pwfile))
+        pg('initdb','-D',data,'--username=bi_owner','--encoding=UTF8','--locale=C','--auth=scram-sha-256','--pwfile='+str(pwfile))
         pwfile.unlink()
         with (lab/'server.log').open('w') as log:
             server = subprocess.Popen([str(bin_dir/'postgres.exe'),'-D',str(data),'-h','127.0.0.1','-p',str(port)],
@@ -214,6 +214,31 @@ def exercise(connect,profile,output):
 
                 status(second,'cancelled')
                 status(second,'cancelled')
+                with connect() as db:
+                    courier_rows=db.execute("""
+                        INSERT INTO users(first_name,last_name,email,password_hash,role)
+                        VALUES ('QA','Courier','courier@example.invalid',%s,'courier'),
+                               ('QA','Other','courier2@example.invalid',%s,'courier')
+                        RETURNING user_id,role,email
+                    """,(auth.hash_password('disposable-test-password'),auth.hash_password('disposable-test-password'))).fetchall()
+                current=actors['customer']
+                with patch.object(operations,'account_connection',writer), patch.dict(os.environ,{'RETAIL_EUR_DELIVERY_FEE':'2.30'}):
+                    with connect() as db:
+                        db.execute("UPDATE products SET unit_price_eur=12.50,stock_quantity=stock_quantity+2 WHERE product_id=%s",(product,))
+                    quote=client.post('/api/my/eur-quote',json={'items':[{'product_id':product,'quantity':1,'unit_price':'10.00'}]})
+                    assert quote.status_code==200,quote.text
+                    assert quote.json()['total']=='14.80'
+                    eur=client.post('/api/my/orders',json={'request_id':str(uuid4()),'address':'1 Test Street',
+                      'city':'Prishtin\xeb','postal_code':'10000','country':'Kosovo','phone':'+383 44 123456',
+                      'payment_method':'card','currency':'EUR','expected_delivery_fee':'2.30',
+                      'items':[{'product_id':product,'quantity':1,'unit_price':'12.50'}]})
+                    assert eur.status_code==201,eur.text
+                    assert eur.json()['currency']=='EUR' and eur.json()['total']=='14.80'
+                    with connect() as db:
+                        db.execute("UPDATE products SET promotion_kind='percent',promotion_value=20 WHERE product_id=%s",(product,))
+                    discounted=client.post('/api/my/eur-quote',json={'items':[{'product_id':product,'quantity':1,'unit_price':'10.00'}]})
+                    assert discounted.status_code==200 and discounted.json()['total']=='12.30',discounted.text
+                    eur_id=eur.json()['order_id']
                 current=actors['logistics_manager']
                 with patch.object(logistics,'account_connection',writer):
                     company=client.post('/api/logistics/couriers',json={'name':'Staging Courier'})
@@ -231,11 +256,73 @@ def exercise(connect,profile,output):
                             payload={'status':step, **({'collection':'collected'} if step=='delivered' else {})}
                             transition=client.patch(shipment,json=payload)
                             assert transition.status_code==200,transition.text
-                    dispatch(('ready','picked_up','in_transit','out_for_delivery','delivered'))
-                    assert client.get('/api/bi/reports?source=live').status_code==403
+                    dispatch(('ready',))
+                    current=actors['super_admin']
+                    with patch.object(operations,'account_connection',writer):
+                        first_courier,assigned=courier_rows
+                        for courier in (first_courier,assigned):
+                            response=client.put(f'/api/staff/deliveries/{first}/courier',json={'user_id':courier['user_id']})
+                            assert response.status_code==200,response.text
+                        current=first_courier
+                        assert client.get('/api/courier/deliveries').json()['items']==[]
+                        assert client.patch(f'/api/courier/deliveries/{first}',json={'status':'picked_up'}).status_code==404
+                        # Real Argon2 login and session authorization, using the disposable reader.
+                        del app.dependency_overrides[auth.get_current_user]
+                        try:
+                            with patch.object(auth,'get_connection',reader), patch.object(auth.session_store,'enabled',return_value=False):
+                                success=client.post('/api/auth/login',json={'email':assigned['email'],'password':'disposable-test-password'})
+                                assert success.status_code==200,success.text
+                                assert success.json()['role']=='courier'
+                                assert len(client.get('/api/courier/deliveries').json()['items'])==1
+                                assert client.get('/api/bi/reports?source=live').status_code==403
+                                assert client.get(f'/api/operational-invoices/{first}').status_code==403
+                                endpoint=f'/api/courier/deliveries/{first}'
+                                for new_status in ('picked_up','in_transit'):
+                                    assert client.patch(endpoint,json={'status':new_status}).status_code==200
+                                assert client.patch(endpoint,json={'status':'failed'}).status_code==422
+                                assert client.patch(endpoint,json={'status':'failed','notes':'Road closure'}).status_code==200
+                                assert client.patch(endpoint,json={'status':'out_for_delivery'}).status_code==200
+                                delivered=client.patch(endpoint,json={'status':'delivered','collection':'collected'})
+                                assert delivered.status_code==200,delivered.text
+                        finally:
+                            app.dependency_overrides[auth.get_current_user]=lambda:current
                 current=actors['super_admin']
+                with patch.object(operations,'account_connection',writer):
+                    cash_invoice=f'/api/operational-invoices/{first}'
+                    invoice=client.get(cash_invoice)
+                    assert invoice.status_code==200,invoice.text
+                    assert float(invoice.json()['outstanding'])==40
+                    event={'request_id':str(uuid4()),'kind':'payment','amount':'40.00','reference':'staging-cash'}
+                    def post(event):
+                        return client.post(cash_invoice+'/payments',json=event)
+                    assert post(event).json()['payment_status']=='paid'
+                    assert len(post(event).json()['payments'])==1
+                    assert post({**event,'request_id':str(uuid4())}).status_code==409
+                    refund={**event,'request_id':str(uuid4()),'kind':'refund','amount':'10.00','reference':'staging-refund'}
+                    assert post(refund).json()['payment_status']=='partially_refunded'
+                    assert len(post(refund).json()['payments'])==2
+                    assert post({**refund,'request_id':str(uuid4()),'amount':'40.00'}).status_code==409
+                    pdf=client.get(cash_invoice+'/pdf')
+                    assert pdf.content.startswith(b'%PDF-'),pdf.text
+                    (output/f'{profile}-invoice.pdf').write_bytes(pdf.content)
+                    for step in ('confirmed','processing','shipped','delivered'):
+                        status(eur_id,step)
+                    eur_invoice=f'/api/operational-invoices/{eur_id}'
+                    card={'request_id':str(uuid4()),'kind':'payment','amount':'14.80','reference':'staging-terminal'}
+                    assert client.post(eur_invoice+'/payments',json=card).json()['payment_status']=='paid'
+                    current=actors['customer']
+                    assert client.get(eur_invoice).json()['currency']=='EUR'
+                    assert client.post(eur_invoice+'/payments',json=card).status_code==403
+                    current={'role':'customer','user_id':999999}
+                    assert client.get(eur_invoice).status_code==404
+                    current={'role':'payment_admin','user_id':999998}
+                    assert client.get(eur_invoice).json()['billing'] is None
+                    assert client.post(eur_invoice+'/payments',json=card).status_code==403
+                    current=actors['super_admin']
                 url = f'/api/bi/reports?source=live&start={today}&end={today}'
-                before = client.get(url).json()['rows'][0]
+                live_rows=client.get(url).json()['rows']
+                assert {row['currency'] for row in live_rows}=={'EUR','GBP'}
+                before=next(row for row in live_rows if row['currency']=='GBP')
                 assert (before['units'],before['cancelled'])==(4,1)
                 body = {'request_id':str(uuid4()),'product_id':product,'quantity':2,'restock':True}
                 endpoint=f'/api/staff/orders/{first}/returns'
@@ -243,11 +330,11 @@ def exercise(connect,profile,output):
                 assert original.status_code==200,original.text
                 assert client.post(endpoint,json=body).json()==original.json()
                 assert client.post(endpoint,json={**body,'request_id':str(uuid4()),'quantity':3}).status_code==409
-                after=client.get(url).json()['rows'][0]
+                after=next(row for row in client.get(url).json()['rows'] if row['currency']=='GBP')
                 assert (after['returned_units'],after['restocked_units'],after['units'])==(2,2,4)
                 with connect() as db:
                     stock = db.execute('SELECT stock_quantity FROM products WHERE product_id=%s',(product,)).fetchone()
-                    assert stock['stock_quantity']==3
+                    assert stock['stock_quantity']==4
                     assert db.execute("SELECT count(*) AS n FROM invoices WHERE invoice_no='10001'").fetchone()['n']==1
                 with connect() as db:
                     if profile=='pr2':
@@ -257,7 +344,7 @@ def exercise(connect,profile,output):
                 inventory = client.get('/api/bi/inventory?source=live').json()
                 with contextmanager(reader)() as db:
                     stock = bi_live.inventory(db,bi_live.period(None,None),7)['rows'][0]
-                    assert stock['stock']==5
+                    assert stock['stock']==6
                     if profile=='pr2':
                         assert stock['incoming']==6 and stock['reserved_orders']==0
                     historical = bi_analytics.window(db,None,None,complete_only=False)

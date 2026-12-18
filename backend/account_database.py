@@ -17,7 +17,7 @@ WRITER_ROLE = 'retail_account_writer'
 ORDER_INSERT_COLUMNS = {'user_id', 'request_id', 'request_hash', 'address', 'city',
                         'postal_code', 'country', 'phone', 'payment_method', 'items', 'total'}
 DELIVERY_INSERT_COLUMNS = {'recipient_first_name', 'recipient_last_name', 'courier',
-                           'delivery_latitude', 'delivery_longitude', 'currency', 'delivery_address_details'}
+                           'delivery_latitude', 'delivery_longitude', 'currency', 'delivery_address_details', 'delivery_fee'}
 TEAM_UPDATE_COLUMNS = {'first_name', 'last_name', 'email', 'role', 'is_active'}
 EXPENSE_INSERT_COLUMNS = {'category', 'description', 'amount', 'expense_date', 'updated_by'}
 
@@ -105,7 +105,7 @@ def verify_writer(db, kwargs):
         allowed_update['products'] |= product_columns & {
             'catalog_metadata','promotion_kind','promotion_value','promotion_starts_at','promotion_ends_at',
             'inventory_manual_reserved','inventory_incoming','inventory_expected_date',
-            'inventory_supplier','inventory_reference','inventory_notes','inventory_discontinued'}
+            'inventory_supplier','inventory_reference','inventory_notes','inventory_discontinued','unit_price_eur'}
     customer_columns = {row['attname'] for row in columns if row['relname'] == 'customers'}
     if customer_columns:
         fields = {'first_name','last_name','email','phone','country','city','address'}
@@ -127,7 +127,7 @@ def verify_writer(db, kwargs):
         'logistics_couriers': ({'name'}, set()),
         'logistics_zones': ({'courier_id', 'country', 'city'}, set()),
         'logistics_shipments': ({'order_id', 'courier_id', 'tracking_code', 'history'},
-                                {'status', 'collection_status', 'collected_at', 'history'}),
+                                {'status', 'collection_status', 'collected_at', 'history'} | ({'assigned_user_id'} if any(r['relname']=='logistics_shipments' and r['attname']=='assigned_user_id' for r in columns) else set())),
     }
     for table, (inserts, updates) in extension_grants.items():
         if any(row['relname'] == table for row in columns):

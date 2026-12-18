@@ -413,3 +413,20 @@ request UUID to apply and audit a stock operation atomically.
 `GET /api/inventory/{product_id}/history` returns paginated quantity changes
 and operation flags. Both routes require Super Admin. The history projection
 omits staff identity, internal notes and idempotency metadata.
+
+## Operational EUR checkout, dispatch and billing
+
+| Endpoint | Access | Contract |
+| --- | --- | --- |
+| `POST /api/my/eur-quote` | Customer | Reprices the basket in EUR using configured catalog prices and delivery fee. |
+| `POST /api/my/orders` | Customer | Accepts `currency: "EUR"` for native checkout with Cash on Delivery or Card on Delivery. The server validates the saved quote against current pricing on submission. Legacy callers can omit currency. |
+| `PUT /api/staff/products/{product_id}/eur-price` | Super Admin | Sets an independent EUR price using `price`. An explicit null disables EUR checkout for that product. |
+| `GET /api/staff/couriers` | Super Admin | Lists active courier accounts eligible for assignment. |
+| `PUT /api/staff/deliveries/{order_id}/courier` | Super Admin | Assigns or reassigns the account identified by `user_id`. An explicit null clears the account assignment. |
+| `GET /api/courier/deliveries` | Courier | Returns jobs assigned to the caller, including completed and failed deliveries. |
+| `PATCH /api/courier/deliveries/{order_id}` | Assigned courier | Advances the existing shipment state, recording a reason for failed delivery and collection for delivered COD orders. |
+| `GET /api/operational-invoices` and `GET /api/operational-invoices/{order_id}` | Owner, Super Admin, Payment Admin | Returns invoices in their original currency with payment history, refunds and outstanding balance. Payment Admin receives a redacted projection. |
+| `GET /api/operational-invoices/{order_id}/pdf` | Owner, Super Admin, Payment Admin | Streams a PDF attachment using that role's invoice projection. |
+| `POST /api/operational-invoices/{order_id}/payments` | Super Admin | Accepts `request_id`, `kind` (payment or refund), positive decimal `amount` and an external `reference`. |
+
+Retry a financial event using its original request UUID and payload. A conflicting retry, reused external reference, overpayment or excessive refund is rejected. Amounts inherit the invoice currency. Cash reconciliation requires recorded delivery collection. A refund records money returned outside Retail Studio and is reported separately from the invoice's original outstanding balance. See [OpenAPI](openapi.json) for field definitions.

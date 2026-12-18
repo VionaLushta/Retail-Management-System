@@ -4,9 +4,10 @@ export const roles = {
   expense_demo: { title: 'Expense Manager', home: '/app/overview', pages: ['overview','expenses','reports'] },
   payment_admin: { title: 'Finance workspace', home: '/app/invoices', pages: ['invoices'] },
   logistics_manager: { title: 'Logistics Manager', home: '/logistics-manager', pages: [] },
+  courier: { title: 'Courier', home: '/courier', pages: [] },
   customer: { title: 'Customer', home: '/store', pages: [] },
 };
-export const assignableRoles = ['customer', 'supervisor', 'logistics_manager', 'super_admin'];
+export const assignableRoles = ['customer', 'supervisor', 'logistics_manager', 'courier', 'super_admin'];
 
 export function allowed(role, page, demo = false) {
   if (role === 'expense_demo' && !demo) return false;

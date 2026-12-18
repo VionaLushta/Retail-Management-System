@@ -89,6 +89,16 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     register: body => request('/auth/register', { method: 'POST', body }),
     placeOrder: body => request('/my/orders', { method: 'POST', body }),
     updateProfile: body => request('/auth/me', { method: 'PATCH', body }),
+    eurQuote: items => request('/my/eur-quote', { method: 'POST', body: { items } }),
+    setEurPrice: (id, price) => request('/staff/products/' + encodeURIComponent(id) + '/eur-price', { method:'PUT', body:{price} }),
+    courierAccounts: () => request('/staff/couriers'),
+    assignCourier: (id, user_id) => request('/staff/deliveries/' + encodeURIComponent(id) + '/courier', {method:'PUT',body:{user_id}}),
+    courierDeliveries: before => request('/courier/deliveries' + (before ? '?before=' + encodeURIComponent(before) : '')),
+    courierUpdate: (id, body) => request('/courier/deliveries/' + encodeURIComponent(id), {method:'PATCH',body}),
+    operationalInvoices: before => request('/operational-invoices' + (before ? '?before=' + encodeURIComponent(before) : '')),
+    operationalInvoice: id => request('/operational-invoices/' + encodeURIComponent(id)),
+    operationalPdf: id => request('/operational-invoices/' + encodeURIComponent(id) + '/pdf', {download:true}),
+    operationalPayment: (id, body) => request('/operational-invoices/' + encodeURIComponent(id) + '/payments',{method:'POST',body}),
     recordOrderReturn(id, body) {
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
       return request('/staff/orders/' + id + '/returns', { method: 'POST', body });
@@ -153,10 +163,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     }),
     lookupAccount: email => request('/auth/accounts/lookup', { method: 'POST', body: { email } }),
     list(resource, { page = 1, search = '', availableOnly = false, lowStock = false,
-      catalogStatus, category, minPrice, maxPrice, country, year, orderStatus, status, role, start, end, group, sort, direction, signal } = {}) {
+      catalogStatus, category, minPrice, maxPrice, country, year, orderStatus, status, role, start, end, group, currency, sort, direction, signal } = {}) {
       if (resource === 'finance/report') {
         const dates = new URLSearchParams();
-        for (const [key, value] of Object.entries({start, end, group})) if (value) dates.set(key, value);
+        for (const [key, value] of Object.entries({start, end, group, currency})) if (value) dates.set(key, value);
         return request(`/finance/report?${dates}`, { signal });
       }
       if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','staff/orders','users','finance/expenses','inventory'].includes(resource)) throw new ApiError(404);

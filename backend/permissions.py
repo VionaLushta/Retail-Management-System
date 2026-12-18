@@ -11,6 +11,7 @@ PERMISSIONS = MappingProxyType({
     'logistics_manager': frozenset(),
     'payment_admin': frozenset({'invoices:read', 'payments:read', 'payments:create',
                                 'payments:update', 'payments:delete'}),
+    'courier': frozenset({'deliveries:assigned'}),
     'customer': frozenset({'invoices:read_own', 'catalog:read'}),
 })
 

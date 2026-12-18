@@ -106,7 +106,9 @@ class OrderTests(TestCase):
                         delivery_latitude=None, delivery_longitude=None)
         item = dict(product_id=2, stock_code='T2', description='Historical name', quantity=3, unit_price='2.50')
 
-        def execute(query, params):
+        def execute(query, params=()):
+            if 'FROM pg_attribute' in query:
+                return Mock(fetchone=lambda: {'present':False})
             if 'FROM public.products' in query:
                 return Mock(fetchall=lambda: [dict(product_id=2, unit_price=Decimal('3.25'))])
             self.assertIn('user_id=%s', query)
@@ -269,7 +271,7 @@ class OrderTests(TestCase):
             Mock(fetchone=lambda: updated),
         ]
         payload = orders.StatusChange(status='cancelled')
-        with patch.object(orders, 'account_connection', connection):
+        with patch.object(orders, 'account_connection', connection), patch.object(orders,'kosovo_columns',return_value=False):
             self.assertEqual(orders.update_status(9, payload, tasks), updated)
             self.assertEqual(orders.update_status(9, payload, tasks), updated)
         self.assertEqual(events, ['commit', 'email', 'commit'])

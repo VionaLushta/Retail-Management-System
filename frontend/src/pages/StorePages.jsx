@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package, Search } from 'lucide-react';
+import { AssignCourier, NativePriceForm } from './OperationalOrders';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, Empty, PageHeading, Pagination, ProductArt, ResourceState } from '../components/UI';
@@ -83,7 +84,7 @@ export function StoreProduct({ preview = false }) {
   return <section className="store-section"><Link className="back-link" to={preview ? "/app/products" : "/store/catalog"}><ArrowLeft size={16}/> {preview ? "Back to Products" : "The collection"}</Link><ResourceState state={state}>{state.data && <div className="product-detail"><div><ProductArt product={state.data} index={state.data.product_id}/>
     {state.data.catalog_metadata?.images?.length > 1 && <div className="catalog-gallery">
       {state.data.catalog_metadata.images.slice(1).map((url,index) => <img key={index} src={url} alt={`Product image ${index + 2}`} loading="lazy" referrerPolicy="no-referrer"/>)}
-    </div>}</div><div><Badge>{demo ? 'SOURCE CATALOG - PREVIEW' : 'DATABASE PRODUCT'}</Badge><h1>{(state.data.catalog_metadata?.name || productName(state.data))}</h1><p className="product-price"><CatalogPrice product={state.data} showEnd/></p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}{!preview && <><label>Quantity<input aria-label="Quantity" type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!canAdd(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!canAdd(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {demo ? 'Add to preview bag' : 'Add to bag'}</button>{!canAdd(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</>}</div></div>}</ResourceState></section>;
+    </div>}</div><div><Badge>{demo ? 'SOURCE CATALOG - PREVIEW' : 'DATABASE PRODUCT'}</Badge><h1>{(state.data.catalog_metadata?.name || productName(state.data))}</h1><p className="product-price"><CatalogPrice product={state.data} showEnd/></p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}{preview && user?.role==='super_admin' && <NativePriceForm id={state.data.product_id}/>}{!preview && <><label>Quantity<input aria-label="Quantity" type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!canAdd(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!canAdd(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {demo ? 'Add to preview bag' : 'Add to bag'}</button>{!canAdd(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</>}</div></div>}</ResourceState></section>;
 }
 export function Cart() {
   const { cart, demo, loading, setCart, user } = useApp();
@@ -256,6 +257,9 @@ function CustomerCheckout({ inline }) {
   const lastOrderId = history.data?.items?.[0]?.order_id;
   const { data: lastOrder } = useResource('my/orders', { id: lastOrderId, enabled: Boolean(lastOrderId) });
   const [addressConfirmed, setAddressConfirmed] = useState(false);
+  const [checkoutCurrency,setCheckoutCurrency]=useState(() => pendingCheckout(user.user_id)?.currency || 'GBP');
+  const [eurReview,setEurReview]=useState(null);
+  const bagKey=JSON.stringify(cart.map(row=>[row.product.product_id,row.quantity]));
   const [location, setLocation] = useState('');
   const [locationMessage, setLocationMessage] = useState('');
   const [locating, setLocating] = useState(false);
@@ -359,7 +363,7 @@ function CustomerCheckout({ inline }) {
     const fields = new FormData(event.currentTarget);
     const { first_name, last_name, courier, ...details } =
       Object.fromEntries(Array.from(fields, ([key, value]) => [key, value.trim()]));
-    const items = cart.map(({ product, quantity }) => ({
+    let items = cart.map(({ product, quantity }) => ({
       product_id: product.product_id, unit_price: product.current_price, quantity,
     }));
     const [latitude, longitude] = location ? location.split(',').map(Number) : [];
@@ -371,13 +375,23 @@ function CustomerCheckout({ inline }) {
     let attempt;
     let submitted = false;
     try {
+      if (checkoutCurrency==='EUR') {
+        if (eurReview?.key!==bagKey) {
+          const quote=await api.eurQuote(items);
+          setEurReview({key:bagKey,quote});
+          return;
+        }
+        payload.items=eurReview.quote.items.map(({product_id,quantity,unit_price})=>({product_id,quantity,unit_price}));
+        payload.currency='EUR';
+        payload.expected_delivery_fee=eurReview.quote.delivery_fee;
+      }
       const fingerprint = await checkoutFingerprint(payload);
       const existing = pendingCheckout(user.user_id);
       if (existing && existing.fingerprint !== fingerprint) {
         setError('A previous submission is still pending. Check order history, or retry with the same bag and delivery details.');
         return;
       }
-      attempt = existing || { fingerprint, id: crypto.randomUUID(), cart };
+      attempt = existing || { fingerprint, id: crypto.randomUUID(), cart, currency:checkoutCurrency };
       rememberCheckout(user.user_id, attempt);
       submitted = true;
       const result = await api.placeOrder({ ...payload, request_id: attempt.id });
@@ -389,7 +403,10 @@ function CustomerCheckout({ inline }) {
       if (submitted && [400, 409, 422].includes(failure.status)) {
         forgetCheckout(user.user_id);
         setPending(null);
-        if (failure.status === 409) {
+        if (failure.status === 409 && checkoutCurrency==='EUR') {
+          setEurReview(null);
+          setError('EUR price or availability changed. Request a new quote.');
+        } else if (failure.status === 409) {
           try {
             const quote = applyQuote(cart, await api.quoteOrder(items));
             setCart(quote.updated);
@@ -404,6 +421,8 @@ function CustomerCheckout({ inline }) {
       } else if (submitted) {
         setPending(attempt);
         setError('We could not confirm the submission. Retry with the same details or check order history before ordering again.');
+      } else if (checkoutCurrency==='EUR' && !attempt) {
+        setError(failure.message);
       } else {
         setError('Checkout could not save a retry reference in this browser. No order was sent.');
       }
@@ -418,7 +437,7 @@ function CustomerCheckout({ inline }) {
     <section className="panel" role="status">
       <p>Order #{receipt.order_id}{receipt.customer_id && ` · Customer #${receipt.customer_id}`}</p>
       <p>Your order was saved. Open the order to see its current status.</p>
-      <p><strong>{money(receipt.total)} due on delivery</strong> · {receipt.payment_method === 'cash' ? 'Cash' : 'Card'}</p>
+      <p><strong>{money(receipt.total,receipt.currency)} due on delivery</strong> · {receipt.payment_method === 'cash' ? 'Cash' : 'Card'}</p>
       {receipt.recipient && <p>{receipt.recipient}<br/>{receipt.addressLabel}</p>}
       {receipt.mapUrl && receipt.mapUrl.length <= 2048 && <a className="text-link" href={receipt.mapUrl} target="_blank" rel="noreferrer">
         <MapPin size={16}/> View delivery location in Google Maps
@@ -446,6 +465,16 @@ function CustomerCheckout({ inline }) {
       : <div className={inline ? undefined : 'checkout-grid'}>
         <section className="panel">
           {inline && priceCheck}
+          <label>Checkout currency<select value={checkoutCurrency} disabled={busy || Boolean(pending)}
+            onChange={event=>{setCheckoutCurrency(event.target.value);setEurReview(null);}}>
+            <option value="GBP">GBP</option><option value="EUR">EUR ? Kosovo</option>
+          </select></label>
+          {checkoutCurrency==='EUR' && eurReview?.key===bagKey && <section className="notice" aria-label="EUR quote">
+            {eurReview.quote.items.map(item=><p key={item.product_id}>{productName(cart.find(row=>row.product.product_id===item.product_id).product)}: {item.quantity} ? {money(item.unit_price,'EUR')}
+              {Number(item.regular_eur)>Number(item.unit_price) && <> ? regular {money(item.regular_eur,'EUR')}</>}</p>)}
+            <p>Delivery {money(eurReview.quote.delivery_fee,'EUR')}</p>
+            <strong>Total {money(eurReview.quote.total,'EUR')}</strong>
+          </section>}
           <form onSubmit={submit} onChange={() => { if (error) setError(''); }}>
             <fieldset disabled={busy}>
               <legend>Delivery details</legend>
@@ -489,7 +518,7 @@ function CustomerCheckout({ inline }) {
                 <option value="cash">Cash on delivery</option>
                 <option value="card">Card on delivery</option>
               </select></label>
-              <button className="button primary full" disabled={locating || needsLivePrices || hasInactiveItems || !addressConfirmed || !cart.length}>{busy ? 'Placing order…' : 'Place order'}</button>
+              <button className="button primary full" disabled={locating || needsLivePrices || hasInactiveItems || !addressConfirmed || !cart.length}>{busy ? 'Working...' : checkoutCurrency==='EUR' && eurReview?.key!==bagKey ? 'Review EUR total' : 'Place order'}</button>
             </fieldset>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}
@@ -499,7 +528,7 @@ function CustomerCheckout({ inline }) {
           </ul>}
           {!cart.length && <Link to="/store/catalog">Browse the collection</Link>}
         </section>
-        {inline ? priceCheck : <OrderSummary cart={cart}>{priceCheck}</OrderSummary>}
+        {inline || checkoutCurrency==='EUR' ? priceCheck : <OrderSummary cart={cart}>{priceCheck}</OrderSummary>}
       </div>}
   </section>;
 }
@@ -561,7 +590,7 @@ export function Invoices() {
   const state = useResource('my/invoices',{page});
   const [selected,setSelected] = useState(null);
   // Own-invoice API is the only live customer data source. It has no detail route.
-  return <section className="store-section"><PageHeading eyebrow="YOUR ACCOUNT" title="My invoices" description="Invoices returned for your authenticated identity. Historical invoices are not newly placed orders."/><ResourceState state={state}>{state.data?.items.length ? <section className="panel">{state.data.items.map(row => <div className="rank-row" key={row.invoice_id}><div><strong>{row.invoice_no}</strong><small>{row.invoice_date.slice(0,10)}</small></div><strong>{money(row.total)}</strong><button className="text-link" onClick={() => setSelected(row)}>View summary</button></div>)}<Pagination page={page} total={state.data.total} onPage={value => {setPage(value);setSelected(null);}}/></section> : <Empty title="No linked invoices">No customer link or historical invoices are available for this account.</Empty>}</ResourceState>{selected && <section className="panel"><h2>Invoice {selected.invoice_no}</h2><p>{selected.invoice_date.slice(0,10)} · {money(selected.total)}</p><p className="muted">The customer API does not expose an invoice-detail endpoint. No staff-only invoice request is made.</p><button onClick={() => setSelected(null)} className="text-link">Close summary</button></section>}</section>;
+  return <section className="store-section"><PageHeading eyebrow="YOUR ACCOUNT" title="My invoices" description="Invoices returned for your authenticated identity. Historical invoices are not newly placed orders."/><p><Link to="/operational-invoices">Operational invoices</Link></p><ResourceState state={state}>{state.data?.items.length ? <section className="panel">{state.data.items.map(row => <div className="rank-row" key={row.invoice_id}><div><strong>{row.invoice_no}</strong><small>{row.invoice_date.slice(0,10)}</small></div><strong>{money(row.total)}</strong><button className="text-link" onClick={() => setSelected(row)}>View summary</button></div>)}<Pagination page={page} total={state.data.total} onPage={value => {setPage(value);setSelected(null);}}/></section> : <Empty title="No linked invoices">No customer link or historical invoices are available for this account.</Empty>}</ResourceState>{selected && <section className="panel"><h2>Invoice {selected.invoice_no}</h2><p>{selected.invoice_date.slice(0,10)} · {money(selected.total)}</p><p className="muted">The customer API does not expose an invoice-detail endpoint. No staff-only invoice request is made.</p><button onClick={() => setSelected(null)} className="text-link">Close summary</button></section>}</section>;
 }
 
 const nextStatuses = {
@@ -631,7 +660,7 @@ export function Orders({ staff = false }) {
         {state.data.items.map(order => <div className="rank-row order-history-row" key={order.order_id}>
           <div><strong>Order #{order.order_id}</strong><small>{orderDate(order.created_at)}</small></div>
           <Badge>{statusLabel(order.status)}</Badge>
-          <strong>{money(order.total)}</strong>
+          <strong>{money(order.total,order.currency)}</strong>
           {staff ? <div>
             <small>Customer #{order.user_id}</small>
             <Link to={`/app/orders/${order.order_id}`} aria-label={`View order ${order.order_id}`}>View order</Link>
@@ -715,9 +744,9 @@ export function OrderDetails({ staff = false }) {
       <h2>Items</h2>
       {order.items.map(item => <div className="rank-row" key={item.product_id}>
         <strong>{productName(item)}</strong>
-        <span>{item.quantity} × {money(item.unit_price)}</span>
+        <span>{item.quantity} × {money(item.unit_price,order.currency)}</span>
       </div>)}
-      <p><strong>Total {money(order.total)}</strong></p>
+      <p><strong>Total {money(order.total,order.currency)}</strong></p>
       <p>{order.payment_method === 'cash' ? 'Cash' : 'Card'} on delivery</p>
       <h2>Delivery</h2>
       {order.recipient_first_name && <p>{order.recipient_first_name} {order.recipient_last_name}</p>}
@@ -725,6 +754,8 @@ export function OrderDetails({ staff = false }) {
       {order.phone && <p>{order.phone}</p>}
       {order.courier && <p>Courier · {couriers[order.courier]}</p>}
       {mapQuery && <a href={googleMapsSearch(mapQuery)} target="_blank" rel="noreferrer">View delivery location in Google Maps</a>}
+      {order.status !== 'pending' && <p><Link to={'/operational-invoices/'+id}>Operational invoice</Link></p>}
+      {staff && ['confirmed','processing','shipped'].includes(order.status) && <AssignCourier id={id}/>}
       {staff && order.status === 'delivered' && <ReturnForm key={id} order={order} id={id}/>}
     </section>}</ResourceState>
   </section>;

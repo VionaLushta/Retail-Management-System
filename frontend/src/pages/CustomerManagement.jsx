@@ -83,13 +83,13 @@ export function CustomerHistory({ id }) {
     <ResourceState state={{ ...state, retry: () => setRevision(n => n+1) }}>{data && <>
       <dl>
         <dt>Recorded orders</dt><dd>{data.order_count}</dd>
-        <dt>Recorded order value</dt><dd>{money(data.recorded_order_value)}</dd>
+        <dt>Recorded order value</dt><dd>{data.order_values_by_currency ? Object.entries(data.order_values_by_currency).map(([currency,value])=>money(value,currency)).join(' / ') || 'No orders' : money(data.recorded_order_value)}</dd>
         <dt>Last order</dt><dd>{data.last_order_at ? new Date(data.last_order_at).toLocaleString() : 'No orders'}</dd>
       </dl>
       <p className="muted">Recorded value includes all order statuses and does not indicate payment.</p>
       <h3>Orders</h3>
       {data.orders.items.length ? <ul>{data.orders.items.map(order => <li key={order.order_id}>
-        #{order.order_id} ? {new Date(order.created_at).toLocaleDateString()} ? {money(order.total)}
+        #{order.order_id} ? {new Date(order.created_at).toLocaleDateString()} ? {money(order.total,order.currency)}
       </li>)}</ul> : <p>No recorded orders.</p>}
       <Pagination page={orderPage} total={data.orders.total} onPage={setOrderPage}/>
       <h3>Invoices</h3>

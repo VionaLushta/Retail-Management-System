@@ -1,4 +1,4 @@
-﻿# Retail Studio release candidate
+# Retail Studio release candidate
 
 The candidate lives on the local branch `release/retail-studio-phase5`, based
 on `a8fbfa8`. It carries the Phase 1–4 BI working changes and the integrated
@@ -66,6 +66,10 @@ erDiagram
     PRODUCTS ||--o{ INVOICE_ITEMS : identifies
     CUSTOMER_ORDERS ||--o| LOGISTICS_SHIPMENTS : dispatches
     LOGISTICS_COURIERS ||--o{ LOGISTICS_SHIPMENTS : transports
+    USERS o|--o{ LOGISTICS_SHIPMENTS : assigned_account
+    CUSTOMER_ORDERS ||--o| OPERATIONAL_INVOICES : issued_on_confirmation
+    OPERATIONAL_INVOICES ||--o{ OPERATIONAL_PAYMENT_EVENTS : records
+    USERS ||--o{ OPERATIONAL_PAYMENT_EVENTS : records_as_admin
     LOGISTICS_COURIERS ||--o{ LOGISTICS_ZONES : covers
     CUSTOMER_ORDERS ||--o{ ORDER_RETURNS : receives
     PRODUCTS ||--o{ ORDER_RETURNS : restocks
@@ -130,3 +134,7 @@ excludes both those order links and WEB invoice references.
   accuracy measurement was performed.
 - Browser screenshots at `local-artifacts/phase5-screenshots/` use isolated
   fixtures. The active database backup, hosted preflight and SMTP remain open.
+
+## Operational release extension
+
+[Operational validation and rollout notes](OPERATIONAL_ORDERS_RELEASE.md) cover the local follow-up to commit `2f13047`. Migration 018 preserves imported invoice rows, honors existing PR #2 operational invoice numbers, and makes the operational ledger the billing write path for both release profiles.

@@ -118,6 +118,7 @@ class CustomerEdit(CustomerInput):
 
 
 class CustomerOrderEntry(BaseModel):
+    currency: str = 'GBP'
     order_id: str
     created_at: datetime
     total: Decimal
@@ -162,6 +163,7 @@ class Page(BaseModel, Generic[T]):
 class CustomerHistory(BaseModel):
     order_count: int
     recorded_order_value: Decimal
+    order_values_by_currency: dict[str,Decimal] | None = None
     last_order_at: datetime | None
     orders: Page[CustomerOrderEntry]
     invoices: Page[CustomerInvoiceEntry]

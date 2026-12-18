@@ -206,15 +206,24 @@ def shipments(status: Status | None = None, page: int = Query(1, ge=1, le=100000
 
 @router.patch('/shipments/{order_id}', dependencies=mutation)
 def update_shipment(order_id: OrderID, payload: ShipmentUpdate, user=Depends(auth.get_current_user)):
+    return move_shipment(order_id,payload,user)
+
+
+def move_shipment(order_id, payload, user, *, assigned=False):
     with account_connection() as db:
         check_installed(db)
         order = db.execute('SELECT status,payment_method FROM public.customer_orders WHERE order_id=%s FOR UPDATE',
                            (order_id,)).fetchone()
-        shipment = db.execute("""
-            SELECT status,collection_status,history FROM public.logistics_shipments WHERE order_id=%s FOR UPDATE
-            """, (order_id,)).fetchone()
+        scope = ' AND assigned_user_id=%s' if assigned else ''
+        args = (order_id,user['user_id']) if assigned else (order_id,)
+        shipment = db.execute('SELECT status,collection_status,history FROM public.logistics_shipments '
+                              'WHERE order_id=%s' + scope + ' FOR UPDATE',args).fetchone()
         if not order or not shipment:
             raise HTTPException(404, 'Shipment not found.')
+        if assigned and payload.status not in ('picked_up','in_transit','out_for_delivery','delivered','failed'):
+            raise HTTPException(403,'This status requires dispatch staff.')
+        if assigned and payload.status=='failed' and not payload.notes:
+            raise HTTPException(422,'Enter the failed delivery reason.')
         current = shipment['status']
         if order['status'] == 'cancelled' or payload.status not in TRANSITIONS[current]:
             raise HTTPException(409, 'Shipment status cannot transition to this value.')

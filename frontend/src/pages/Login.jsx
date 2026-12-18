@@ -8,6 +8,7 @@ import AuthLayout from '../components/AuthLayout';
 const choices = [
   { slug: 'super-admin', role: 'super_admin', icon: ShieldCheck, description: 'Manage team accounts and view business records.' },
   { slug: 'read-only-admin', role: 'supervisor', icon: Eye, description: 'View products, customers and invoices.' },
+  { slug: 'courier', role: 'courier', icon: Truck, description: 'Update your assigned deliveries.' },
   { slug: 'logistics-manager', role: 'logistics_manager', icon: Truck, description: 'Manage couriers, shipments and payment collection.' },
   { slug: 'customer', role: 'customer', icon: ShoppingBag, description: 'Browse the catalog and view your invoices.' },
 ];
