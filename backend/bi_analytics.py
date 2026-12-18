@@ -9,7 +9,7 @@ PURCHASES = """
            l.quantity, l.quantity * l.unit_price AS sales
     FROM public.invoices i JOIN public.invoice_items l USING (invoice_id)
     WHERE i.invoice_date >= %(start)s AND i.invoice_date < %(stop)s
-      AND i.invoice_no NOT LIKE 'C%%' AND i.invoice_no NOT LIKE 'WEB-%%'
+      AND i.invoice_no NOT LIKE 'C%%' AND i.invoice_no NOT LIKE 'WEB-%%' AND i.invoice_no NOT LIKE 'RMS-ORDER-%%'
       AND (to_jsonb(i)->>'order_id') IS NULL AND l.quantity > 0 AND l.unit_price > 0
 """
 PRODUCT = "p.product_id, p.stock_code, coalesce(nullif(p.description,''), p.stock_code) AS product"
@@ -18,7 +18,7 @@ PRODUCT = "p.product_id, p.stock_code, coalesce(nullif(p.description,''), p.stoc
 def window(db, start, end, *, complete_only=True):
     bounds = db.execute("""SELECT min(invoice_date)::date AS first,
         max(invoice_date)::date AS last FROM public.invoices i
-        WHERE invoice_no NOT LIKE 'WEB-%' AND (to_jsonb(i)->>'order_id') IS NULL""").fetchone()
+        WHERE invoice_no NOT LIKE 'WEB-%' AND invoice_no NOT LIKE 'RMS-ORDER-%' AND (to_jsonb(i)->>'order_id') IS NULL""").fetchone()
     if bounds['last'] is None:
         return None
     # The source ends mid-day. Exclude that day from default model evaluation.

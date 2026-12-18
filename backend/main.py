@@ -28,6 +28,8 @@ from .database import DatabaseAccessError, check_database_readiness, read_only_c
 from . import neon_runtime
 from .email_service import configure_notification_logging
 from .config import ConfigurationError
+from .account_database import account_connection
+from . import session_store
 from .observability import observe, configure as configure_http_logging
 from .https_profile import https_origin
 
@@ -38,19 +40,31 @@ logger = logging.getLogger(__name__)
 async def lifespan(application):
     configure_notification_logging()
     configure_http_logging()
-    https_origin()
-    if os.getenv('APP_ENV', 'development') not in ('development', 'local', 'test'):
-        raise RuntimeError('This API supports local single-process development only.')
+    origin = https_origin()
+    environment = os.getenv('APP_ENV', 'development')
+    if environment not in ('development', 'local', 'test', 'production'):
+        raise RuntimeError('Unsupported application environment.')
+    production = environment == 'production'
+    if production and (not origin or os.getenv('DB_ENV') != 'neon_development'):
+        raise RuntimeError('Production requires a canonical HTTPS origin and the protected Neon profile.')
+    if production and not session_store.enabled():
+        raise RuntimeError('Production requires persistent sessions.')
     neon = neon_runtime.required() or os.getenv('DB_ENV') == 'neon_development'
     try:
         if neon:
             try:
                 neon_runtime.activate()
-                with contextmanager(read_only_connection)():
-                    pass
+                with contextmanager(read_only_connection)() as reader:
+                    if production:
+                        check_database_readiness(reader)
+                        verify_payment_runtime(reader, writer=False)
+                if production:
+                    with account_connection() as writer:
+                        verify_payment_runtime(writer, writer=True)
+                        writer.execute('SELECT token_digest FROM public.user_sessions LIMIT 0')
             except Exception as exc:
                 neon_runtime.report_failure('startup_readonly_preflight', exc)
-                raise RuntimeError('Protected Neon local startup rejected.') from None
+                raise RuntimeError('Protected Neon startup rejected.') from None
         yield
     finally:
         if neon:
@@ -62,6 +76,19 @@ async def lifespan(application):
             attempts.clear()
         with rate_lock:
             account_attempts.clear()
+
+
+def verify_payment_runtime(db, *, writer):
+    access = db.execute('''SELECT
+      coalesce(has_function_privilege(current_user,
+        to_regprocedure('public.collect_store_payment(bigint,bigint)'), 'EXECUTE'),false) AS legacy,
+      coalesce(has_function_privilege(current_user,
+        to_regprocedure('public.post_operational_payment(bigint,uuid,text,numeric,text,bigint)'), 'EXECUTE'),false) AS posting,
+      coalesce(has_table_privilege(current_user,
+        to_regclass('public.operational_payment_events'), 'INSERT,UPDATE,DELETE,TRUNCATE'),false) AS direct_write
+    ''').fetchone()
+    if access != dict(legacy=False, posting=writer, direct_write=False):
+        raise RuntimeError('Production payment privileges rejected.')
 
 
 app = FastAPI(title='Retail Management System', version='0.2.0', lifespan=lifespan,
@@ -165,4 +192,4 @@ async def unexpected_error(request: Request, exc: Exception):
 
 if __name__ == '__main__':
     import uvicorn
-    uvicorn.run(app, host='127.0.0.1', port=8000, proxy_headers=False, access_log=False)
+    uvicorn.run(app, host='127.0.0.1', port=8000, proxy_headers=False, access_log=False, workers=1)

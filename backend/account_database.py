@@ -31,6 +31,8 @@ def require_team_grants(db):
 
 
 def account_settings():
+    if os.getenv('APP_ENV') == 'production':
+        return os.environ
     return dotenv_values(CONFIG_PATH, interpolate=False)
 
 

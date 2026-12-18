@@ -38,3 +38,39 @@ class ObservabilityTests(TestCase):
             self.assertIn('Secure',cookie)
             self.assertIn('HttpOnly',cookie)
             self.assertIn('SameSite=strict',cookie)
+
+    def test_production_requires_persistent_sessions_and_both_preflights(self):
+        from contextlib import contextmanager
+        from unittest.mock import Mock, patch
+        from backend import main
+
+        reader, writer = Mock(), Mock()
+
+        @contextmanager
+        def open_writer():
+            yield writer
+
+        def open_reader():
+            yield reader
+
+        environment = {'APP_ENV':'production', 'DB_ENV':'neon_development',
+            'RETAIL_HTTPS_ORIGIN':'https://retail.example.invalid',
+            'RETAIL_PERSISTENT_SESSIONS':'true'}
+        with (patch.dict('os.environ', environment, clear=True),
+                patch.object(main.neon_runtime,'activate'),
+                patch.object(main,'read_only_connection',open_reader),
+                patch.object(main,'account_connection',open_writer),
+                patch.object(main,'verify_payment_runtime') as verified,
+                patch.object(main,'check_database_readiness')):
+            with TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',50000)) as client:
+                self.assertEqual(client.get('/api/live').status_code,200)
+            verified.assert_any_call(reader,writer=False)
+            verified.assert_any_call(writer,writer=True)
+            verified.side_effect = RuntimeError('fixture privilege rejection')
+            with self.assertRaisesRegex(RuntimeError,'Protected Neon startup rejected'):
+                with TestClient(app):
+                    pass
+        with patch.dict('os.environ',{**environment,'RETAIL_PERSISTENT_SESSIONS':'false'},clear=True):
+            with self.assertRaisesRegex(RuntimeError,'requires persistent sessions'):
+                with TestClient(app):
+                    pass

@@ -390,8 +390,14 @@ try {
     }
     if (role === 'logistics_manager') await page.getByRole('button', { name: 'Account menu' }).click();
     const signOut = page.getByRole('button', { name: 'Sign out' });
-    await signOut.click();
-    await page.waitForURL(base + '/login');
+    const [signedOut] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/logout'
+        && response.request().method() === 'POST'),
+      signOut.click(),
+    ]);
+    assert.equal(signedOut.status(), 204);
+    await page.waitForURL(url => url.origin === base && /^\/login(?:\/[^/]+)?$/.test(url.pathname),
+      { waitUntil: 'commit' });
     await page.goto(base + home);
     if (role === 'customer') await page.getByRole('link', { name: /85123A/ }).waitFor();
     else if (role === 'logistics_manager' || role === 'super_admin') {

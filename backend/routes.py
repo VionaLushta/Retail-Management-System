@@ -449,13 +449,13 @@ def customer_history(customer_id: ID, db: DB, order_page: PAGE = 1, invoice_page
         orders = db.execute(f'''SELECT order_id,created_at,total,{currency} AS currency FROM public.customer_orders
             WHERE user_id=%s ORDER BY created_at DESC,order_id DESC LIMIT %s OFFSET %s''',
             (owner['user_id'], page_size, (order_page-1)*page_size)).fetchall()
-    invoice_total = db.execute('SELECT count(*) AS total FROM public.invoices WHERE customer_id=%s AND invoice_no NOT LIKE %s',
-                               (customer_id, 'WEB-%')).fetchone()['total']
+    invoice_total = db.execute('SELECT count(*) AS total FROM public.invoices WHERE customer_id=%s AND invoice_no NOT LIKE %s AND invoice_no NOT LIKE %s',
+                               (customer_id, 'WEB-%', 'RMS-ORDER-%')).fetchone()['total']
     invoices = db.execute('''SELECT invoice_id,invoice_no,invoice_date,
         coalesce((SELECT sum(quantity*unit_price) FROM public.invoice_items
                   WHERE invoice_items.invoice_id=invoices.invoice_id),0) AS total
-        FROM public.invoices WHERE customer_id=%s AND invoice_no NOT LIKE %s ORDER BY invoice_date DESC,invoice_id DESC
-        LIMIT %s OFFSET %s''', (customer_id, 'WEB-%', page_size, (invoice_page-1)*page_size)).fetchall()
+        FROM public.invoices WHERE customer_id=%s AND invoice_no NOT LIKE %s AND invoice_no NOT LIKE %s ORDER BY invoice_date DESC,invoice_id DESC
+        LIMIT %s OFFSET %s''', (customer_id, 'WEB-%', 'RMS-ORDER-%', page_size, (invoice_page-1)*page_size)).fetchall()
     return dict(**summary,
                 orders=dict(items=[dict(row, order_id=str(row['order_id'])) for row in orders],
                             total=summary['order_count'], page=order_page, page_size=page_size),
@@ -486,7 +486,7 @@ def invoices(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None
              user=Depends(require_permission('invoices:read'))):
     conditions = [('invoice_date >= %s', f'{year:04d}-01-01'),
                   ('invoice_date < %s', f'{year + 1:04d}-01-01')] if year else ()
-    conditions = [*conditions,('invoice_no NOT LIKE %s','WEB-%')]
+    conditions = [*conditions,('invoice_no NOT LIKE %s','WEB-%'),('invoice_no NOT LIKE %s','RMS-ORDER-%')]
     if sort == 'total':
         ordering = sql.SQL('coalesce((SELECT sum(quantity*unit_price) FROM public.invoice_items'
                            ' WHERE invoice_items.invoice_id=invoices.invoice_id), 0)')
@@ -509,7 +509,7 @@ def invoices(db: DB, page: PAGE = 1, page_size: SIZE = 20, search: SEARCH = None
             'Read an invoice and historical lines. Requires super_admin, supervisor or payment_admin. '
             'For payment_admin, customer is always null (withheld); customer personal data is not fetched.')
 def invoice(invoice_id: ID, db: DB, user=Depends(require_permission('invoices:read'))):
-    row = db.execute('SELECT invoice_id,invoice_no,invoice_date,customer_id FROM public.invoices WHERE invoice_id=%s AND invoice_no NOT LIKE %s', (invoice_id,'WEB-%')).fetchone()
+    row = db.execute('SELECT invoice_id,invoice_no,invoice_date,customer_id FROM public.invoices WHERE invoice_id=%s AND invoice_no NOT LIKE %s AND invoice_no NOT LIKE %s', (invoice_id,'WEB-%','RMS-ORDER-%')).fetchone()
     if row is None:
         raise HTTPException(404, 'Invoice not found.')
     attach_customers(db, [row], restricted=user['role'] == 'payment_admin')
@@ -530,8 +530,8 @@ def my_invoices(db: DB, user=Depends(require_permission('invoices:read_own')),
     # Identity comes exclusively from the authenticated server-side session.
     # Unknown customer links produce an empty page; no historical links created.
     where = ' WHERE EXISTS (SELECT 1 FROM public.customers c WHERE c.customer_id=i.customer_id AND c.user_id=%s)'
-    where += ' AND i.invoice_no NOT LIKE %s'
-    params = [user['user_id'],'WEB-%']
+    where += ' AND i.invoice_no NOT LIKE %s AND i.invoice_no NOT LIKE %s'
+    params = [user['user_id'],'WEB-%','RMS-ORDER-%']
     if search and search.strip():
         where += " AND i.invoice_no ILIKE %s ESCAPE '!'"
         params.append(pattern(search))

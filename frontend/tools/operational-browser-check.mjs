@@ -16,6 +16,27 @@ try {
   if (dir) await mkdir(dir,{recursive:true});
   const page=await browser.newPage({viewport:{width:1220,height:920}});
   const shot=label=>dir && page.screenshot({path:join(dir,label+'.png')});
+  async function checkAccessibility() {
+    await page.setViewportSize({width:390,height:844});
+    const main=page.getByRole('main');
+    assert.equal(await main.count(),1,'One main landmark');
+    assert.equal(await main.getAttribute('id'),'main-content','Skip link target');
+    const skip=page.getByRole('link',{name:'Skip to content'});
+    await skip.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(new URL(page.url()).hash,'#main-content');
+    const inputs=main.locator('input:not([type=hidden]),select,textarea');
+    for (const input of await inputs.all()) {
+      if (!await input.isVisible()) continue;
+      assert.ok(await input.evaluate(element =>
+        element.labels?.length || element.getAttribute('aria-label') ||
+        element.getAttribute('aria-labelledby')), 'Each visible input has a label');
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      'Page fits a 390px viewport');
+    await page.setViewportSize({width:1220,height:920});
+  }
+
   let role='customer', checkout, status='out_for_delivery', created=0;
   const product={product_id:7,stock_code:'STAGE',description:'Staging item',current_price:'9.99',is_active:true};
   const invoice={invoice_no:'RS-42',total:'12.30',currency:'EUR',outstanding:'12.30',paid:'0',refunded:'0',
@@ -67,6 +88,7 @@ try {
   await page.getByRole('button',{name:'Review EUR total'}).click();
   await page.getByRole('region',{name:'EUR quote'}).getByText(/12\.30/).waitFor();
   assert.equal(created,0);
+  await checkAccessibility();
   await shot('eur-quote');
   await page.getByRole('button',{name:'Place order'}).click();
   await page.getByRole('heading',{name:'Order placed'}).waitFor();
@@ -78,6 +100,7 @@ try {
   await page.getByRole('heading',{name:'Delivery #42'}).waitFor();
   await page.getByLabel('Update status').selectOption('failed');
   await page.getByLabel('Failure reason').fill('Road closure');
+  await checkAccessibility();
   await shot('courier-delivery');
   await page.getByRole('button',{name:'Update delivery'}).click();
   await page.getByText(/failed.*12\.30/).waitFor();
@@ -88,6 +111,7 @@ try {
   await page.getByLabel('Receipt or refund reference').fill('STAGING-TERMINAL');
   await page.getByRole('button',{name:'Record event'}).click();
   await page.getByRole('heading',{name:'paid',exact:true}).waitFor();
+  await checkAccessibility();
   await shot('invoice-payment');
   console.log('PASS: EUR quote and checkout, courier failure reason, invoice payment interface.');
 } finally { await browser?.close(); await server.close(); }

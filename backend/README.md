@@ -44,7 +44,7 @@ Start with [Backend onboarding](../docs/BACKEND_ONBOARDING.md),
 The application is `backend.main:app`. The approved local launcher is
 `python -B -m backend.main`, binding only `127.0.0.1:8000`, with proxy-header
 trust disabled. Swagger is `/docs` and the generated schema is `/openapi.json`.
-`APP_ENV` currently accepts only `development`, `local` or `test`.
+`APP_ENV` also accepts `production` with the protected startup gates described in the [production runbook](../docs/PRODUCTION_BLOCKER_RESOLUTION.md).
 
 For a separately authorized Neon read-only local startup, use
 `python -B -m backend.neon_local`. See [secure local Neon startup](../docs/NEON_LOCAL_STARTUP.md).

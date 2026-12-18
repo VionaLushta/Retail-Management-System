@@ -1,7 +1,7 @@
 -- Operational documents are separate from the imported GBP invoice tables.
 BEGIN;
 SET LOCAL lock_timeout='5s';
-ALTER TABLE public.users DROP CONSTRAINT users_logistics_role_check;
+ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_logistics_role_check;
 ALTER TABLE public.users ADD CONSTRAINT users_release_role_check CHECK
  (role IN ('super_admin','supervisor','payment_admin','logistics_manager','customer','courier'));
 ALTER TABLE public.logistics_shipments ADD COLUMN assigned_user_id bigint REFERENCES public.users(user_id);
@@ -57,23 +57,104 @@ REVOKE ALL ON FUNCTION public.issue_operational_invoice() FROM PUBLIC;
 CREATE TRIGGER issue_operational_invoice AFTER UPDATE OF status ON public.customer_orders
  FOR EACH ROW EXECUTE FUNCTION public.issue_operational_invoice();
 
--- Preserve legacy operational numbers when a PR #2 invoice already exists.
--- Stop issuing a second document through the alternate PR #2 trigger.
-DO $cutover$
+-- Keep both legacy numbering schemes and retire every known competing path.
+-- Serialize source inspection and backfill against legacy accounting writes.
+LOCK TABLE public.invoices, public.payments IN SHARE MODE;
+DROP TRIGGER IF EXISTS sync_store_invoice ON public.customer_orders;
+DROP TRIGGER IF EXISTS issue_invoice_after_order_confirmation ON public.customer_orders;
+DROP FUNCTION IF EXISTS public.collect_store_payment(bigint,bigint);
+
+CREATE TEMP TABLE operational_legacy_invoice ON COMMIT DROP AS
+SELECT i.invoice_id, i.invoice_no, i.invoice_date,
+       substring(i.invoice_no FROM '^(?:WEB-|RMS-ORDER-)([0-9]+)$') AS numbered_order,
+       to_jsonb(i)->>'order_id' AS linked_order,
+       to_jsonb(i)->>'currency' AS currency,
+       to_jsonb(i)->>'payment_status' AS status,
+       to_jsonb(i)->>'collected_by' AS actor
+FROM public.invoices i
+WHERE to_jsonb(i)->>'order_id' IS NOT NULL OR i.invoice_no LIKE 'WEB-%'
+   OR i.invoice_no LIKE 'RMS-ORDER-%';
+
+DO $review$
 BEGIN
- IF EXISTS (SELECT 1 FROM public.invoices i
-            WHERE i.invoice_no LIKE 'WEB-%' AND to_jsonb(i)->>'payment_status'='completed') THEN
-  RAISE EXCEPTION 'Reconcile existing PR #2 collected payments before operational cutover';
+ IF EXISTS (
+   SELECT 1 FROM pg_temp.operational_legacy_invoice i
+   LEFT JOIN public.customer_orders o
+     ON o.order_id::text=coalesce(i.linked_order,i.numbered_order)
+   WHERE o.order_id IS NULL OR i.numbered_order IS NULL
+      OR (i.linked_order IS NOT NULL AND i.numbered_order IS NOT NULL
+          AND i.linked_order<>i.numbered_order)
+      OR (i.currency IS NOT NULL AND i.currency<>o.currency)
+ ) OR EXISTS (
+   SELECT 1 FROM pg_temp.operational_legacy_invoice
+   GROUP BY coalesce(linked_order,numbered_order) HAVING count(*)>1
+ ) THEN
+  RAISE EXCEPTION 'Review legacy invoice links, numbers and currency before cutover';
  END IF;
 END;
-$cutover$;
-DROP TRIGGER IF EXISTS sync_store_invoice ON public.customer_orders;
+$review$;
+
 INSERT INTO public.operational_invoices(order_id,invoice_no,issued_at,currency,total,delivery_fee,items,billing)
-SELECT o.order_id,coalesce(i.invoice_no,'RS-'||o.order_id),o.created_at,o.currency,o.total,o.delivery_fee,o.items,
+SELECT o.order_id,coalesce(i.invoice_no,'RS-'||o.order_id),
+ coalesce(i.invoice_date AT TIME ZONE 'UTC',o.created_at),o.currency,o.total,o.delivery_fee,o.items,
  jsonb_build_object('name',concat_ws(' ',o.recipient_first_name,o.recipient_last_name),
    'address',o.address,'city',o.city,'postal_code',o.postal_code,'country',o.country)
-FROM public.customer_orders o LEFT JOIN public.invoices i ON i.invoice_no='WEB-'||o.order_id
-WHERE o.status IN ('confirmed','processing','shipped','delivered') OR i.invoice_no IS NOT NULL;
+FROM public.customer_orders o LEFT JOIN pg_temp.operational_legacy_invoice i
+ ON o.order_id::text=coalesce(i.linked_order,i.numbered_order)
+WHERE o.status IN ('confirmed','processing','shipped','delivered') OR i.invoice_id IS NOT NULL;
+
+-- Only the migration owner can supply a reviewed source-to-ledger mapping in
+-- its own session. Every source payment needs a row, even when status disagrees.
+CREATE TEMP TABLE IF NOT EXISTS operational_payment_cutover (
+ payment_id bigint PRIMARY KEY,
+ request_id uuid NOT NULL UNIQUE,
+ reference text NOT NULL,
+ actor_id bigint NOT NULL,
+ currency text NOT NULL
+) ON COMMIT DROP;
+
+DO $evidence$
+BEGIN
+ IF EXISTS (
+   SELECT 1 FROM pg_temp.operational_legacy_invoice i
+   WHERE i.status='completed' AND NOT EXISTS (
+     SELECT 1 FROM public.payments p WHERE p.invoice_id=i.invoice_id)
+ ) OR EXISTS (
+   SELECT 1 FROM public.payments p
+   JOIN pg_temp.operational_legacy_invoice i USING(invoice_id)
+   LEFT JOIN pg_temp.operational_payment_cutover e USING(payment_id)
+   JOIN public.customer_orders o ON o.order_id::text=coalesce(i.linked_order,i.numbered_order)
+   WHERE e.payment_id IS NULL OR e.currency IS DISTINCT FROM o.currency
+      OR p.currency::text IS DISTINCT FROM o.currency
+      OR o.status<>'delivered' OR p.amount IS NULL OR p.amount<=0 OR p.amount='NaN'::numeric
+      OR p.paid_at IS NULL OR i.status IN ('pending','cancelled')
+      OR (i.actor IS NOT NULL AND i.actor<>e.actor_id::text)
+      OR (to_jsonb(p)->>'payment_method' IS NOT NULL
+          AND to_jsonb(p)->>'payment_method'<>o.payment_method)
+      OR (to_jsonb(p)->>'payment_status' IS NOT NULL
+          AND to_jsonb(p)->>'payment_status'<>'completed')
+ ) OR EXISTS (
+   SELECT 1 FROM pg_temp.operational_payment_cutover e
+   WHERE NOT EXISTS (
+     SELECT 1 FROM public.payments p JOIN pg_temp.operational_legacy_invoice i USING(invoice_id)
+     WHERE p.payment_id=e.payment_id)
+ ) OR EXISTS (
+   SELECT 1 FROM public.payments p
+   JOIN pg_temp.operational_legacy_invoice i USING(invoice_id)
+   JOIN public.customer_orders o ON o.order_id::text=coalesce(i.linked_order,i.numbered_order)
+   GROUP BY o.order_id,o.total,o.payment_method
+   HAVING sum(p.amount)>o.total OR (o.payment_method='cash' AND sum(p.amount)<>o.total)
+ ) THEN
+  RAISE EXCEPTION 'Unreconciled legacy payment evidence: migration rolled back';
+ END IF;
+END;
+$evidence$;
+
+INSERT INTO public.operational_payment_events(request_id,order_id,kind,amount,method,reference,actor_id,recorded_at)
+SELECT e.request_id,o.order_id,'payment',p.amount,o.payment_method,e.reference,e.actor_id,p.paid_at
+FROM public.payments p JOIN pg_temp.operational_legacy_invoice i USING(invoice_id)
+JOIN pg_temp.operational_payment_cutover e USING(payment_id)
+JOIN public.customer_orders o ON o.order_id::text=coalesce(i.linked_order,i.numbered_order);
 
 CREATE FUNCTION public.post_operational_payment(target bigint,key uuid,event_kind text,value numeric,
  external_reference text,actor bigint) RETURNS void

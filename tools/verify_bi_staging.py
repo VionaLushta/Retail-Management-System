@@ -12,6 +12,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -21,7 +22,7 @@ from psycopg.rows import dict_row
 
 from backend import auth, bi_analytics, bi_live, bi_readiness, inventory_operations, logistics, operations, orders
 from backend.database import get_connection
-from backend.main import app
+from backend.main import app, verify_payment_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 PR = '5dfe7f4a3b98d6d955029522c55bf18bebc7c4a8'
@@ -100,9 +101,18 @@ def run(bin_dir, output, profile, load_orders=0):
                             pg('psql',*args,'-d','neondb','-v','ON_ERROR_STOP=1',input_text=sql)
                             print('PR2',migration,flush=True)
                         continue
-                    pg('psql',*args,'-d','neondb','-v','ON_ERROR_STOP=1','-f',path)
+                    if name.startswith('018_') and profile in ('pr2','rms'):
+                        if profile=='rms':
+                            alternate = subprocess.check_output(['git','show',
+                                'e13f183:database/migrations/011_issue_order_invoices.sql'],cwd=ROOT).decode()
+                            pg('psql',*args,'-d','neondb','-v','ON_ERROR_STOP=1',input_text=alternate)
+                        rehearse_payment_cutover(connect,path,profile)
+                    else:
+                        pg('psql',*args,'-d','neondb','-v','ON_ERROR_STOP=1','-f',path)
                     print('Applied',name,flush=True)
                 exercise(connect,profile,output)
+                if profile=='main':
+                    verify_skipped_cases(connect,pg,args,data,port,secret)
                 if load_orders:
                     measure_load(connect,load_orders)
                     # Use the same explicit class of rights as the DBA script,
@@ -125,7 +135,12 @@ def run(bin_dir, output, profile, load_orders=0):
                                       'SELECT count(*) AS n FROM order_returns',
                                       'SELECT last_value,is_called FROM customer_orders_order_id_seq'):
                             assert source.execute(query).fetchone()==restored.execute(query).fetchone(),query
-                    print(profile,'PASS dedicated backup login, restored order/invoice/return counts and sequence state',flush=True)
+                        for query in (
+                            'SELECT * FROM operational_invoices ORDER BY order_id',
+                            'SELECT * FROM operational_payment_events ORDER BY request_id',
+                        ):
+                            assert source.execute(query).fetchall()==restored.execute(query).fetchall(),query
+                    print(profile,'PASS dedicated backup login, restored ledger, invoices, returns and sequence state',flush=True)
             finally:
                 if server.poll() is None:
                     try:
@@ -134,6 +149,131 @@ def run(bin_dir, output, profile, load_orders=0):
                         if server.poll() is None:
                             server.terminate()
                             server.wait(timeout=10)
+
+
+def verify_skipped_cases(connect, pg, args, data, port, secret):
+    from backend.test_bootstrap import BootstrapLabTests
+    from backend.test_schema_mapping import SchemaMappingTests
+    from backend import test_schema_mapping
+
+    with connect() as db:
+        product = db.execute("""INSERT INTO products(stock_code,description,unit_price)
+            VALUES ('SYNTHETIC-INVOICE','Isolated invoice verification',15.75) RETURNING product_id""").fetchone()
+        invoice = db.execute("""INSERT INTO invoices(invoice_no,invoice_date)
+            VALUES ('CODEX-E2E-CATALOG-INVOICE-001','2010-01-01') RETURNING invoice_id""").fetchone()
+        db.execute('INSERT INTO invoice_items(invoice_id,product_id,quantity,unit_price) VALUES (%s,%s,2,12.50)',
+                   (invoice['invoice_id'],product['product_id']))
+
+    def reader():
+        with connect() as db:
+            db.execute('SET TRANSACTION READ ONLY')
+            db.execute('SET LOCAL ROLE retail_api_readonly')
+            yield db
+
+    name = 'test_synthetic_invoice_preserves_catalog_independent_prices_and_role_boundaries'
+    with patch.object(test_schema_mapping,'read_only_connection',reader), patch.dict(app.dependency_overrides,{get_connection:reader}):
+        result = unittest.TextTestRunner(verbosity=2).run(SchemaMappingTests(name))
+    assert result.wasSuccessful() and not result.skipped
+
+    database = 'retail_management_db'
+    runtime = 'retail_api_readonly'
+    bootstrap = 'retail_admin_bootstrap'
+    with connect('postgres') as db:
+        db.autocommit=True
+        db.execute('CREATE DATABASE retail_management_db')
+        db.execute('CREATE ROLE retail_admin_bootstrap LOGIN NOINHERIT')
+        for role in (runtime,bootstrap):
+            db.execute(psycopg.sql.SQL('ALTER ROLE {} LOGIN PASSWORD {}').format(
+                psycopg.sql.Identifier(role),psycopg.sql.Literal(secret)))
+    pg('psql',*args,'-d',database,'-v','ON_ERROR_STOP=1','-f',ROOT/'database/schema.sql')
+    pg('psql',*args,'-d',database,'-v','ON_ERROR_STOP=1','-f',
+       ROOT/'database/migrations/001_account_security.sql')
+    with connect(database) as db:
+        db.execute('REVOKE CREATE,TEMP ON DATABASE retail_management_db FROM PUBLIC')
+        db.execute('REVOKE CREATE ON SCHEMA public FROM PUBLIC')
+        db.execute('GRANT SELECT ON users TO retail_admin_bootstrap')
+        db.execute('GRANT INSERT(first_name,last_name,email,password_hash,role,is_active) ON users TO retail_admin_bootstrap')
+        db.execute('GRANT SELECT ON users,customers,products,invoices,invoice_items TO retail_api_readonly')
+    kwargs = dict(host='127.0.0.1',port=port,dbname=database,password=secret,sslmode='disable')
+    lab = dict(directory=data,admin=dict(kwargs,user='bi_owner'),runtime=dict(kwargs,user=runtime),
+               bootstrap=dict(kwargs,user=bootstrap),application_password=secrets.token_hex(24))
+    environment = dict(APP_ENV='test',DB_ENV='local',PGHOST='127.0.0.1',PGPORT=str(port),
+        PGDATABASE=database,PGSSLMODE='disable',API_PGUSER=runtime,API_PGPASSWORD=secret,
+        RETAIL_PERSISTENT_SESSIONS='false')
+    with patch.object(BootstrapLabTests,'lab',lab), patch.dict(os.environ,environment,clear=True):
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(BootstrapLabTests)
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+    assert result.wasSuccessful() and not result.skipped
+
+
+def rehearse_payment_cutover(connect, path, profile):
+    migration = path.read_text(encoding='utf-8')
+    evidence_key = uuid4()
+    with connect() as db:
+        actor = db.execute("""INSERT INTO users(first_name,last_name,email,password_hash,role)
+            VALUES ('Legacy','Reviewer','legacy-reviewer@example.invalid','fixture','super_admin')
+            RETURNING user_id""").fetchone()['user_id']
+        buyer = db.execute("""INSERT INTO users(first_name,last_name,email,password_hash,role)
+            VALUES ('Legacy','Buyer','legacy-buyer@example.invalid','fixture','customer')
+            RETURNING user_id""").fetchone()['user_id']
+        product = db.execute("SELECT product_id FROM products WHERE stock_code='BI-QA'").fetchone()['product_id']
+        db.execute('UPDATE products SET stock_quantity=5,is_active=true WHERE product_id=%s',(product,))
+        order = db.execute("""INSERT INTO customer_orders(user_id,request_id,request_hash,address,city,
+            postal_code,country,phone,payment_method,items,total,created_at)
+            VALUES (%s,%s,'fixture','Fixture','Prishtina','10000','Kosovo','12345','card',%s::jsonb,10,'2001-01-01')
+            RETURNING order_id""",(buyer,uuid4(),json.dumps([dict(product_id=product,stock_code='BI-QA',
+                description='Fixture',unit_price='10.00',quantity=1)]))).fetchone()['order_id']
+        for status in ('confirmed','processing','shipped','delivered'):
+            db.execute('UPDATE customer_orders SET status=%s WHERE order_id=%s',(status,order))
+        if profile=='pr2':
+            db.execute('SELECT collect_store_payment(%s,%s)',(order,actor))
+        else:
+            db.execute("""INSERT INTO payments(invoice_id,amount,payment_method,payment_status,paid_at)
+                SELECT invoice_id,10,'card','completed','2001-01-02' FROM invoices WHERE order_id=%s""",(order,))
+        source = db.execute("""SELECT p.payment_id,p.paid_at,i.invoice_no FROM payments p
+            JOIN invoices i USING(invoice_id) WHERE i.order_id=%s""",(order,)).fetchone()
+    with connect() as db:
+        db.autocommit=True
+        try:
+            db.execute(migration,prepare=False)
+            raise AssertionError('Unreviewed payment passed the cutover.')
+        except psycopg.errors.RaiseException as exc:
+            assert 'Unreconciled' in str(exc),exc
+            db.execute('ROLLBACK')
+        assert db.execute("SELECT to_regclass('operational_invoices') AS t").fetchone()['t'] is None
+        db.execute("""CREATE TEMP TABLE operational_payment_cutover(payment_id bigint PRIMARY KEY,
+           request_id uuid NOT NULL UNIQUE,reference text NOT NULL,actor_id bigint NOT NULL,currency text NOT NULL)
+           ON COMMIT PRESERVE ROWS""")
+        db.execute("INSERT INTO pg_temp.operational_payment_cutover VALUES (%s,%s,'reviewed-fixture',%s,'GBP')",
+                   (source['payment_id'],evidence_key,actor))
+        db.execute(migration,prepare=False)
+        row = db.execute("""SELECT i.invoice_no,e.recorded_at,e.amount FROM operational_invoices i
+            JOIN operational_payment_events e USING(order_id) WHERE e.request_id=%s""",(evidence_key,)).fetchone()
+        assert row==dict(invoice_no=source['invoice_no'],recorded_at=source['paid_at'],amount=10),row
+        assert db.execute('SELECT count(*) AS n FROM payments WHERE payment_id=%s',(source['payment_id'],)).fetchone()['n']==1
+        for role,writer in (('retail_api_readonly',False),('retail_account_writer',True)):
+            with db.transaction():
+                db.execute('SET LOCAL ROLE '+role)
+                verify_payment_runtime(db,writer=writer)
+                if writer:
+                    try:
+                        with db.transaction():
+                            db.execute("SELECT post_operational_payment(%s,%s,'payment',10,'dup',%s)",
+                                       (order,uuid4(),actor))
+                    except psycopg.errors.CheckViolation:
+                        pass
+                    else:
+                        raise AssertionError('Legacy payment was posted again.')
+                else:
+                    try:
+                        with db.transaction():
+                            db.execute("SELECT post_operational_payment(%s,%s,'refund',1,'denied',%s)",
+                                       (order,uuid4(),actor))
+                    except psycopg.errors.InsufficientPrivilege:
+                        pass
+                    else:
+                        raise AssertionError('Read-only role posted a refund.')
+    print(profile,'PASS legacy receipt preserved, unreviewed migration rolled back, effective grants and duplicate denial',flush=True)
 
 
 def exercise(connect,profile,output):
@@ -403,7 +543,7 @@ def measure_load(connect, count):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--postgres-bin',type=Path,required=True)
-    parser.add_argument('--profile',choices=('main','pr2'),required=True)
+    parser.add_argument('--profile',choices=('main','pr2','rms'),required=True)
     parser.add_argument('--load-orders',type=int,choices=(0,50000),default=0)
     args=parser.parse_args()
     output=(ROOT/'local-artifacts/bi-phase3').resolve()

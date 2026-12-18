@@ -8,7 +8,7 @@ from psycopg.rows import dict_row
 from .config import database_config
 from . import neon_runtime
 
-if not neon_runtime.required() and os.getenv('DB_ENV', 'local') != 'neon_development':
+if os.getenv('APP_ENV') != 'production' and not neon_runtime.required() and os.getenv('DB_ENV', 'local') != 'neon_development':
     load_dotenv(Path(__file__).resolve().parents[1] / '.env', override=False)
 
 
