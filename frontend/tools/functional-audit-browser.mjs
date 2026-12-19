@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -67,9 +68,111 @@ try {
       assert.ok(fits, name + ' viewport overflow on ' + path);
       evidence.push({ role: name, path, width: page.viewportSize().width, heading: title.toString(), viewportFits: fits, controls });
     }
-    return { context, page, get, post, login, visit };
+    const change = (method,path,data) => context.request.fetch(origin+path,{method,headers:{Origin:origin},data});
+    return { context, page, get, post, change, login, visit };
   }
 
+  async function verifyLifecycle(admin,buyer,courier,product) {
+    // Create a real order through the customer API and keep all three browser contexts independent.
+    const fresh=await buyer.post('/api/my/orders',{request_id:randomUUID(),address:'Lifecycle fixture street',
+      city:'Prishtinë',postal_code:'10000',country:'Kosovo',phone:'+383 44 123456',payment_method:'cash',
+      items:[{product_id:product.product_id,quantity:1,unit_price:String(product.current_price)}]});
+    assert.equal(fresh.status(),201,await fresh.text());
+    const lifecycle=(await fresh.json()).order_id;
+    const orderPath='/api/orders/'+lifecycle+'/lifecycle';
+    await buyer.visit('/store/orders/'+lifecycle,'Order #'+lifecycle);
+    await buyer.page.getByText('Current shipment status: pending',{exact:true}).waitFor();
+    const status=await admin.change('PATCH','/api/staff/orders/'+lifecycle+'/status',{status:'confirmed'});
+    assert.equal(status.status(),200,await status.text());
+    await buyer.page.getByText('Current shipment status: confirmed',{exact:true}).waitFor();
+    const companies=(await (await admin.get('/api/logistics/couriers')).json());
+    const company=companies.couriers.find(item=>item.name==='Staging Courier');
+    assert.ok(company,JSON.stringify(companies));
+    const shipment='/api/logistics/shipments/'+lifecycle;
+    const registered=await admin.post(shipment,{courier_id:Number(company.courier_id)});
+    assert.equal(registered.status(),201,await registered.text());
+    const ready=await admin.change('PATCH',shipment,{status:'ready'});
+    assert.equal(ready.status(),200,await ready.text());
+    const identity=await (await courier.get('/api/auth/me')).json();
+    const assignment=await admin.change('PUT','/api/staff/deliveries/'+lifecycle+'/courier',{user_id:Number(identity.user_id)});
+    assert.equal(assignment.status(),200,await assignment.text());
+    await courier.visit('/courier','My deliveries');
+    await courier.page.getByRole('heading',{name:'Delivery #'+lifecycle}).waitFor();
+    await admin.visit('/app/orders','Orders');
+    await admin.page.getByRole('link',{name:'Order #'+lifecycle}).waitFor();
+    const delivery='/api/courier/deliveries/'+lifecycle;
+    for (const [status,fields] of [
+      ['accepted',{}],['picked_up',{}],['in_transit',{}],['failed',{notes:'Private isolated failure note'}],
+      ['rescheduled',{notes:'Private isolated reschedule note',scheduled_for:new Date(Date.now()+86400000).toISOString()}],
+    ]) {
+      const changed=await courier.change('PATCH',delivery,{status,...fields});
+      assert.equal(changed.status(),200,await changed.text());
+    }
+    await buyer.page.getByText('Current shipment status: rescheduled',{exact:true}).waitFor();
+    await admin.page.getByRole('row').filter({hasText:'Order #'+lifecycle}).getByText('rescheduled',{exact:true}).waitFor();
+    await courier.page.getByRole('heading',{name:'Delivery #'+lifecycle}).locator('..').locator('p').filter({hasText:/^rescheduled/}).waitFor();
+    const customerHistory=await (await buyer.get(orderPath)).json();
+    assert.equal(customerHistory.shipment_status,'rescheduled');
+    assert.ok(!JSON.stringify(customerHistory).includes('Private isolated'));
+    const staffHistory=await (await admin.get(orderPath)).json();
+    assert.ok(staffHistory.shipment_history.some(event=>event.previous_status==='failed'));
+    const csv=await admin.get('/api/staff/order-lifecycle?stage=rescheduled&search='+lifecycle+'&export=csv');
+    assert.equal(csv.status(),200);
+    assert.match(await csv.text(),/rescheduled/);
+    await admin.page.screenshot({path:join(output,'lifecycle-super-admin.png'),fullPage:true});
+    await courier.page.screenshot({path:join(output,'lifecycle-courier.png'),fullPage:true});
+    await buyer.page.screenshot({path:join(output,'lifecycle-customer.png'),fullPage:true});
+    for (const [status,fields] of [['out_for_delivery',{}],['delivered',{collection:'collected'}]]) {
+      const changed=await courier.change('PATCH',delivery,{status,...fields});
+      assert.equal(changed.status(),200,await changed.text());
+    }
+    await buyer.page.getByText('Current shipment status: delivered',{exact:true}).waitFor();
+    await admin.page.getByRole('row').filter({hasText:'Order #'+lifecycle}).getByText('delivered',{exact:true}).waitFor();
+    await courier.page.getByRole('heading',{name:'Delivery #'+lifecycle}).locator('..').locator('p').filter({hasText:/^delivered/}).waitFor();
+    await buyer.page.reload();
+    await buyer.page.getByText('Current shipment status: delivered',{exact:true}).waitFor();
+    for (const session of [[buyer,'customer','Customer'],[courier,'courier','Courier'],[admin,'super-admin','Super Admin']]) {
+      const [workspace,slug,title]=session;
+      assert.equal((await workspace.post('/api/auth/logout',{})).status(),204);
+      await workspace.login(slug,title);
+    }
+    assert.equal((await (await buyer.get(orderPath)).json()).status,'delivered');
+    assert.equal((await (await admin.get(orderPath)).json()).status,'delivered');
+    assert.equal((await (await courier.get('/api/courier/deliveries?order_id='+lifecycle)).json()).items[0].status,'delivered');
+
+    const amount=(await (await admin.get(orderPath)).json()).total;
+    const paymentEndpoint='/api/operational-invoices/'+lifecycle+'/payments';
+    const payment={request_id:randomUUID(),kind:'payment',amount:String(amount),reference:'lifecycle-browser-cash'};
+    for (const attempt of [payment,payment]) {
+      const response=await admin.post(paymentEndpoint,attempt);
+      assert.equal(response.status(),200,await response.text());
+      assert.equal((await response.json()).payments.length,1);
+    }
+    const refund=await admin.post(paymentEndpoint,{request_id:randomUUID(),kind:'refund',amount:'1.00',reference:'lifecycle-browser-refund'});
+    assert.equal(refund.status(),200,await refund.text());
+    const returned=await admin.post('/api/staff/orders/'+lifecycle+'/returns',
+      {request_id:randomUUID(),product_id:Number(product.product_id),quantity:1,restock:true});
+    assert.equal(returned.status(),200,await returned.text());
+    const updated=await (await buyer.get(orderPath)).json();
+    assert.equal(updated.payment_status,'partially_refunded');
+    assert.equal(updated.returns.length,1);
+
+    evidence.push({role:'staff, courier, buyer',check:'same order synchronized without reload, private notes protected, persisted after three sign-ins'});
+
+  }
+
+  if (process.env.RETAIL_LIFECYCLE_ONLY === '1') {
+    const admin=await workspace('staff');
+    const buyer=await workspace('buyer',true);
+    const courier=await workspace('courier',true);
+    await admin.login('super-admin','Super Admin');
+    await buyer.login('customer','Customer');
+    await courier.login('courier','Courier');
+    const catalog=await (await buyer.get('/api/catalog/products?search=BI-QA')).json();
+    await verifyLifecycle(admin,buyer,courier,catalog.items[0]);
+    assert.deepEqual(errors,[]);
+    console.log('PASS: synchronized order lifecycle in three independent authenticated browser sessions');
+  } else {
   const admin = await workspace('staff');
   await admin.login('super-admin', 'Super Admin');
   for (const [path, title] of [
@@ -195,6 +298,8 @@ try {
     await courier.visit(path,title);
   assert.equal((await courier.get('/api/operational-invoices')).status(),403);
 
+  await verifyLifecycle(admin,buyer,courier,items.items[0]);
+
   const logistics = await workspace('logistics',true);
   await logistics.login('logistics-manager','Logistics Manager');
   for (const [path,title] of [
@@ -221,8 +326,9 @@ try {
   evidence.push({role:'logistics',check:'page search, password change and old session denial' });
   assert.deepEqual(errors,[]);
   console.log('PASS:', evidence.length, 'route and control checks on six authenticated workspaces');
+  }
 } finally {
-  await writeFile(join(output,'browser-evidence.json'),JSON.stringify({evidence,errors,requestFailures},null,2)+'\n');
+  await writeFile(join(output,process.env.RETAIL_LIFECYCLE_ONLY === '1'?'lifecycle-browser-evidence.json':'browser-evidence.json'),JSON.stringify({evidence,errors,requestFailures},null,2)+'\n');
   await browser?.close();
   await vite.close();
 }

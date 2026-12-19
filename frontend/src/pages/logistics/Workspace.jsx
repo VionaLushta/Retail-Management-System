@@ -60,7 +60,11 @@ export default function LogisticsSection({ section }) {
     const options = paginated ? { page } : {};
     if (status) options.status = status;
     setState(previous => ({ ...previous, loading: true, error: '' }));
-    Promise.all([
+    let pending=false;
+    const load=()=>{
+      if (pending) return;
+      pending=true;
+      Promise.all([
       api.logisticsList(resource, options, controller.signal),
       section === 'payments' ? api.logisticsList('overview', {}, controller.signal).catch(() => null) : null,
       section === 'map' ? api.logisticsList('couriers', {}, controller.signal).catch(() => null) : null,
@@ -69,8 +73,11 @@ export default function LogisticsSection({ section }) {
     }).catch(failure => {
       if (!controller.signal.aborted) setState({ error: failure.status === 503
         ? 'The logistics service is unavailable. Try again or ask your administrator to verify the logistics database.' : failure.message });
-    });
-    return () => controller.abort();
+      }).finally(()=>{pending=false;});
+    };
+    load();
+    const timer=paginated ? setInterval(load,10000) : null;
+    return () => {controller.abort();clearInterval(timer);};
   }, [api, page, paginated, resource, revision, section, status]);
 
   useEffect(() => {

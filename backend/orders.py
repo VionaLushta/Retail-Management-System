@@ -139,6 +139,12 @@ class OrderDetail(OrderSummary):
 class StatusChange(BaseModel):
     model_config = ConfigDict(extra='forbid')
     status: OrderStatus
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ''
+
+
+def order_actor(db, actor, reason=''):
+    db.execute("SELECT set_config('retail.order_actor',%s,true),set_config('retail.order_reason',%s,true)",
+               (str(actor['user_id']),reason))
 
 
 SUMMARY_COLUMNS = 'order_id, user_id, total, status, created_at'
@@ -213,7 +219,7 @@ def staff_order(order_id: OrderID):
 
 
 @staff_router.patch('/{order_id}/status', response_model=OrderSummary, dependencies=[Depends(auth.same_origin)])
-def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTasks):
+def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTasks, actor=Depends(auth.get_current_user)):
     with account_connection() as db:
         columns = SUMMARY_COLUMNS + order_currency_columns(db)
         row = db.execute('SELECT ' + columns +
@@ -224,6 +230,9 @@ def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTas
             return row
         if payload.status not in TRANSITIONS[row['status']]:
             raise HTTPException(409, 'Order status cannot transition to this value.')
+        if payload.status in ('shipped','delivered'):
+            raise HTTPException(409,'Update the assigned shipment to advance this order.')
+        order_actor(db,actor,payload.reason)
         updated = db.execute('UPDATE public.customer_orders SET status=%s WHERE order_id=%s RETURNING ' +
                              columns, (payload.status, order_id)).fetchone()
         publish_order_event(db, order_id, payload.status)
@@ -408,10 +417,12 @@ def record_return(order_id: OrderID, payload: RecordReturn, actor=Depends(auth.g
 
     try:
         with account_connection() as db:
-            return db.execute("""SELECT public.record_order_return(%s,%s,%s,%s,%s,%s)
+            recorded = db.execute("""SELECT public.record_order_return(%s,%s,%s,%s,%s,%s)
                                  AS received_at""",
                               (order_id,payload.request_id,payload.product_id,payload.quantity,
                                payload.restock,actor['user_id'])).fetchone()
+            publish_order_event(db,order_id,'return_recorded',sequence=payload.request_id)
+            return recorded
     except CheckViolation as exc:
         raise HTTPException(409, 'Return exceeds delivered units, or the request conflicts.') from exc
     except UndefinedFunction as exc:

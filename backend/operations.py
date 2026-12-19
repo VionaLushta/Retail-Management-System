@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from . import auth, eur_checkout
 from .account_database import account_connection
+from .communication import notify, publish_order_event
 from .logistics import ShipmentUpdate, audit_event, move_shipment
 from .orders import CUSTOMER, OrderID, QuoteRequest
 
@@ -78,7 +79,7 @@ def couriers():
 def assign(order_id: OrderID, payload: Assignment, actor=Depends(auth.get_current_user)):
     with account_connection() as db:
         order=db.execute('SELECT status FROM public.customer_orders WHERE order_id=%s FOR UPDATE',(order_id,)).fetchone()
-        shipment=db.execute('SELECT status,assigned_user_id FROM public.logistics_shipments WHERE order_id=%s FOR UPDATE',
+        shipment=db.execute('SELECT status,assigned_user_id,jsonb_array_length(history) AS event_count FROM public.logistics_shipments WHERE order_id=%s FOR UPDATE',
                             (order_id,)).fetchone()
         if not order or not shipment:
             raise HTTPException(404,'Shipment not found.')
@@ -89,25 +90,45 @@ def assign(order_id: OrderID, payload: Assignment, actor=Depends(auth.get_curren
         """,(payload.user_id,)).fetchone():
             raise HTTPException(409,'Select an active courier.')
         if shipment['assigned_user_id'] != payload.user_id:
+            if shipment['status'] not in ('registered','ready','accepted','failed','rescheduled'):
+                raise HTTPException(409,'Only dispatchable or interrupted deliveries can be reassigned.')
             event=audit_event(actor,shipment['status'])
             event.update(event='courier_assignment',previous_user_id=shipment['assigned_user_id'],
-                         assigned_user_id=payload.user_id)
-            db.execute("""UPDATE public.logistics_shipments SET assigned_user_id=%s,
+                         assigned_user_id=payload.user_id,previous_status=shipment['status'])
+            if shipment['status']=='accepted':
+                event['status']='ready'
+            db.execute("""UPDATE public.logistics_shipments SET assigned_user_id=%s,status=CASE WHEN status='accepted' THEN 'ready' ELSE status END,
                 history=history||%s WHERE order_id=%s""",(payload.user_id,Jsonb([event]),order_id))
+            if payload.user_id is not None:
+                key = f"assignment:{order_id}:{shipment['event_count']}"
+                notify(db,payload.user_id,key,'delivery','A delivery was assigned to you',order=order_id)
+                publish_order_event(db,order_id,'assigned',sequence=shipment['event_count'])
     return {'assigned_user_id':str(payload.user_id) if payload.user_id is not None else None}
 
 
 @router.get('/courier/deliveries',dependencies=[COURIER])
 def deliveries(before: Annotated[int | None, Query(gt=0,le=9223372036854775807)]=None,
                order_id: Annotated[int | None, Query(gt=0,le=9223372036854775807)]=None,
-               user=Depends(auth.get_current_user)):
+               user=Depends(auth.get_current_user),
+               stage: Literal['assigned','accepted','ready','picked_up','active','delivered','failed',
+                              'rescheduled','returned','cash','cancelled'] | None = None):
+    stages = {'assigned':['registered','ready'], 'active':['in_transit','out_for_delivery']}
+    selected = stages.get(stage,[stage]) if stage not in (None,'cash','cancelled') else None
     with account_connection() as db:
         items=db.execute("""SELECT o.order_id::text, s.status,s.history,s.collection_status,s.collected_at,
-            o.address,o.city,o.postal_code,o.phone,o.total,o.currency,o.payment_method
+            o.address,o.city,o.postal_code,o.phone,o.total,o.currency,o.payment_method,o.status AS order_status,
+            s.estimated_delivery_at,coalesce((SELECT sum(e.amount) FROM public.operational_payment_events e
+              WHERE e.order_id=o.order_id AND e.kind='payment' AND e.method='cash'),0) AS cash_reconciled,
+            (SELECT coalesce(jsonb_agg(jsonb_build_object('amount',e.amount::text,'recorded_at',e.recorded_at)
+                ORDER BY e.recorded_at,e.request_id),'[]'::jsonb) FROM public.operational_payment_events e
+              WHERE e.order_id=o.order_id AND e.kind='payment' AND e.method='cash') AS cash_history
             FROM public.logistics_shipments s JOIN public.customer_orders o USING(order_id)
             WHERE s.assigned_user_id=%s AND (%s::bigint IS NULL OR o.order_id<%s)
               AND (%s::bigint IS NULL OR o.order_id=%s)
-            ORDER BY o.order_id DESC LIMIT 51""",(user['user_id'],before,before,order_id,order_id)).fetchall()
+              AND (%s::text[] IS NULL OR (s.status=ANY(%s) AND o.status<>'cancelled'))
+              AND (%s IS DISTINCT FROM 'cash' OR s.collection_status='collected')
+              AND (%s IS DISTINCT FROM 'cancelled' OR o.status='cancelled')
+            ORDER BY o.order_id DESC LIMIT 51""",(user['user_id'],before,before,order_id,order_id,selected,selected,stage,stage)).fetchall()
     return {'items':items[:50],'next':items[49]['order_id'] if len(items)>50 else None}
 
 
@@ -174,6 +195,8 @@ def post_payment(order_id: OrderID,payload: FinancialEvent,actor=Depends(auth.ge
         with account_connection() as db:
             db.execute('SELECT public.post_operational_payment(%s,%s,%s,%s,%s,%s)',
                        (order_id,payload.request_id,payload.kind,payload.amount,payload.reference,actor['user_id']))
+            if payload.kind=='refund':
+                publish_order_event(db,order_id,'refund_recorded',sequence=payload.request_id)
             return invoice_data(db,order_id,actor,include_private=True)
     except (CheckViolation,UniqueViolation) as exc:
         raise HTTPException(409,'Duplicate reference, missing collection evidence, or amount exceeds the eligible balance.') from exc

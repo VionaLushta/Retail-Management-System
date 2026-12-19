@@ -279,13 +279,14 @@ class OrderTests(TestCase):
         tasks.add_task.side_effect = lambda *args: events.append('email')
         self.db.execute.side_effect = [
             Mock(fetchone=lambda: row),
+            Mock(),
             Mock(fetchone=lambda: updated),
             Mock(fetchone=lambda: {'email': 'customer@example.test'}),
             Mock(fetchone=lambda: updated),
         ]
         payload = orders.StatusChange(status='cancelled')
         with patch.object(orders, 'account_connection', connection), patch.object(orders,'kosovo_columns',return_value=False):
-            self.assertEqual(orders.update_status(9, payload, tasks), updated)
-            self.assertEqual(orders.update_status(9, payload, tasks), updated)
+            self.assertEqual(orders.update_status(9, payload, tasks, {'user_id': 7}), updated)
+            self.assertEqual(orders.update_status(9, payload, tasks, {'user_id': 7}), updated)
         self.assertEqual(events, ['commit', 'email', 'commit'])
         tasks.add_task.assert_called_once_with(orders.send_order_status, 'customer@example.test', 9, 'cancelled')

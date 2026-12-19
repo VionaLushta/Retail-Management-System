@@ -84,7 +84,7 @@ export function NotificationSettings() {
 }
 
 const stages = [['pending','Order placed'], ['confirmed','Confirmed'], ['processing','Processing'],
-  ['shipped','Shipped'], ['delivered','Delivered']];
+  ['ready','Ready for Dispatch'], ['picked_up','Handed to Courier'], ['out_for_delivery','Out for Delivery'], ['delivered','Delivered']];
 const showDate = value => new Date(value).toLocaleString();
 
 export function OrderTracking({ id, estimateEditable = false }) {
@@ -109,20 +109,30 @@ export function OrderTracking({ id, estimateEditable = false }) {
   },[api,id,demo]);
   if (demo || !api.orderTracking) return null;
   const tracking=result?.data;
-  const current=stages.findIndex(([key]) => key===tracking?.status);
+  const currentStatus=tracking?.status==='cancelled'?'cancelled':tracking?.shipment_status || tracking?.status;
+  const currentKey={registered:'processing',accepted:'ready',in_transit:'picked_up',shipped:'picked_up'}[currentStatus] || currentStatus;
+  const current=stages.findIndex(([key])=>key===currentKey);
+  const exception={cancelled:'Order cancelled',failed:'Delivery attempt failed',rescheduled:'Delivery rescheduled',returned:'Shipment returned'}[currentStatus];
+  const shipmentStageDates=tracking?.shipment_stages || {};
+  const latestKnown=Math.max(current,...stages.map(([key],index)=>
+    tracking?.tracking_stages?.[key] || shipmentStageDates[key] ? index : -1));
   return <section className="panel delivery-tracking">
     <h2>Delivery tracking</h2>
     {!result && <p role="status">Loading tracking...</p>}
     {result?.error && <p role="alert">{result.error}</p>}
     {tracking && <>
       <ol className="tracking-steps">{stages.map(([key,name],index) => {
-        const time=key==='pending' ? tracking.created_at : tracking.tracking_stages?.[key];
-        const reached=index===0 || Boolean(time) || index<=current;
+        const time=key==='pending' ? tracking.created_at : tracking.tracking_stages?.[key] || shipmentStageDates[key] ||
+          (key==='picked_up' && tracking.tracking_stages?.shipped) || null;
+        const reached=index===0 || Boolean(time) || index<=latestKnown;
         return <li key={key} data-reached={reached} aria-current={index===current?'step':undefined}>
           {reached ? <Check size={17} aria-hidden="true"/> : <span className="tracking-dot"/>}
           <div><strong>{name}</strong>{time && <time dateTime={time}>{showDate(time)}</time>}</div>
         </li>;
-      })}</ol>
+      })}{exception && <li data-reached="true" aria-current="step"><span className="tracking-dot"/><div><strong>{exception}</strong>
+        {(shipmentStageDates[currentStatus] || tracking.tracking_stages?.[currentStatus]) &&
+          <time>{showDate(shipmentStageDates[currentStatus] || tracking.tracking_stages[currentStatus])}</time>}
+      </div></li>}</ol>
       <p>Current shipment status: {(tracking.shipment_status || tracking.status).replaceAll('_',' ')}{tracking.status==='cancelled' && ' (order cancelled)'}</p>
       {tracking.estimated_delivery_at && <p>Estimated delivery: <time dateTime={tracking.estimated_delivery_at}>{showDate(tracking.estimated_delivery_at)}</time></p>}
       {tracking.location && <p><MapPin size={16} aria-hidden="true"/> Latest approximate position:{' '}

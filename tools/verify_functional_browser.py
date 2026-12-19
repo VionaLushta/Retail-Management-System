@@ -1,9 +1,11 @@
 """Authenticated browser audit over the complete disposable release schema."""
 from contextlib import ExitStack, contextmanager
+import os
 import secrets
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from backend import accounts, auth, communication, customer_experience, finance, inventory_operations, logistics, operations, orders, product_pricing, routes, session_store
+from backend import accounts, auth, communication, customer_experience, finance, inventory_operations, logistics, operations, order_lifecycle, orders, product_pricing, routes, session_store
 from backend.database import get_connection
 from backend import main
 from backend.main import app
@@ -48,13 +50,18 @@ def verify(connect, root):
         stack.enter_context(patch.dict(app.dependency_overrides,{get_connection:reader}))
         stack.enter_context(patch.object(auth,'get_connection',reader))
         stack.enter_context(patch.object(main,'read_only_connection',reader))
-        for module in (accounts, communication, customer_experience, finance, inventory_operations, logistics, operations, orders,
+        for module in (accounts, communication, customer_experience, finance, inventory_operations, logistics, operations, order_lifecycle, orders,
                        product_pricing, routes, session_store):
             if hasattr(module, 'account_connection'):
                 stack.enter_context(patch.object(module,'account_connection',writer))
         stack.enter_context(patch.object(accounts,'notify_reset_link',side_effect=capture_reset))
         stack.enter_context(patch.object(accounts,'notify_account_event'))
+        stack.enter_context(patch.object(auth,'notify_account_event'))
         stack.enter_context(patch.object(communication,'send_email'))
+        stack.enter_context(patch.object(logistics,'send_order_status'))
+        stack.enter_context(patch.object(orders,'send_order_confirmation'))
+        stack.enter_context(patch.object(orders,'send_order_status'))
+        stack.enter_context(patch.object(orders,'neon_runtime',SimpleNamespace(required=lambda:True)))
         from fastapi.testclient import TestClient
         with TestClient(app,base_url='http://127.0.0.1:5173',client=('127.0.0.1',51000)) as client:
             email='review-audit@example.invalid'
@@ -72,9 +79,20 @@ def verify(connect, root):
                 db.execute('UPDATE users SET password_hash=%s WHERE email=%s',(digest,email))
         print('PASS: one-use reset, old-password denial and new-password login in a disposable database',flush=True)
         run_authenticated_browser(root,output,password,'functional-audit-browser.mjs',settings={
-            'RETAIL_PERSISTENT_SESSIONS':'true','RETAIL_AUDIT_ORDER':str(order['order_id']),
+            'RETAIL_PERSISTENT_SESSIONS':'true','RETAIL_COMMUNICATION_ORDER_ALERTS':'true','RETAIL_AUDIT_ORDER':str(order['order_id']),
         })
     with connect() as db:
         user=db.execute("SELECT first_name FROM users WHERE email='buyer@example.invalid'").fetchone()
-        assert user['first_name']=='Audit buyer',user
-    print('PASS: browser profile mutation remained stored in PostgreSQL',flush=True)
+        if os.getenv('RETAIL_LIFECYCLE_ONLY')!='1':
+            assert user['first_name']=='Audit buyer',user
+        order=db.execute('''SELECT o.status,o.status_history,s.history
+            FROM customer_orders o JOIN logistics_shipments s USING(order_id)
+            WHERE o.address='Lifecycle fixture street' ORDER BY order_id DESC LIMIT 1''').fetchone()
+        assert order['status']=='delivered'
+        assert all(event['actor_id'] for event in order['status_history'])
+        transitions=[event for event in order['history'] if event.get('previous_status')]
+        assert any(event['status']=='rescheduled' and event['previous_status']=='failed' and event['notes']
+                   for event in transitions)
+        print('PASS: PostgreSQL retained status actors, previous statuses and rescheduling reason',flush=True)
+    if os.getenv('RETAIL_LIFECYCLE_ONLY')!='1':
+        print('PASS: browser profile mutation remained stored in PostgreSQL',flush=True)

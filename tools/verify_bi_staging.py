@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 import psycopg
 from psycopg.rows import dict_row
 
-from backend import auth, customer_experience, bi_analytics, bi_live, bi_readiness, inventory_operations, logistics, operations, orders
+from backend import auth, customer_experience, bi_analytics, bi_live, bi_readiness, inventory_operations, logistics, operations, order_lifecycle, orders
 from backend.database import get_connection
 from backend.main import app, verify_payment_runtime
 
@@ -335,7 +335,7 @@ def exercise(connect,profile,output):
     today = datetime.now(timezone.utc).date().isoformat()
     try:
         with TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',50000)) as client:
-            with patch.object(customer_experience,'account_connection',writer), patch.object(logistics,'send_order_status'), patch.object(orders,'account_connection',writer), patch.object(orders.neon_runtime,'required',return_value=True),                     patch.object(orders,'send_order_confirmation'), patch.object(orders,'send_order_status'):
+            with patch.object(order_lifecycle,'account_connection',writer), patch.object(customer_experience,'account_connection',writer), patch.object(logistics,'send_order_status'), patch.object(orders,'account_connection',writer), patch.object(orders.neon_runtime,'required',return_value=True),                     patch.object(orders,'send_order_confirmation'), patch.object(orders,'send_order_status'):
                 # Two independent transactions contend for the same five units.
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     attempts = list(pool.map(lambda _: checkout(client,4),range(2)))
@@ -371,6 +371,9 @@ def exercise(connect,profile,output):
                 assert client.delete(favorite).status_code==204
                 assert client.get('/api/my/wishlist/ids').json()==[]
 
+                assert client.get('/api/staff/order-lifecycle').status_code==403
+                assert client.get('/api/my/order-lifecycle').json()['total']==2
+                assert client.get(f'/api/orders/{first}/lifecycle').json()['status']=='pending'
                 assert client.get('/api/bi/reports?source=live').status_code==403
                 current = actors['super_admin']
                 with patch.object(inventory_operations,'account_connection',writer):
@@ -475,7 +478,7 @@ def exercise(connect,profile,output):
                                 assert client.get('/api/bi/reports?source=live').status_code==403
                                 assert client.get(f'/api/operational-invoices/{first}').status_code==403
                                 endpoint=f'/api/courier/deliveries/{first}'
-                                for new_status in ('picked_up','in_transit'):
+                                for new_status in ('accepted','picked_up','in_transit'):
                                     assert client.patch(endpoint,json={'status':new_status}).status_code==200
                                 tracking=f'/api/orders/{first}/tracking'
                                 location=endpoint+'/location'
@@ -488,6 +491,10 @@ def exercise(connect,profile,output):
                                 assert client.put(location,json={'latitude':0,'longitude':0,'consent':True}).status_code==204
                                 assert client.patch(endpoint,json={'status':'failed'}).status_code==422
                                 assert client.patch(endpoint,json={'status':'failed','notes':'Road closure'}).status_code==200
+                                assert client.patch(endpoint,json={'status':'rescheduled','notes':'Road closure'}).status_code==422
+                                schedule=(datetime.now(timezone.utc)+timedelta(days=1)).isoformat()
+                                assert client.patch(endpoint,json={'status':'rescheduled','notes':'Road closure','scheduled_for':schedule}).status_code==200
+                                assert client.get('/api/courier/deliveries?stage=rescheduled').json()['items'][0]['order_id']==str(first)
                                 assert client.patch(endpoint,json={'status':'out_for_delivery'}).status_code==200
                                 delivered=client.patch(endpoint,json={'status':'delivered','collection':'collected'})
                                 assert delivered.status_code==200,delivered.text
@@ -496,6 +503,13 @@ def exercise(connect,profile,output):
                         finally:
                             app.dependency_overrides[auth.get_current_user]=lambda:current
                 current=actors['super_admin']
+                detail=client.get(f'/api/orders/{first}/lifecycle').json()
+                assert detail['status']=='delivered'
+                assert any(event.get('previous_status')=='failed' and event['status']=='rescheduled' for event in detail['shipment_history'])
+                assert all(event['actor_id'] for event in detail['status_history'])
+                assert client.get('/api/staff/order-lifecycle?stage=delivered&search='+str(first)).json()['total']==1
+                export=client.get('/api/staff/order-lifecycle?stage=delivered&export=xlsx')
+                assert export.status_code==200 and export.content.startswith(b'PK')
                 with patch.object(operations,'account_connection',writer):
                     cash_invoice=f'/api/operational-invoices/{first}'
                     invoice=client.get(cash_invoice)
@@ -514,8 +528,15 @@ def exercise(connect,profile,output):
                     pdf=client.get(cash_invoice+'/pdf')
                     assert pdf.content.startswith(b'%PDF-'),pdf.text
                     (output/f'{profile}-invoice.pdf').write_bytes(pdf.content)
-                    for step in ('confirmed','processing','shipped','delivered'):
-                        status(eur_id,step)
+                    status(eur_id,'confirmed')
+                    status(eur_id,'processing')
+                    assert client.patch(f'/api/staff/orders/{eur_id}/status',json={'status':'shipped'}).status_code==409
+                    with patch.object(logistics,'account_connection',writer):
+                        shipment=f'/api/logistics/shipments/{eur_id}'
+                        assert client.post(shipment,json={'courier_id':courier_id}).status_code==201
+                        for step in ('ready','picked_up','in_transit','out_for_delivery','delivered'):
+                            move=client.patch(shipment,json={'status':step})
+                            assert move.status_code==200,move.text
                     eur_invoice=f'/api/operational-invoices/{eur_id}'
                     card={'request_id':str(uuid4()),'kind':'payment','amount':'14.80','reference':'staging-terminal'}
                     assert client.post(eur_invoice+'/payments',json=card).json()['payment_status']=='paid'

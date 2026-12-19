@@ -6,24 +6,25 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 from . import auth
 from .account_database import account_connection
 from .communication import email_allowed, publish_order_event
 from .order_email import send_order_status
-from .orders import OrderID, kosovo_columns
+from .orders import OrderID, kosovo_columns, order_actor
 from .kosovo import Municipality
 
 router = APIRouter(prefix='/api/logistics', tags=['logistics'],
                    dependencies=[Depends(auth.require_roles('super_admin', 'logistics_manager'))])
 mutation = [Depends(auth.same_origin)]
 read = [Depends(auth.check_same_origin)]
-Status = Literal['registered','ready','picked_up','in_transit','out_for_delivery','delivered','failed','returned']
+Status = Literal['registered','ready','picked_up','in_transit','out_for_delivery','delivered','failed','returned','accepted','rescheduled']
 TRANSITIONS = {
-    'registered': {'ready'}, 'ready': {'picked_up'}, 'picked_up': {'in_transit'},
+    'registered': {'ready'}, 'ready': {'accepted','picked_up'}, 'accepted': {'picked_up'}, 'picked_up': {'in_transit'},
     'in_transit': {'out_for_delivery', 'failed'}, 'out_for_delivery': {'delivered', 'failed'},
-    'failed': {'out_for_delivery', 'returned'}, 'delivered': {'returned'}, 'returned': set(),
+    'failed': {'out_for_delivery', 'returned','rescheduled'}, 'rescheduled': {'out_for_delivery','returned','rescheduled'},
+    'delivered': {'returned'}, 'returned': set(),
 }
 Place = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -50,6 +51,7 @@ class ShipmentUpdate(BaseModel):
     status: Status
     collection: Literal['collected', 'failed'] | None = None
     notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ''
+    scheduled_for: AwareDatetime | None = None
 
 
 def check_installed(db):
@@ -105,9 +107,10 @@ def incoming_orders(page: int = Query(1, ge=1, le=100000)):
 
 
 @router.post('/orders/{order_id}/confirm', status_code=204, dependencies=mutation)
-def confirm_order(order_id: OrderID):
+def confirm_order(order_id: OrderID, user=Depends(auth.get_current_user)):
     with account_connection() as db:
         check_installed(db)
+        order_actor(db,user)
         row = db.execute("""
             UPDATE public.customer_orders SET status='confirmed' WHERE order_id=%s AND status='pending'
             RETURNING order_id
@@ -184,20 +187,24 @@ def register_shipment(order_id: OrderID, payload: ShipmentInput, user=Depends(au
         if not shipment:
             raise HTTPException(409, 'Order already has a shipment.')
         if order['status'] == 'confirmed':
+            order_actor(db,user)
             db.execute("UPDATE public.customer_orders SET status='processing' WHERE order_id=%s", (order_id,))
+            publish_order_event(db, order_id, 'processing')
         publish_order_event(db, order_id, 'registered')
     return shipment
 
 
 @router.get('/shipments', dependencies=read)
 def shipments(status: Status | None = None, page: int = Query(1, ge=1, le=100000)):
-    where = ' WHERE s.status=%s' if status else ''
+    where = " WHERE s.status=%s AND o.status<>'cancelled'" if status else ''
     params = (status,) if status else ()
     with account_connection() as db:
         check_installed(db)
         currency = 'o.currency' if kosovo_columns(db) else "'GBP'::text"
         return db.execute(f"""
-            SELECT o.order_id::text, c.name AS courier, s.tracking_code, s.status, s.collection_status, s.collected_at,
+            SELECT o.order_id::text, c.name AS courier, s.tracking_code,
+                   CASE WHEN o.status='cancelled' THEN 'cancelled' ELSE s.status END AS status,
+                   s.collection_status, s.collected_at,
                    s.history, o.recipient_first_name, o.recipient_last_name, o.address,o.city,o.country,o.postal_code,
                    o.phone,o.delivery_latitude,o.delivery_longitude,o.total,o.payment_method,{currency} AS currency
             FROM public.logistics_shipments s JOIN public.customer_orders o USING(order_id)
@@ -221,10 +228,17 @@ def move_shipment(order_id, payload, user, *, assigned=False, tasks=None):
                               'WHERE order_id=%s' + scope + ' FOR UPDATE',args).fetchone()
         if not order or not shipment:
             raise HTTPException(404, 'Shipment not found.')
-        if assigned and payload.status not in ('picked_up','in_transit','out_for_delivery','delivered','failed'):
+        if assigned and payload.status not in ('accepted','picked_up','in_transit','out_for_delivery','delivered','failed','rescheduled','returned'):
             raise HTTPException(403,'This status requires dispatch staff.')
-        if assigned and payload.status=='failed' and not payload.notes:
-            raise HTTPException(422,'Enter the failed delivery reason.')
+        if assigned and payload.status=='returned' and shipment['status'] not in ('failed','rescheduled'):
+            raise HTTPException(409,'Only an interrupted delivery can be returned by its courier.')
+        if payload.status in ('failed','rescheduled','returned') and not payload.notes:
+            raise HTTPException(422,'Enter a reason for this delivery update.')
+        if payload.status=='rescheduled':
+            if not payload.scheduled_for or payload.scheduled_for<=datetime.now(timezone.utc):
+                raise HTTPException(422,'Select a future delivery date and time.')
+        elif payload.scheduled_for is not None:
+            raise HTTPException(422,'A schedule is only accepted when rescheduling.')
         current = shipment['status']
         if order['status'] == 'cancelled' or payload.status not in TRANSITIONS[current]:
             raise HTTPException(409, 'Shipment status cannot transition to this value.')
@@ -235,12 +249,19 @@ def move_shipment(order_id, payload, user, *, assigned=False, tasks=None):
         if payload.status == 'delivered' and order['payment_method'] == 'cash' and payload.collection != 'collected':
             raise HTTPException(409, 'Confirm cash collection to complete delivery.')
         if payload.status == 'in_transit' and order['status'] == 'processing':
+            order_actor(db,user,payload.notes)
             db.execute("UPDATE public.customer_orders SET status='shipped' WHERE order_id=%s", (order_id,))
         if payload.status == 'delivered':
             if order['status'] != 'shipped':
                 raise HTTPException(409, 'Order must be shipped before delivery.')
+            order_actor(db,user,payload.notes)
             db.execute("UPDATE public.customer_orders SET status='delivered' WHERE order_id=%s", (order_id,))
         event = audit_event(user, payload.status, payload.notes, payload.collection)
+        event['previous_status'] = current
+        if payload.scheduled_for:
+            event['scheduled_for'] = payload.scheduled_for.isoformat()
+            db.execute('UPDATE public.logistics_shipments SET estimated_delivery_at=%s WHERE order_id=%s',
+                       (payload.scheduled_for,order_id))
         history = Jsonb([*shipment['history'], event])
         collection = payload.collection or shipment['collection_status']
         db.execute("""
@@ -252,7 +273,7 @@ def move_shipment(order_id, payload, user, *, assigned=False, tasks=None):
         if collection == 'collected' and shipment['collection_status'] != 'collected':
             publish_order_event(db, order_id, 'cash_collected')
         recipient = None
-        if tasks is not None and payload.status in ('in_transit','out_for_delivery','delivered','failed'):
+        if tasks is not None and payload.status in ('in_transit','out_for_delivery','delivered','failed','rescheduled'):
             recipient=db.execute("""SELECT u.email,to_jsonb(u)->'notification_preferences' AS notification_preferences
                 FROM public.customer_orders o JOIN public.users u USING(user_id)
                 WHERE o.order_id=%s AND u.is_active""",(order_id,)).fetchone()

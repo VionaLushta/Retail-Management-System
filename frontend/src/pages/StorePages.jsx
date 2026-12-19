@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package, Search } from 'lucide-react';
+import { LifecycleDetails, LifecycleOrders } from './OrderLifecycle';
 import { FavoriteButton, OrderTracking } from './CustomerExperience';
 import { AssignCourier, NativePriceForm } from './OperationalOrders';
 import { useApp } from '../contexts/AppContext';
@@ -598,8 +599,8 @@ export function Invoices() {
 const nextStatuses = {
   pending: ['confirmed', 'cancelled'],
   confirmed: ['processing', 'cancelled'],
-  processing: ['shipped', 'cancelled'],
-  shipped: ['delivered'],
+  processing: ['cancelled'],
+  shipped: [],
   delivered: [],
   cancelled: [],
 };
@@ -607,6 +608,11 @@ const statusLabel = status => status[0].toUpperCase() + status.slice(1);
 const orderDate = value => new Date(value).toLocaleString();
 
 export function Orders({ staff = false }) {
+  const { api,demo } = useApp();
+  return !demo && api.lifecycleList ? <LifecycleOrders staff={staff}/> : <LegacyOrders staff={staff}/>;
+}
+
+function LegacyOrders({ staff }) {
   const { api } = useApp();
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(null);
@@ -733,7 +739,7 @@ function ReturnForm({ order, id }) {
 }
 export function OrderDetails({ staff = false }) {
   const { id } = useParams();
-  const state = useResource(staff ? 'staff/orders' : 'my/orders', { id });
+  const state = useResource(staff ? 'staff/orders' : 'my/orders', { id, poll:10000 });
   const order = state.data;
   const address = order && [order.address, order.city, order.postal_code, order.country].filter(Boolean).join(', ');
   const mapQuery = order?.delivery_latitude != null && order?.delivery_longitude != null
@@ -741,7 +747,7 @@ export function OrderDetails({ staff = false }) {
   return <section className="store-section">
     <Link to={staff ? '/app/orders' : '/store/orders'}>{staff ? 'Back to orders' : 'Back to my orders'}</Link>
     <PageHeading title={`Order #${id}`}/>
-    {order && <OrderTracking id={id} estimateEditable={staff}/>}
+    {order && <><OrderTracking id={id} estimateEditable={staff}/><LifecycleDetails id={id} staff={staff}/></>}
     <ResourceState state={state}>{order && <section className="panel">
       <p><Badge>{statusLabel(order.status)}</Badge> {orderDate(order.created_at)}</p>
       <h2>Items</h2>

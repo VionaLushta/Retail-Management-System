@@ -446,3 +446,5 @@ and the [OpenAPI snapshot](openapi.json) for request schemas and status codes.
 | PUT or DELETE /api/courier/deliveries/{order_id}/location | Assigned courier; publishing requires an active shipment and explicit boolean consent |
 | PUT /api/logistics/shipments/{order_id}/estimate | Super Admin or Logistics Manager |
 | /api/communication/* | Authenticated, with participant checks and same-origin enforcement |
+
+See [Order lifecycle](ORDER_LIFECYCLE.md) for operational history, exports, polling and the courier state transitions.

@@ -1,0 +1,7 @@
+.lifecycle-stages,.lifecycle-filters { display:flex; flex-wrap:wrap; align-items:end; gap:10px; margin-bottom:1rem; }
+.lifecycle-filters label { flex:1 1 10rem; margin:0; }
+.lifecycle-stages [aria-pressed="true"] { outline:2px solid currentColor; outline-offset:-3px; }
+.lifecycle td small { display:block; margin-top:.3rem; white-space:normal; max-width:22rem; }
+.lifecycle details { padding:.7rem 0; }
+.lifecycle summary { cursor:pointer; }
+.lifecycle-summary { grid-template-columns:repeat(auto-fit,minmax(10rem,1fr)); }
