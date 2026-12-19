@@ -1,15 +1,14 @@
 # Retail Management System
 
-Python 3.12 / FastAPI backend with a verified PostgreSQL 18 historical dataset.
-Teammates can develop against fixtures and the API contract without installing
-PostgreSQL or importing the dataset. The React/Vite frontend now includes four
-role-specific experiences with explicit synthetic demo mode. See
-[frontend startup and limits](frontend/README.md).
+Retail Studio is a React/Vite and FastAPI retail workspace backed by PostgreSQL.
+It includes customer shopping, dispatch and courier operations, finance, private
+communication and Super Admin business intelligence. Historical GBP invoices and
+operational EUR transactions use separate reporting sources.
 
-**Current limits:** the API intentionally runs on localhost, requires application
-login, and uses a restricted SELECT-only database role. Shared hosting and initial
-application-account provisioning are not complete. No startup command creates
-tables, imports data, or creates an administrator.
+The application supports an isolated, labeled university demo without an active
+database. Live access requires real authentication and restricted PostgreSQL
+roles. See the [final handover](docs/FINAL_RELEASE_HANDOVER.md) for installation,
+the migration and rollback procedures, architecture, and sign-off gates.
 
 ## Start here
 

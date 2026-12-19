@@ -3,14 +3,15 @@ from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import auth
 from .account_database import account_connection
-from .communication import publish_order_event
+from .communication import email_allowed, publish_order_event
+from .order_email import send_order_status
 from .orders import OrderID, kosovo_columns
 from .kosovo import Municipality
 
@@ -205,11 +206,11 @@ def shipments(status: Status | None = None, page: int = Query(1, ge=1, le=100000
 
 
 @router.patch('/shipments/{order_id}', dependencies=mutation)
-def update_shipment(order_id: OrderID, payload: ShipmentUpdate, user=Depends(auth.get_current_user)):
-    return move_shipment(order_id,payload,user)
+def update_shipment(order_id: OrderID, payload: ShipmentUpdate, user=Depends(auth.get_current_user), tasks: BackgroundTasks = None):
+    return move_shipment(order_id,payload,user,tasks=tasks)
 
 
-def move_shipment(order_id, payload, user, *, assigned=False):
+def move_shipment(order_id, payload, user, *, assigned=False, tasks=None):
     with account_connection() as db:
         check_installed(db)
         order = db.execute('SELECT status,payment_method FROM public.customer_orders WHERE order_id=%s FOR UPDATE',
@@ -250,4 +251,12 @@ def move_shipment(order_id, payload, user, *, assigned=False):
         publish_order_event(db, order_id, payload.status, sequence=len(shipment['history']))
         if collection == 'collected' and shipment['collection_status'] != 'collected':
             publish_order_event(db, order_id, 'cash_collected')
+        recipient = None
+        if tasks is not None and payload.status in ('in_transit','out_for_delivery','delivered','failed'):
+            recipient=db.execute("""SELECT u.email,to_jsonb(u)->'notification_preferences' AS notification_preferences
+                FROM public.customer_orders o JOIN public.users u USING(user_id)
+                WHERE o.order_id=%s AND u.is_active""",(order_id,)).fetchone()
+    if recipient and email_allowed(recipient,'delivery'):
+        status='shipped' if payload.status=='in_transit' else payload.status
+        tasks.add_task(send_order_status,recipient['email'],order_id,status)
     return {'status': payload.status, 'collection_status': collection}

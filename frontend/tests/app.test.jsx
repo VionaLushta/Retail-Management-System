@@ -227,10 +227,19 @@ test('Super Admin demo exposes shared communication actions without inventing li
   fireEvent.click(screen.getByRole('link',{name:'Messages'}));
   assert.ok(await screen.findByRole('heading',{name:'Communication Center'}));
   assert.ok(screen.getByText('This synthetic workspace has no real messages or notification history.'));
-  assert.equal(screen.queryByRole('button',{name:'Send message'}),null);
+  fireEvent.click(screen.getByRole('button', {name:'New Message'}));
+  assert.ok(screen.getByRole('dialog',{name:'New Message'}));
+  const recipient = await screen.findByRole('combobox', {name:'Recipient'});
+  assert.ok(await screen.findByRole('option', {name:/Arta Demo.*Customer/}));
+  assert.ok(screen.getByRole('option', {name:/Lira Demo.*Courier/}));
+  fireEvent.change(recipient, {target:{value:'803'}});
+  fireEvent.change(screen.getByLabelText('Subject'), {target:{value:'Test delivery'}});
+  fireEvent.change(screen.getByLabelText('Message'), {target:{value:'Isolated demo message'}});
+  fireEvent.click(screen.getByRole('button', {name:'Send message'}));
+  assert.ok(await screen.findByText('Demo message recorded locally.'));
 });
 test('read-only admin navigation excludes users and modifications',async()=>{
-  await asRole('Read-Only Admin');fireEvent.click(screen.getByRole('link',{name:'Products'}));
+  await asRole('Read-Only Admin');fireEvent.click(await screen.findByRole('link',{name:'Products'}));
   assert.ok(await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER'));
   assert.equal(screen.queryByRole('link',{name:'Team Accounts'}),null);
   assert.equal(screen.queryByRole('button',{name:'Add record'}),null);
@@ -242,7 +251,7 @@ test('expense manager interface is distinct and cannot navigate business records
   assert.ok(await screen.findByRole('heading',{name:'Expense workspace'}));
 });
 test('expense demo edits only in memory with explicit notice',async()=>{
-  await asRole('Expense Manager');fireEvent.click(screen.getByRole('link',{name:'Expenses'}));
+  await asRole('Expense Manager');fireEvent.click(await screen.findByRole('link',{name:'Expenses'}));
   fireEvent.click(await screen.findByRole('button',{name:'Add demo expense'}));
   fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Synthetic test cost'}});
   fireEvent.change(screen.getByLabelText('Amount (GBP)'),{target:{value:'12.34'}});
@@ -630,8 +639,8 @@ test('live products can be created, edited and toggled with revision checks', as
   await screen.findByRole('heading',{name:'Edited fixture'});
   assert.ok(screen.getByRole('button',{name:'Reactivate product'}));
 });
-test('responsive navigation exposes an accessible mobile control',()=>{
-  mount();assert.ok(screen.getByRole('button',{name:'Open navigation'}));
+test('responsive navigation exposes an accessible mobile control',async()=>{
+  mount();await screen.findByRole('heading',{name:'Business overview'});
   fireEvent.click(screen.getByRole('button',{name:'Open navigation'}));
   assert.ok(screen.getByRole('button',{name:'Close navigation'}));
 });
@@ -705,8 +714,8 @@ test('invoice details preserve historical item fields',async()=>{
   assert.ok(screen.getByText('WHITE HANGING HEART T-LIGHT HOLDER'));
   assert.ok(screen.getByText('Not tracked in this response'));
 });
-test('registration in demo does not collect data or call real account APIs',()=>{
-  mount('/register');assert.ok(screen.getByRole('button',{name:'Return to real sign-in'}));
+test('registration in demo does not collect data or call real account APIs',async()=>{
+  mount('/register');assert.ok(await screen.findByRole('button',{name:'Return to real sign-in'}));
   assert.equal(screen.queryByLabelText('Password'),null);
 });
 

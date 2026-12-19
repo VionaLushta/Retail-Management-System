@@ -52,6 +52,8 @@ flowchart LR
     S --> W[Restricted account writer]
     S --> B[Read-only operational and historical analytics]
     W --> O[(Orders, shipments, returns and stock ledger)]
+    W --> C[(Private messages, notifications and wishlists)]
+    S --> M[Gmail SMTP for enabled mail]
     B --> O
     B --> I[(Imported GBP invoices and invoice items)]
     B --> X[BI forecasts, model checks and report exports]
@@ -59,6 +61,16 @@ flowchart LR
 
 ```mermaid
 erDiagram
+    USERS ||--o{ CUSTOMER_WISHLIST : saves
+    PRODUCTS ||--o{ CUSTOMER_WISHLIST : appears_in
+    USERS ||--o{ COMMUNICATION_THREADS : creates
+    USERS ||--o{ COMMUNICATION_THREADS : receives
+    USERS ||--o{ COMMUNICATION_MESSAGES : sends
+    COMMUNICATION_THREADS ||--o{ COMMUNICATION_MESSAGES : contains
+    USERS ||--o{ COMMUNICATION_NOTIFICATIONS : receives
+    COMMUNICATION_THREADS o|--o{ COMMUNICATION_NOTIFICATIONS : links
+    CUSTOMER_ORDERS o|--o{ COMMUNICATION_THREADS : context
+    CUSTOMER_ORDERS o|--o{ COMMUNICATION_NOTIFICATIONS : context
     USERS ||--o{ CUSTOMER_ORDERS : places
     USERS ||--o| CUSTOMERS : links
     CUSTOMERS o|--o{ INVOICES : associated_with
@@ -77,6 +89,9 @@ erDiagram
     PRODUCTS ||--o{ INVENTORY_ADJUSTMENTS : movement_history
 ```
 
+User rows store channel preferences. Order rows store known milestone times.
+Shipment rows store ETA and a single consented approximate position. Message
+rows store validated attachment bytes and metadata. Participant flags live on the thread row. No GPS history is kept.
 Order lines use JSONB snapshots. The ledger uses product ID as its application
 link. PR #2 additionally issues order-linked invoices. The historical BI source
 excludes both those order links and WEB invoice references.

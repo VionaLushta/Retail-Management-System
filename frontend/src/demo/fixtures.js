@@ -23,9 +23,7 @@ export const expenses = [
 ];
 export const users = ['super_admin','supervisor','payment_admin','customer'].map((role, i) => ({ user_id: i + 1,
   first_name: 'Demo', last_name: `Member ${i + 1}`, email: `${role}@example.invalid`, role, is_active: i !== 2 }));
-export function demoUser(role) {
-  return { user_id: 1, first_name: 'Demo', last_name: 'Operator', email: 'demo@example.invalid', role, is_active: true };
-}
+export { demoUser } from './user';
 export function createDemoApi() {
   const collections = { products, 'catalog/products': products, customers, invoices, users,
     'my/invoices': invoices.filter(row => row.customer.customer_id === 1) };

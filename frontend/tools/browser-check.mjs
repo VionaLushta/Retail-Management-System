@@ -297,6 +297,8 @@ try {
     }
     if (role === 'logistics_manager') {
       await page.goto(base);
+      await page.waitForURL(base + '/logistics-manager');
+      await page.goto(base + '/login/super-admin');
       await page.waitForURL(base + '/login/super-admin');
       await page.getByText(/You.re signed in as Logistics Manager/).waitFor();
       await page.reload();
@@ -339,14 +341,14 @@ try {
       await page.getByRole('link', { name: 'View notification history' }).click();
       await page.getByRole('heading', { name: 'Notifications', exact: true }).waitFor();
       await nav.getByRole('link', { name: 'Messages', exact: true }).click();
-      await page.getByRole('button', { name: 'New conversation' }).click();
-      await page.getByLabel('Recipient').selectOption('101');
+      await page.getByRole('button', { name: 'New Message' }).click();
+      await page.getByLabel('Recipient', { exact: true }).selectOption('101');
       await page.getByLabel('Subject').fill('Delivery handoff');
       await page.getByLabel('Message', { exact: true }).fill('Please review this delivery.');
       await page.getByRole('button', { name: 'Send message' }).click();
-      await page.getByText('Please review this delivery.').waitFor();
+      await page.locator('.comm-timeline').getByText('Please review this delivery.', { exact: true }).waitFor();
       await page.reload();
-      await page.getByText('Please review this delivery.').waitFor();
+      await page.locator('.comm-timeline').getByText('Please review this delivery.', { exact: true }).waitFor();
       await page.getByLabel('Search logistics pages').fill('payment');
       await page.getByLabel('Search logistics pages').press('Enter');
       await page.getByRole('button', { name: 'Account menu' }).click();

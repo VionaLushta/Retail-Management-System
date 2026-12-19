@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest import TestCase
@@ -211,6 +211,19 @@ class OrderTests(TestCase):
             self.assertEqual(orders.place_order(self.payload, tasks, customer), receipt)
         self.assertEqual(events, ['commit', 'email', 'commit'])
         tasks.add_task.assert_called_once_with(orders.send_order_confirmation, {'email': customer['email']}, receipt, items)
+
+    def test_order_receipt_respects_category_and_email_preferences(self):
+        buyer = {'user_id': 12, 'role': 'customer', 'email': 'customer@example.test'}
+        receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card', total='7.50')
+        with patch.object(orders.neon_runtime, 'required', return_value=True), \
+                patch.object(orders, 'account_connection', return_value=nullcontext(self.db)), \
+                patch.object(orders, 'save_order', return_value=(receipt, [{}])):
+            for preferences in ({'email': False}, {'order': False}, {'in_app': False}):
+                with self.subTest(preferences=preferences):
+                    self.db.execute.return_value.fetchone.return_value = {'notification_preferences': preferences}
+                    tasks = Mock()
+                    self.assertEqual(orders.place_order(self.payload, tasks, buyer), receipt)
+                    self.assertEqual(tasks.add_task.call_count, int('in_app' in preferences))
 
     def test_email_uses_saved_amount_and_excludes_delivery_details(self):
         receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card',

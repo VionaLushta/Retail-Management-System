@@ -59,9 +59,10 @@ def verify_writer(db, kwargs):
             (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses',
                 'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
             'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments')) AND
-            (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+            (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+             OR (NOT (n.nspname='public' AND c.relname='customer_wishlist') AND has_table_privilege(current_user,c.oid,'DELETE'))
              OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
-             OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
+             OR (NOT (n.nspname='public' AND c.relname IN ('products','customers','customer_wishlist')) AND
                  has_any_column_privilege(current_user,c.oid,'INSERT'))
              OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
                  has_any_column_privilege(current_user,c.oid,'UPDATE')))) AS unrelated_writes
@@ -80,12 +81,14 @@ def verify_writer(db, kwargs):
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
         WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses',
             'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
-            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments')''').fetchall()
+            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments','customer_wishlist')''').fetchall()
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
     }
     allowed_update = {'users': {'password_hash','credential_version'}, 'password_reset_tokens': {'consumed_at'}}
+    allowed_update['users'] |= {row['attname'] for row in columns
+                               if row['relname']=='users' and row['attname']=='notification_preferences'}
     # Profile grants are introduced by migration 004.
     profile_columns = {'first_name', 'last_name'}
     if any(row['relname'] == 'users' and row['attname'] in profile_columns and row['upd'] for row in columns):
@@ -115,13 +118,17 @@ def verify_writer(db, kwargs):
         allowed_insert['customers'] = fields | {'source_customer_id'} if enabled else set()
         allowed_update['customers'] = fields | {'customer_revision'} if enabled else set()
     extension_grants = {
+        'customer_wishlist': ({'user_id','product_id','saved_price'}, set()),
         'inventory_adjustments': ({
             'product_id','description','stock_code','previous_quantity','new_quantity','administrator_id',
             'administrator','reason','operation','previous_operational_status','new_operational_status',
             'request_id','request_hash'}, set()),
         'product_pricing_audit': (set(), set()),
         'communication_threads': ({'id','creator_id','recipient_id','kind','subject','order_id'},
-                                  {'creator_archived','recipient_archived'}),
+                                  {'creator_archived','recipient_archived'} | {
+                                      row['attname'] for row in columns
+                                      if row['relname']=='communication_threads'
+                                      and row['attname'] in {'creator_starred','recipient_starred'}}),
         'communication_messages': ({'id','thread_id','sender_id','body','reply_to','attachment_type','attachment_data'}, {'read_at'}),
         'communication_notifications': ({'recipient_id','event_key','recipient_role','category','title','thread_id','order_id'}, {'read_at'}),
         'user_sessions': ({'token_digest','user_id','credential_version','expires_at'}, {'revoked_at'}),
@@ -129,7 +136,7 @@ def verify_writer(db, kwargs):
         'logistics_couriers': ({'name'}, set()),
         'logistics_zones': ({'courier_id', 'country', 'city'}, set()),
         'logistics_shipments': ({'order_id', 'courier_id', 'tracking_code', 'history'},
-                                {'status', 'collection_status', 'collected_at', 'history'} | ({'assigned_user_id'} if any(r['relname']=='logistics_shipments' and r['attname']=='assigned_user_id' for r in columns) else set())),
+                                {'status', 'collection_status', 'collected_at', 'history'} | {r['attname'] for r in columns if r['relname']=='logistics_shipments' and r['attname'] in {'assigned_user_id','estimated_delivery_at','shared_at','shared_location'}}),
     }
     for table, (inserts, updates) in extension_grants.items():
         if any(row['relname'] == table for row in columns):

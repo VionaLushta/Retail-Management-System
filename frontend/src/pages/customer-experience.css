@@ -1,0 +1,13 @@
+﻿.favorite-control { margin:8px 0; }
+.favorite-button[aria-pressed=true] { color:#a23952; }
+.experience-page { max-width:800px; margin-inline:auto; }
+.notification-options { border:0; padding:0; display:grid; gap:12px; }
+.notification-options label,.courier-location label { display:flex; gap:10px; align-items:center; }
+.notification-options input,.courier-location input { min-height:0; }
+.tracking-steps { padding:0; list-style:none; display:grid; gap:8px; }
+.tracking-steps li { display:flex; gap:12px; align-items:flex-start; padding:8px 10px; border-left:3px solid #deded2; }
+.tracking-steps li[data-reached=true] { color:#245f48; border-left-color:#528367; }
+.tracking-steps time { display:block; font-size:.85em; }
+.tracking-dot { width:17px; height:17px; border:1px solid currentColor; border-radius:50%; }
+.courier-location,.delivery-tracking { margin-block:12px; }
+.wishlist-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:14px; }

@@ -29,7 +29,10 @@ class SchemaMappingTests(unittest.TestCase):
         with contextmanager(read_only_connection)() as db:
             row = db.execute("""SELECT product_id,stock_code,unit_price,
                 to_jsonb(products)->>'catalog_revision' AS catalog_revision
-                FROM public.products ORDER BY product_id LIMIT 1""").fetchone()
+                FROM public.products
+                WHERE to_jsonb(products)->>'promotion_kind' IS NULL
+                  AND to_jsonb(products)->'catalog_metadata'->>'scheduled_price' IS NULL
+                ORDER BY product_id LIMIT 1""").fetchone()
         self.assertIsNotNone(row, 'An existing product is required; no fixtures are inserted.')
         response = self.client.get('/api/products', params={'search': row['stock_code'], 'page_size': 100})
         self.assertEqual(response.status_code, 200)

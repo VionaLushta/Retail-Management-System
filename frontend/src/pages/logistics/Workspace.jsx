@@ -116,7 +116,7 @@ export default function LogisticsSection({ section }) {
     {section === 'settings' && <div className="lg-dashboard-grid">
       <Panel title="Profile"><div className="lg-settings-row"><UserRound size={20}/><div><strong>{user.first_name} {user.last_name}</strong><p>{user.email}</p></div></div></Panel>
       <Panel title="Security"><div className="lg-settings-row"><LockKeyhole size={20}/><Link className="lg-text-link" to="/change-password">Change password <ArrowRight size={15}/></Link></div></Panel>
-      <Panel title="Notification preferences"><EmptyState title="Preferences unavailable" icon={Bell}>Staff notification preferences require a backend integration.</EmptyState></Panel>
+      <Panel title="Notification preferences"><Link className="lg-text-link" to="/notification-settings">Manage notification preferences</Link></Panel>
     </div>}
     {resource && <State state={state} retry={reload}>
       {(section === 'overview' || section === 'reports') && state.data && <Summary summary={state.data} reports={section === 'reports'} api={api} revision={revision}/>}

@@ -430,3 +430,19 @@ omits staff identity, internal notes and idempotency metadata.
 | `POST /api/operational-invoices/{order_id}/payments` | Super Admin | Accepts `request_id`, `kind` (payment or refund), positive decimal `amount` and an external `reference`. |
 
 Retry a financial event using its original request UUID and payload. A conflicting retry, reused external reference, overpayment or excessive refund is rejected. Amounts inherit the invoice currency. Cash reconciliation requires recorded delivery collection. A refund records money returned outside Retail Studio and is reported separately from the invoice's original outstanding balance. See [OpenAPI](openapi.json) for field definitions.
+
+
+## Communication and customer experience
+
+See [Communication Center](COMMUNICATION.md), [customer experience](CUSTOMER_EXPERIENCE.md)
+and the [OpenAPI snapshot](openapi.json) for request schemas and status codes.
+
+| Path | Scope |
+| --- | --- |
+| GET /api/my/wishlist and /api/my/wishlist/ids | Authenticated customer, current account only |
+| PUT or DELETE /api/my/wishlist/{product_id} | Authenticated customer, idempotent |
+| GET or PUT /api/auth/notification-preferences | Authenticated account, current account only |
+| GET /api/orders/{order_id}/tracking | Owning customer, assigned courier, Super Admin or Logistics Manager |
+| PUT or DELETE /api/courier/deliveries/{order_id}/location | Assigned courier; publishing requires an active shipment and explicit boolean consent |
+| PUT /api/logistics/shipments/{order_id}/estimate | Super Admin or Logistics Manager |
+| /api/communication/* | Authenticated, with participant checks and same-origin enforcement |

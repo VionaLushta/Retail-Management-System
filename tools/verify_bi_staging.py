@@ -3,13 +3,14 @@ import argparse
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from statistics import median
 import os
 from pathlib import Path
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -20,7 +21,7 @@ from fastapi.testclient import TestClient
 import psycopg
 from psycopg.rows import dict_row
 
-from backend import auth, bi_analytics, bi_live, bi_readiness, inventory_operations, logistics, operations, orders
+from backend import auth, customer_experience, bi_analytics, bi_live, bi_readiness, inventory_operations, logistics, operations, orders
 from backend.database import get_connection
 from backend.main import app, verify_payment_runtime
 
@@ -30,7 +31,7 @@ PR_FILES = ('007_product_inventory.sql','008_inventory_adjustment_history.sql',
             '009_inventory_operations.sql','010_store_operations.sql')
 
 
-def run(bin_dir, output, profile, load_orders=0):
+def run(bin_dir, output, profile, load_orders=0, *, browser=False, full_suite=False):
     with tempfile.TemporaryDirectory(prefix='cluster-',dir=output) as directory:
         lab = Path(directory)
         data = lab/'data'
@@ -113,6 +114,11 @@ def run(bin_dir, output, profile, load_orders=0):
                 exercise(connect,profile,output)
                 if profile=='main':
                     verify_skipped_cases(connect,pg,args,data,port,secret)
+                    if full_suite:
+                        verify_full_suite(connect,port,secret)
+                if browser:
+                    from tools.verify_functional_browser import verify
+                    verify(connect, ROOT)
                 if load_orders:
                     measure_load(connect,load_orders)
                     # Use the same explicit class of rights as the DBA script,
@@ -204,6 +210,21 @@ def verify_skipped_cases(connect, pg, args, data, port, secret):
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(BootstrapLabTests)
         result = unittest.TextTestRunner(verbosity=2).run(suite)
     assert result.wasSuccessful() and not result.skipped
+
+
+def verify_full_suite(connect, port, secret):
+    """Run the complete read-only runner against the provisioned loopback cluster."""
+    with connect() as db:
+        db.execute("INSERT INTO customers(source_customer_id) VALUES ('RELEASE-FIXTURE-001')")
+    environment = {key:value for key,value in os.environ.items() if key.upper() in {
+        'PATH','SYSTEMROOT','WINDIR','TEMP','TMP','COMSPEC','PATHEXT','USERPROFILE','LOCALAPPDATA','PYTHONPATH'
+    }}
+    environment.update(APP_ENV='test',DB_ENV='local',PGHOST='127.0.0.1',PGPORT=str(port),
+        PGDATABASE='neondb',PGSSLMODE='disable',API_PGUSER='retail_api_readonly',
+        API_PGPASSWORD=secret,RETAIL_PERSISTENT_SESSIONS='false',
+        SMTP_ENABLED='false',PYTHONIOENCODING='utf-8')
+    subprocess.run([sys.executable,'-B','-m','tools.run_tests','--all'],
+                   cwd=ROOT,env=environment,check=True,timeout=360)
 
 
 def rehearse_payment_cutover(connect, path, profile):
@@ -314,7 +335,7 @@ def exercise(connect,profile,output):
     today = datetime.now(timezone.utc).date().isoformat()
     try:
         with TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',50000)) as client:
-            with patch.object(orders,'account_connection',writer), patch.object(orders.neon_runtime,'required',return_value=True),                     patch.object(orders,'send_order_confirmation'), patch.object(orders,'send_order_status'):
+            with patch.object(customer_experience,'account_connection',writer), patch.object(logistics,'send_order_status'), patch.object(orders,'account_connection',writer), patch.object(orders.neon_runtime,'required',return_value=True),                     patch.object(orders,'send_order_confirmation'), patch.object(orders,'send_order_status'):
                 # Two independent transactions contend for the same five units.
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     attempts = list(pool.map(lambda _: checkout(client,4),range(2)))
@@ -324,6 +345,32 @@ def exercise(connect,profile,output):
                 assert reserved.status_code==201,reserved.text
                 second = reserved.json()['order_id']
                 assert client.get('/api/my/orders/'+first).status_code==200
+                favorite=f'/api/my/wishlist/{product}'
+                assert client.put(favorite).status_code==204
+                assert client.put(favorite).status_code==204
+                assert client.get('/api/my/wishlist/ids').json()==[str(product)]
+                assert len(client.get('/api/my/wishlist').json()['items'])==1
+                prefs='/api/auth/notification-preferences'
+                assert client.get(prefs).json()['promotion'] is False
+                assert client.put(prefs,json={'order':False,'email':False}).status_code==200
+                assert not client.get(prefs).json()['email']
+                from backend import communication
+                with writer() as db:
+                    communication.notify(db,current['user_id'],'audit:muted-order','order','Muted audit event')
+                with connect() as db:
+                    assert db.execute("SELECT count(*) AS n FROM communication_notifications WHERE event_key='audit:muted-order'").fetchone()['n']==0
+                with writer() as db:
+                    db.execute("UPDATE products SET promotion_kind='percent',promotion_value=10 WHERE product_id=%s",(product,))
+                assert client.put(prefs,json={'promotion':True}).status_code==200
+                with writer() as db:
+                    db.execute("UPDATE products SET promotion_value=15 WHERE product_id=%s",(product,))
+                with connect() as db:
+                    assert db.execute("SELECT count(*) AS n FROM communication_notifications WHERE category='promotion'").fetchone()['n']==1
+                    db.execute("UPDATE products SET promotion_kind=NULL,promotion_value=NULL WHERE product_id=%s",(product,))
+                assert client.put(prefs,json={}).status_code==200
+                assert client.delete(favorite).status_code==204
+                assert client.get('/api/my/wishlist/ids').json()==[]
+
                 assert client.get('/api/bi/reports?source=live').status_code==403
                 current = actors['super_admin']
                 with patch.object(inventory_operations,'account_connection',writer):
@@ -403,8 +450,17 @@ def exercise(connect,profile,output):
                         for courier in (first_courier,assigned):
                             response=client.put(f'/api/staff/deliveries/{first}/courier',json={'user_id':courier['user_id']})
                             assert response.status_code==200,response.text
+                        estimate_url=f'/api/logistics/shipments/{first}/estimate'
+                        expected_arrival=(datetime.now(timezone.utc)+timedelta(days=1)).replace(microsecond=0)
+                        assert client.put(estimate_url,json={'estimated_delivery_at':expected_arrival.isoformat()}).status_code==204
+                        current=actors['customer']
+                        order_tracking=client.get(f'/api/orders/{first}/tracking')
+                        assert datetime.fromisoformat(order_tracking.json()['estimated_delivery_at'])==expected_arrival
+                        assert client.put(estimate_url,json={'estimated_delivery_at':None}).status_code==403
                         current=first_courier
+                        assert client.get(f'/api/orders/{first}/tracking').status_code==404
                         assert client.get('/api/courier/deliveries').json()['items']==[]
+                        assert client.get(f'/api/courier/deliveries?order_id={first}').json()['items']==[]
                         assert client.patch(f'/api/courier/deliveries/{first}',json={'status':'picked_up'}).status_code==404
                         # Real Argon2 login and session authorization, using the disposable reader.
                         del app.dependency_overrides[auth.get_current_user]
@@ -414,16 +470,29 @@ def exercise(connect,profile,output):
                                 assert success.status_code==200,success.text
                                 assert success.json()['role']=='courier'
                                 assert len(client.get('/api/courier/deliveries').json()['items'])==1
+                                linked = client.get(f'/api/courier/deliveries?order_id={first}')
+                                assert [item['order_id'] for item in linked.json()['items']]==[str(first)]
                                 assert client.get('/api/bi/reports?source=live').status_code==403
                                 assert client.get(f'/api/operational-invoices/{first}').status_code==403
                                 endpoint=f'/api/courier/deliveries/{first}'
                                 for new_status in ('picked_up','in_transit'):
                                     assert client.patch(endpoint,json={'status':new_status}).status_code==200
+                                tracking=f'/api/orders/{first}/tracking'
+                                location=endpoint+'/location'
+                                for no_consent in (False,1,'true'):
+                                    assert client.put(location,json={'latitude':0,'longitude':0,'consent':no_consent}).status_code==422
+                                assert client.put(location,json={'latitude':0,'longitude':0,'consent':True}).status_code==204
+                                assert client.get(tracking).json()['location']=={'latitude':0,'longitude':0}
+                                assert client.delete(location).status_code==204
+                                assert client.get(tracking).json()['location'] is None
+                                assert client.put(location,json={'latitude':0,'longitude':0,'consent':True}).status_code==204
                                 assert client.patch(endpoint,json={'status':'failed'}).status_code==422
                                 assert client.patch(endpoint,json={'status':'failed','notes':'Road closure'}).status_code==200
                                 assert client.patch(endpoint,json={'status':'out_for_delivery'}).status_code==200
                                 delivered=client.patch(endpoint,json={'status':'delivered','collection':'collected'})
                                 assert delivered.status_code==200,delivered.text
+                                data=client.get(tracking).json()
+                                assert data['location'] is None and data['tracking_stages']['delivered']
                         finally:
                             app.dependency_overrides[auth.get_current_user]=lambda:current
                 current=actors['super_admin']
@@ -527,7 +596,6 @@ def measure_load(connect, count):
         with connect() as db:
             db.execute('SET TRANSACTION READ ONLY')
             db.execute('SET LOCAL ROLE retail_api_readonly')
-            from datetime import timedelta
             end=datetime.now(timezone.utc).date()
             params=bi_live.period(end-timedelta(days=179),end)
             if index % 2:
@@ -545,11 +613,15 @@ if __name__=='__main__':
     parser.add_argument('--postgres-bin',type=Path,required=True)
     parser.add_argument('--profile',choices=('main','pr2','rms'),required=True)
     parser.add_argument('--load-orders',type=int,choices=(0,50000),default=0)
+    parser.add_argument('--browser',action='store_true',help='Exercise the UI using real isolated database sessions')
+    parser.add_argument('--full-suite',action='store_true',help='Run the complete read-only backend suite in the main lab')
     args=parser.parse_args()
+    if args.full_suite and args.profile!='main':
+        parser.error('--full-suite requires --profile main')
     output=(ROOT/'local-artifacts/bi-phase3').resolve()
     output.mkdir(parents=True,exist_ok=True)
     try:
-        run(args.postgres_bin.resolve(),output,args.profile,args.load_orders)
+        run(args.postgres_bin.resolve(),output,args.profile,args.load_orders,browser=args.browser,full_suite=args.full_suite)
     except subprocess.CalledProcessError as exc:
         print(exc.stderr)
         raise

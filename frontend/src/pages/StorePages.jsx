@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package, Search } from 'lucide-react';
+import { FavoriteButton, OrderTracking } from './CustomerExperience';
 import { AssignCourier, NativePriceForm } from './OperationalOrders';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
@@ -11,12 +12,12 @@ import { applyQuote, checkoutFingerprint, forgetCheckout, pendingCheckout, remem
 export function StoreHome() {
   return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Transparent catalog experience</span><span><ShoppingBag size={20}/> Your bag, in your browser memory</span></section><Catalog featured/></>;
 }
-function canAddToBag(product, cart, demo) {
+export function canAddToBag(product, cart, demo) {
   return productCanBeOrdered(demo ? { ...product, is_active: true } : product) &&
     (cart.length < 100 || cart.some(row => row.product.product_id === product.product_id));
 }
 
-function addToBag(setCart, product, quantity, demo, guest) {
+export function addToBag(setCart, product, quantity, demo, guest) {
   setCart(current => {
     if (!canAddToBag(product, current, demo)) return current;
     const existing = current.find(row => row.product.product_id === product.product_id);
@@ -29,7 +30,7 @@ function addToBag(setCart, product, quantity, demo, guest) {
   });
 }
 
-function CatalogPrice({ product, showEnd = false }) {
+export function CatalogPrice({ product, showEnd = false }) {
   const regular = Number(product.regular_price);
   const final = Number(product.current_price);
   if (regular <= final || !Number.isFinite(regular)) return <strong>{money(product.current_price)}</strong>;
@@ -56,6 +57,7 @@ export function Catalog({ featured = false }) {
     <div className="product-grid">{rows.map(row => <article className="product-card" key={row.product_id}>
       <Link to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{(row.catalog_metadata?.name || productName(row)) || 'Description not provided'}</h3></div><CatalogPrice product={row}/></div><span className="product-view">Discover product <ArrowUpRightIcon/></span>
       </Link>
+      <FavoriteButton product={row}/>
       <button type="button" className="button primary full" style={{ marginTop: 8 }}
         disabled={!canAddToBag(row, cart, demo)}
         aria-label={`Add ${(row.catalog_metadata?.name || productName(row))} to bag`}
@@ -536,7 +538,7 @@ function CustomerCheckout({ inline }) {
 function CheckoutPreview() {
   const { cart } = useApp();
   const [step,setStep] = useState(1);
-  return <section className="store-section"><PageHeading eyebrow="REVIEW ONLY · NO ORDER SUBMISSION" title="Checkout preview" description="Checkout is not yet supported by the backend. Do not enter real personal or payment information."/>{!cart.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty> : <div className="checkout-grid"><section className="panel"><div className="stepper"><Badge tone={step===1 ? 'green' : ''}>1 · Details</Badge><span>—</span><Badge tone={step===2 ? 'green' : ''}>2 · Review</Badge></div>{step === 1 ? <form onSubmit={event => { event.preventDefault(); setStep(2); }}><h2>Delivery details preview</h2><fieldset disabled><div className="form-grid"><label>First name<input placeholder="Not collected"/></label><label>Last name<input placeholder="Not collected"/></label></div><label>Email<input type="email" placeholder="Not collected"/></label><label>Delivery address<input placeholder="Not collected"/></label><div className="form-grid"><label>City<input placeholder="Not collected"/></label><label>Postal code<input placeholder="Not collected"/></label></div></fieldset><p className="notice">Fields are disabled: no supported checkout endpoint exists.</p><button className="button secondary">Review unavailable submission</button></form> : <><h2>Order review</h2><p>Your bag contains {cart.reduce((total,row) => total+row.quantity,0)} preview items. No address or payment information was collected.</p><p className="notice">No order-creation or payment endpoint exists. We cannot confirm an order, delivery or payment.</p><button className="text-link" onClick={() => setStep(1)}>Back to details preview</button></>}</section><OrderSummary cart={cart}><button className="button primary full" disabled title="No approved order-creation endpoint exists">Place order — unavailable</button></OrderSummary></div>}</section>;
+  return <section className="store-section"><PageHeading eyebrow="REVIEW ONLY · NO ORDER SUBMISSION" title="Checkout preview" description="Preview checkout with demo items. Use live sign-in to place an order."/>{!cart.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty> : <div className="checkout-grid"><section className="panel"><div className="stepper"><Badge tone={step===1 ? 'green' : ''}>1 · Details</Badge><span>—</span><Badge tone={step===2 ? 'green' : ''}>2 · Review</Badge></div>{step === 1 ? <form onSubmit={event => { event.preventDefault(); setStep(2); }}><h2>Delivery details preview</h2><fieldset disabled><div className="form-grid"><label>First name<input placeholder="Not collected"/></label><label>Last name<input placeholder="Not collected"/></label></div><label>Email<input type="email" placeholder="Not collected"/></label><label>Delivery address<input placeholder="Not collected"/></label><div className="form-grid"><label>City<input placeholder="Not collected"/></label><label>Postal code<input placeholder="Not collected"/></label></div></fieldset><p className="notice">Delivery details are not collected in demo mode.</p><button className="button secondary">Review unavailable submission</button></form> : <><h2>Order review</h2><p>Your bag contains {cart.reduce((total,row) => total+row.quantity,0)} preview items. No address or payment information was collected.</p><p className="notice">This demo cannot place or confirm an order.</p><button className="text-link" onClick={() => setStep(1)}>Back to details preview</button></>}</section><OrderSummary cart={cart}><button className="button primary full" disabled title="Order submission is disabled in demo mode">Place order — unavailable</button></OrderSummary></div>}</section>;
 }
 export function Account() {
   const { user, demo, updateProfile } = useApp();
@@ -578,7 +580,7 @@ export function Account() {
       </section>
       <section className="panel">
         <h2>Account settings</h2>
-        <p><Link to="/store/orders">My orders</Link></p>{!demo && <p><Link to="/change-password">Change password</Link></p>}
+        <p><Link to="/store/orders">My orders</Link></p>{!demo && <p><Link to="/store/wishlist">Wishlist</Link> &middot; <Link to="/notification-settings">Notification preferences</Link></p>}{!demo && <p><Link to="/change-password">Change password</Link></p>}
         <p><Link to="/store/invoices">My invoices</Link></p>
       </section>
     </div>
@@ -739,6 +741,7 @@ export function OrderDetails({ staff = false }) {
   return <section className="store-section">
     <Link to={staff ? '/app/orders' : '/store/orders'}>{staff ? 'Back to orders' : 'Back to my orders'}</Link>
     <PageHeading title={`Order #${id}`}/>
+    {order && <OrderTracking id={id} estimateEditable={staff}/>}
     <ResourceState state={state}>{order && <section className="panel">
       <p><Badge>{statusLabel(order.status)}</Badge> {orderDate(order.created_at)}</p>
       <h2>Items</h2>
@@ -758,5 +761,44 @@ export function OrderDetails({ staff = false }) {
       {staff && ['confirmed','processing','shipped'].includes(order.status) && <AssignCourier id={id}/>}
       {staff && order.status === 'delivered' && <ReturnForm key={id} order={order} id={id}/>}
     </section>}</ResourceState>
+  </section>;
+}
+
+
+export function Wishlist() {
+  const {api,cart,setCart,favorites}=useApp();
+  const [before,setBefore]=useState('');
+  const [result,setResult]=useState(null);
+  const [message,setMessage]=useState('');
+  useEffect(() => {
+    const controller=new AbortController();
+    setResult(null);
+    api.wishlist(before,controller.signal).then(data=>{
+      if (!controller.signal.aborted) setResult({data});
+    }).catch(error=>{if (!controller.signal.aborted) setResult({error:error.message});});
+    return ()=>controller.abort();
+  },[api,before,favorites]);
+  return <section className="store-section">
+    <PageHeading title="Wishlist" action={<Link to="/store/cart">View bag</Link>}/>
+    {!result && <p role="status">Loading wishlist...</p>}
+    {result?.error && <p role="alert">{result.error}</p>}
+    {message && <p role="status">{message}</p>}
+    {result?.data?.items.length===0 && <Empty title="No saved products"><Link to="/store/catalog">Browse products</Link></Empty>}
+    <div className="wishlist-grid">{result?.data?.items.map(product => {
+      const available=productCanBeOrdered(product);
+      return <article className="panel" key={product.product_id}>
+        <h2>{product.description || product.stock_code}</h2>
+        <CatalogPrice product={product}/>
+        {product.saved_price != null && Number(product.saved_price)!==Number(product.current_price) &&
+          <p>Price when saved: {money(product.saved_price)}</p>}
+        <p>{!available ? 'Unavailable' : product.stock_quantity==null ? 'Stock checked at checkout' : product.stock_quantity+' in stock'}</p>
+        <FavoriteButton product={product}/>
+        <button className="button primary" disabled={!canAddToBag(product,cart,false)} onClick={()=>{
+          addToBag(setCart,product,1,false,false);setMessage('Added to your bag.');
+        }}>Add to bag</button>
+      </article>;
+    })}</div>
+    {result?.data?.next && <button className="button secondary" onClick={()=>setBefore(result.data.next)}>More saved products</button>}
+    {before && <button className="button secondary" onClick={()=>setBefore('')}>First page</button>}
   </section>;
 }

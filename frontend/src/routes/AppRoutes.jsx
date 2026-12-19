@@ -1,24 +1,36 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, Link, useLocation, useParams } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
 import { allowed, roles } from '../services/policy';
 import AdminLayout from '../layouts/AdminLayout';
 import RecordsLayout from '../layouts/RecordsLayout';
 import StoreLayout from '../layouts/StoreLayout';
-import Expenses from '../pages/Expenses';
 import Login from '../pages/Login';
 import AccountForm from '../pages/AccountForms';
-import Inventory from '../pages/Inventory';
-import BusinessIntelligence from '../pages/BusinessIntelligence';
 import ChangeAccountRole from '../pages/ChangeAccountRole';
-import { Overview, RecordList, RecordDetail, TeamAccounts, Reports } from '../pages/AdminPages';
-import { StoreHome, Catalog, StoreProduct, Cart, Checkout, Account, Orders, OrderDetails, StaffOrders, Invoices } from '../pages/StorePages';
+import { StoreHome, Wishlist, Catalog, StoreProduct, Cart, Checkout, Account, Orders, OrderDetails, StaffOrders, Invoices } from '../pages/StorePages';
 import { OrderHistory, OrderDetails as ReceiptDetails } from '../pages/OrderHistory';
-import { LogisticsLayout, LogisticsPage } from '../pages/Logistics';
 import { Empty } from '../components/UI';
 import CommunicationCenter, { NotificationCenter } from '../components/Communication';
-import { CourierWorkspace, OperationalInvoice, OperationalInvoiceList } from "../pages/OperationalOrders";
-import AccountSecurity from '../pages/AccountSecurity';
+import { NotificationSettings } from '../pages/CustomerExperience';
+
+const Expenses = lazy(() => import('../pages/Expenses'));
+const Inventory = lazy(() => import('../pages/Inventory'));
+const BusinessIntelligence = lazy(() => import('../pages/BusinessIntelligence'));
+const AccountSecurity = lazy(() => import('../pages/AccountSecurity'));
+const admin = () => import('../pages/AdminPages');
+const Overview = lazy(() => admin().then(module => ({ default: module.Overview })));
+const RecordList = lazy(() => admin().then(module => ({ default: module.RecordList })));
+const RecordDetail = lazy(() => admin().then(module => ({ default: module.RecordDetail })));
+const TeamAccounts = lazy(() => admin().then(module => ({ default: module.TeamAccounts })));
+const Reports = lazy(() => admin().then(module => ({ default: module.Reports })));
+const logistics = () => import('../pages/Logistics');
+const LogisticsLayout = lazy(() => logistics().then(module => ({ default: module.LogisticsLayout })));
+const LogisticsPage = lazy(() => logistics().then(module => ({ default: module.LogisticsPage })));
+const operations = () => import('../pages/OperationalOrders');
+const CourierWorkspace = lazy(() => operations().then(module => ({ default: module.CourierWorkspace })));
+const OperationalInvoice = lazy(() => operations().then(module => ({ default: module.OperationalInvoice })));
+const OperationalInvoiceList = lazy(() => operations().then(module => ({ default: module.OperationalInvoiceList })));
 
 export function RequireSession({ store = false, administrator = false, liveOnly = false, children }) {
   const { user, loading, demo } = useApp();
@@ -34,11 +46,10 @@ export function Access({ page, liveOnly = false, children }) {
   const { user, demo } = useApp();
   return !(liveOnly && demo) && allowed(user?.role, page, demo) ? children : <Navigate to="/unauthorized" replace/>;
 }
-function AccountHome() {
+function AccountHome({ entry = false }) {
   const { user,loading } = useApp();
   if (loading) return <p role="status" className="loading">Checking your session…</p>;
-  if (user?.role === 'logistics_manager') return <Navigate to="/login" replace/>;
-  return <Navigate to={roles[user?.role]?.home || '/login'} replace/>;
+  return <Navigate to={roles[user?.role]?.home || (entry && import.meta.env?.DEV ? '/login/super-admin' : '/login')} replace/>;
 }
 function LegacyOverview() {
   const { user } = useApp();
@@ -62,11 +73,14 @@ function RecordRoute({ resource }) {
 }
 export default function AppRoutes() {
   const { notice, user } = useApp();
-  return <><a className="skip-link" href="#main-content">Skip to content</a>{notice && user && <div role="status" className="global-notice">{notice}</div>}<Routes>
-    <Route path="/" element={import.meta.env?.DEV ? <Navigate to="/admin" replace/> : <AccountHome/>}/><Route path="/login/:role?" element={<Login/>}/><Route path="/register" element={<AccountForm key="register" mode="register"/>}/>
+  return <><a className="skip-link" href="#main-content">Skip to content</a>{notice && user && <div role="status" className="global-notice">{notice}</div>}<Suspense fallback={<main className="loading" role="status">Loading workspace?</main>}><Routes>
+    <Route path="/" element={<AccountHome entry/>}/><Route path="/login/:role?" element={<Login/>}/><Route path="/register" element={<AccountForm key="register" mode="register"/>}/>
     <Route path="/forgot-password" element={<AccountForm key="forgot" mode="forgot"/>}/><Route path="/reset-password" element={<AccountForm key="reset" mode="reset"/>}/>
     <Route path="/change-password" element={<AccountForm key="change" mode="change"/>}/><Route path="/create-account" element={<Navigate to="/app/users/create" replace/>}/>
+    <Route path="/notification-settings" element={<NotificationSettings/>}/>
     <Route path="/courier" element={<CourierWorkspace/>}/>
+    <Route path="/courier/messages" element={<CourierWorkspace messages/>}/>
+    <Route path="/courier/notifications" element={<CourierWorkspace notifications/>}/>
     <Route path="/operational-invoices" element={<OperationalInvoiceList/>}/>
     <Route path="/operational-invoices/:id" element={<OperationalInvoice/>}/>
     <Route path="/logistics-manager" element={<LogisticsLayout/>}>
@@ -94,11 +108,12 @@ export default function AppRoutes() {
     </Route>
     <Route path="/store" element={<StorefrontAccess/>}>
       <Route index element={<StoreHome/>}/><Route path="catalog" element={<Catalog/>}/><Route path="products/:id" element={<StoreProduct/>}/><Route path="cart" element={<Cart/>}/><Route path="checkout" element={<RequireSession store><Checkout/></RequireSession>}/><Route path="account" element={<RequireSession store><Account/></RequireSession>}/><Route path="orders" element={<RequireSession store><Orders/></RequireSession>}/><Route path="orders/:id" element={<RequireSession store><OrderDetails/></RequireSession>}/><Route path="invoices" element={<RequireSession store><Invoices/></RequireSession>}/>
+      <Route path="wishlist" element={<RequireSession store liveOnly><Wishlist/></RequireSession>}/>
       <Route path="account/support" element={<RequireSession store liveOnly><CommunicationCenter/></RequireSession>}/>
       <Route path="account/notifications" element={<RequireSession store liveOnly><NotificationCenter/></RequireSession>}/>
       <Route path="order-history" element={<RequireSession store><OrderHistory/></RequireSession>}/><Route path="order-history/:id" element={<RequireSession store><ReceiptDetails/></RequireSession>}/>
     </Route>
     <Route path="/unauthorized" element={<main id="main-content" className="standalone"><Empty title="This space is not available to your account">The server remains the authority for permissions.<p><Link to={roles[user?.role]?.home || '/login'} className="button primary">Back to my workspace</Link></p></Empty></main>}/>
     <Route path="*" element={<main id="main-content" className="standalone"><Empty title="Page not found"><Link to="/">Return to your workspace</Link></Empty></main>}/>
-  </Routes></>;
+  </Routes></Suspense></>;
 }

@@ -27,6 +27,7 @@ export default function RecordsLayout() {
           <div className="records-profile-menu">
             <strong>{user.first_name} {user.last_name}</strong>
             <small>{roles[user.role].title}</small>
+            <Link to="/notification-settings">Notification preferences</Link>
             <Link to="/change-password">Change password</Link>
             <button type="button" onClick={signOut}>Sign out</button>
           </div>

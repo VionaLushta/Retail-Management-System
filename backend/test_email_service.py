@@ -29,6 +29,15 @@ class EmailTests(unittest.TestCase):
         self.assertLess([c[0] for c in connection.method_calls].index('starttls'),
                         [c[0] for c in connection.method_calls].index('login'))
 
+    def test_production_smtp_uses_only_process_secrets(self):
+        environment = {'APP_ENV': 'production', 'SMTP_ENABLED': 'true',
+                       'SMTP_USERNAME': 'production@example.test', 'SMTP_APP_PASSWORD': 'test-app-password'}
+        with patch.dict(mail.os.environ, environment, clear=True):
+            self.assertTrue(mail.send_email(self.user['email'], 'Probe', 'Test message'))
+        self.config.assert_not_called()
+        connection = self.smtp.return_value.__enter__.return_value
+        connection.login.assert_called_once_with('production@example.test', 'test-app-password')
+
     def test_login_templates_match_authenticated_roles_and_use_utc(self):
         moment = datetime(2026, 11, 15, 12, 30, tzinfo=timezone.utc)
         self.assertTrue(mail.notify_account_event(self.user, 'login', occurred_at=moment))

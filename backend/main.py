@@ -23,6 +23,7 @@ from .logistics import router as logistics_router
 from .communication import router as communication_router
 from .product_pricing import router as pricing_router
 from .operations import router as operations_router
+from .customer_experience import router as experience_router
 from .bi_routes import router as bi_router
 from .database import DatabaseAccessError, check_database_readiness, read_only_connection
 from . import neon_runtime
@@ -107,6 +108,7 @@ app.include_router(communication_router)
 app.include_router(pricing_router)
 app.include_router(bi_router)
 app.include_router(operations_router)
+app.include_router(experience_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '::1'])
 
 

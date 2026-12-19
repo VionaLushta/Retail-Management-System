@@ -51,7 +51,7 @@ export default function AdminSearch() {
     <form role="search" onSubmit={event => { event.preventDefault(); setOpen(true); }}>
       <Search size={18} aria-hidden="true"/>
       <input type="search" aria-label="Search business records" placeholder="Search records or order #" maxLength={100}
-        value={term} onChange={event => { setResults(null); setTerm(event.target.value); setOpen(true); }} onFocus={() => setOpen(true)}/>
+        value={term} onChange={event => { setTerm(event.target.value); setOpen(true); }} onFocus={() => setOpen(true)}/>
     </form>
     {open && query && <div className="admin-search-results">
       {!results && <p role="status">Searching…</p>}

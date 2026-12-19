@@ -8,7 +8,7 @@ COURIER_NAMES = {'lumi': 'Posta Lumi', 'mali': 'Posta Mali', 'ylli': 'Posta Ylli
 
 def send_order_status(email, order_id, status):
     labels = {'confirmed': 'Konfirmuar', 'processing': 'Në përpunim', 'shipped': 'Dërguar',
-              'delivered': 'Dorëzuar', 'cancelled': 'Anuluar'}
+              'delivered': 'Dorëzuar', 'cancelled': 'Anuluar', 'out_for_delivery': 'Ne dorezim', 'failed': 'Dorezimi nuk u krye'}
     subject = f'Porosia #{order_id} · {labels[status]}'
     return send_email(email, subject, f'Statusi i porosisë #{order_id}: {labels[status]}.')
 

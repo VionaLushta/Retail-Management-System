@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from psycopg.errors import CheckViolation, UndefinedColumn, UndefinedFunction, UndefinedTable, UniqueViolation
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from psycopg.types.json import Jsonb
@@ -98,19 +98,22 @@ def assign(order_id: OrderID, payload: Assignment, actor=Depends(auth.get_curren
 
 
 @router.get('/courier/deliveries',dependencies=[COURIER])
-def deliveries(before: Annotated[int | None, Query(gt=0,le=9223372036854775807)]=None, user=Depends(auth.get_current_user)):
+def deliveries(before: Annotated[int | None, Query(gt=0,le=9223372036854775807)]=None,
+               order_id: Annotated[int | None, Query(gt=0,le=9223372036854775807)]=None,
+               user=Depends(auth.get_current_user)):
     with account_connection() as db:
         items=db.execute("""SELECT o.order_id::text, s.status,s.history,s.collection_status,s.collected_at,
             o.address,o.city,o.postal_code,o.phone,o.total,o.currency,o.payment_method
             FROM public.logistics_shipments s JOIN public.customer_orders o USING(order_id)
             WHERE s.assigned_user_id=%s AND (%s::bigint IS NULL OR o.order_id<%s)
-            ORDER BY o.order_id DESC LIMIT 51""",(user['user_id'],before,before)).fetchall()
+              AND (%s::bigint IS NULL OR o.order_id=%s)
+            ORDER BY o.order_id DESC LIMIT 51""",(user['user_id'],before,before,order_id,order_id)).fetchall()
     return {'items':items[:50],'next':items[49]['order_id'] if len(items)>50 else None}
 
 
 @router.patch('/courier/deliveries/{order_id}',dependencies=[COURIER,MUTATION])
-def update_delivery(order_id: OrderID,payload: ShipmentUpdate,user=Depends(auth.get_current_user)):
-    return move_shipment(order_id,payload,user,assigned=True)
+def update_delivery(order_id: OrderID,payload: ShipmentUpdate, user=Depends(auth.get_current_user), tasks: BackgroundTasks = None):
+    return move_shipment(order_id,payload,user,assigned=True,tasks=tasks)
 
 
 def invoice_data(db, order_id, user, *, include_private=False):

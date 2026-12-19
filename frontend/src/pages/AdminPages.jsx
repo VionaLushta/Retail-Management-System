@@ -172,7 +172,9 @@ export function RecordList({ resource, selectedId }) {
   return <>
     <PageHeading title={title} action={manageProducts
       ? <button className="button primary" onClick={() => setCreatingProduct(true)}><Plus size={17}/> Create product</button>
-      : manageCustomers && <button className="button primary" onClick={() => setCreatingCustomer(true)}><Plus size={17}/> Create customer</button>}/>
+      : manageCustomers ? <button className="button primary" onClick={() => setCreatingCustomer(true)}><Plus size={17}/> Create customer</button>
+      : resource === 'invoices' && !demo && ['super_admin', 'payment_admin'].includes(user.role)
+        ? <Link className="button secondary" to="/operational-invoices">Operational invoices</Link> : null}/>
     {createdCustomer && <p className="success-box" role="status">Customer created.{' '}
       <Link to={`/app/customers/${createdCustomer.customer_id}`}>View created customer</Link></p>}
     {creatingCustomer && <CustomerDialog onClose={() => setCreatingCustomer(false)} onSaved={row => {

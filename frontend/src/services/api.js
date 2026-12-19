@@ -66,14 +66,24 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     communicationThread: (id, action, { body, page, signal } = {}) => {
       if (!/^[\da-f-]{36}$/i.test(id)) throw new ApiError(404);
       const path = '/communication/threads/' + id;
+      if (action === 'details') return request(path, { signal });
       if (action === 'list') return request(path + '/messages?page=' + page, { signal });
       if (action === 'reply') return request(path + '/messages', { method: 'POST', body });
       if (action === 'read') return request(path + '/read', { method: 'POST' });
-      if (action === 'archive') return request(path, { method: 'PATCH', body });
+      if (action === 'archive' || action === 'star') return request(path, { method: 'PATCH', body });
       throw new ApiError(404);
     },
     createConversation: body => request('/communication/threads', { method: 'POST', body }),
     markNotificationsRead: event_key => request('/communication/notifications/read', { method: 'POST', body: { event_key } }),
+    favorites: signal => request('/my/wishlist/ids', { signal }),
+    wishlist: (before, signal) => request('/my/wishlist' + (before ? '?before=' + encodeURIComponent(before) : ''), { signal }),
+    setFavorite: (id, saved) => request('/my/wishlist/' + encodeURIComponent(id), { method: saved ? 'PUT' : 'DELETE' }),
+    notificationPreferences: signal => request('/auth/notification-preferences', { signal }),
+    saveNotificationPreferences: body => request('/auth/notification-preferences', { method:'PUT', body }),
+    orderTracking: (id, signal) => request('/orders/' + encodeURIComponent(id) + '/tracking', { signal }),
+    shareLocation: (id, body) => request('/courier/deliveries/' + encodeURIComponent(id) + '/location', { method: 'PUT', body }),
+    stopSharing: id => request('/courier/deliveries/' + encodeURIComponent(id) + '/location', { method: 'DELETE' }),
+    saveEstimate: (id, body) => request('/logistics/shipments/' + encodeURIComponent(id) + '/estimate', { method: 'PUT', body }),
     me: () => request('/auth/me', { notifyOnUnauthorized: false }),
     activeSessions: signal => request('/auth/sessions', { signal }),
     securityAudit: signal => request('/auth/security-audit', { signal }),
@@ -93,7 +103,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     setEurPrice: (id, price) => request('/staff/products/' + encodeURIComponent(id) + '/eur-price', { method:'PUT', body:{price} }),
     courierAccounts: () => request('/staff/couriers'),
     assignCourier: (id, user_id) => request('/staff/deliveries/' + encodeURIComponent(id) + '/courier', {method:'PUT',body:{user_id}}),
-    courierDeliveries: before => request('/courier/deliveries' + (before ? '?before=' + encodeURIComponent(before) : '')),
+    courierDeliveries: (before, orderId) => {
+      const query = new URLSearchParams({ ...(before && { before }), ...(orderId && { order_id: orderId }) }).toString();
+      return request('/courier/deliveries' + (query ? '?' + query : ''));
+    },
     courierUpdate: (id, body) => request('/courier/deliveries/' + encodeURIComponent(id), {method:'PATCH',body}),
     operationalInvoices: before => request('/operational-invoices' + (before ? '?before=' + encodeURIComponent(before) : '')),
     operationalInvoice: id => request('/operational-invoices/' + encodeURIComponent(id)),

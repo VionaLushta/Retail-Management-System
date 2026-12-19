@@ -1,6 +1,8 @@
 ﻿import React, { useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
+import CommunicationCenter, { NotificationBell, NotificationCenter } from '../components/Communication';
+import { CourierLocation } from './CustomerExperience';
 import { PageHeading } from '../components/UI';
 import { money } from '../services/policy';
 
@@ -36,6 +38,7 @@ function DeliveryCard({ row, onChange }) {
     <details><summary>Delivery history</summary><ul>{row.history.map((entry,i) =>
       <li key={i}>{entry.event==='courier_assignment' ? 'Courier assignment' : label(entry.status)}
         {entry.notes && ' · '+entry.notes} · {new Date(entry.at).toLocaleString()}</li>)}</ul></details>
+    {['in_transit','out_for_delivery'].includes(row.status) && api.shareLocation && <CourierLocation id={row.order_id}/>}
     {nextStates[row.status]?.length > 0 && <form className="form-grid" onSubmit={submit}>
       <label>Update status<select required value={next} onChange={event=>setNext(event.target.value)}>
         <option value="">Select status</option>{nextStates[row.status].map(value=><option key={value} value={value}>{label(value)}</option>)}
@@ -48,23 +51,35 @@ function DeliveryCard({ row, onChange }) {
   </section>;
 }
 
-export function CourierWorkspace() {
+export function CourierWorkspace({ messages = false, notifications = false }) {
   const { api,user,loading,demo,logout }=useApp();
+  const [params] = useSearchParams();
+  const orderId = params.get('order');
   const [before,setBefore]=useState('');
   const [revision,refresh]=useState(0);
   const [result,setResult]=useState(null);
   useEffect(()=>{
-    if (user?.role!=='courier' || demo) return;
+    if (user?.role!=='courier' || demo || messages || notifications) return;
     let current=true;
-    api.courierDeliveries(before).then(data=>{if(current)setResult({data});},
+    setResult(null);
+    api.courierDeliveries(orderId ? '' : before, orderId).then(data=>{if(current)setResult({data});},
       error=>{if(current)setResult({error:error.message});});
     return ()=>{current=false;};
-  },[api,before,revision,user,demo]);
+  },[api,before,revision,user,demo,messages,notifications,orderId]);
   if (loading) return <p role="status">Checking your session…</p>;
   if (!user) return <Navigate replace to="/login/courier"/>;
   if (demo || user.role!=='courier') return <Navigate replace to="/unauthorized"/>;
+  if (messages || notifications) return <main id="main-content" className="store-section">
+    <Link to="/courier">Back to deliveries</Link>
+    <NotificationBell/>
+    {messages ? <CommunicationCenter/> : <NotificationCenter/>}
+  </main>;
   return <main className="store-section" id="main-content">
-    <PageHeading title="My deliveries" description="Delivery updates and collection records for your assignments."/>
+    <Link to="/notification-settings">Notification preferences</Link>
+    <PageHeading title={orderId ? `Delivery for order #${orderId}` : 'My deliveries'}
+      description="Delivery updates and collection records for your assignments."
+      action={orderId && <Link to="/courier">All deliveries</Link>}/>
+    <NotificationBell/>
     <button className="button secondary" onClick={async()=>{try {await logout();} catch(error){setResult({error:error.message});}}}>Sign out</button>
     {result?.error && <p role="alert">{result.error}</p>}
     {!result && <p role="status">Loading deliveries…</p>}
@@ -131,8 +146,9 @@ export function OperationalInvoice() {
   useEffect(()=>{
     if (!permitted) return;
     let current=true;
+    setError('');
     api.operationalInvoice(id).then(value=>{if(current)setRecord({id,value});},
-      failure=>{if(current)setError(failure.status===404?'An invoice is issued after order confirmation.':failure.message);});
+      failure=>{if(current)setError(failure.status===404?'No invoice is available for this order.':failure.message);});
     return ()=>{current=false;};
   },[api,id,permitted]);
   const data=record?.id===id ? record.value : null;
@@ -172,6 +188,7 @@ export function OperationalInvoice() {
     <Link to={user.role==='customer'?'/store/orders':user.role==='payment_admin'?'/app/invoices':'/app/orders'}>Back to workspace</Link>
     <PageHeading title={data ? 'Invoice '+data.invoice_no : 'Operational invoice'}/>
     {error && <p role="alert">{error}</p>}
+    {!data && !error && <p role="status">Loading invoice...</p>}
     {data && <>
       <section className="panel">
         <h2>{label(data.payment_status)}</h2>
@@ -204,21 +221,23 @@ export function OperationalInvoiceList() {
   useEffect(()=>{
     if (!allowed) return;
     let current=true;
+    setResult(null);
     api.operationalInvoices(before).then(data=>{if(current)setResult({data});},
       error=>{if(current)setResult({error:error.message});});
     return ()=>{current=false;};
   },[api,before,allowed]);
-  if (loading) return <p role="status">Checking your session?</p>;
+  if (loading) return <p role="status">Checking your session...</p>;
   if (!user) return <Navigate replace to="/login"/>;
   if (!allowed) return <Navigate replace to="/unauthorized"/>;
   return <main className="store-section" id="main-content">
     <PageHeading title="Operational invoices"/>
     <Link to={user.role==='customer'?'/store/account':'/app/invoices'}>Back to workspace</Link>
     {result?.error && <p role="alert">{result.error}</p>}
+    {!result && <p role="status">Loading invoices...</p>}
     {result?.data?.items.length===0 && <p>No operational invoices.</p>}
     {result?.data?.items.map(row=><div className="rank-row" key={row.order_id}>
       <Link to={'/operational-invoices/'+row.order_id}>{row.invoice_no}</Link>
-      <span>{money(row.total,row.currency)} ? {label(row.status)}</span>
+      <span>{money(row.total,row.currency)} &middot; {label(row.status)}</span>
     </div>)}
     {result?.data?.next && <button className="button secondary" onClick={()=>setBefore(result.data.next)}>Older invoices</button>}
     {before && <button className="button secondary" onClick={()=>setBefore('')}>Latest invoices</button>}

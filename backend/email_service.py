@@ -1,8 +1,9 @@
-"""Best-effort account notifications. SMTP secrets live only in backend/.env."""
+"""Best-effort account notifications. Production SMTP secrets come from the process environment."""
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import format_datetime, make_msgid
 import logging
+import os
 from pathlib import Path
 import smtplib
 import ssl
@@ -45,7 +46,8 @@ def send_email(recipient, subject, body, *, html=None, retry=True):
     accepted = False
     try:
         # Do not import root/database settings or interpolate other environment secrets.
-        config = dotenv_values(CONFIG_PATH, interpolate=False)
+        config = (os.environ if os.getenv('APP_ENV') == 'production'
+                  else dotenv_values(CONFIG_PATH, interpolate=False))
         if (config.get('SMTP_ENABLED') or 'false').strip().lower() != 'true':
             logger.info('account_email skipped reason=smtp_disabled')
             return False

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from . import auth, neon_runtime
 from .account_database import account_connection
-from .communication import publish_order_event
+from .communication import email_allowed, publish_order_event
 from .database import DatabaseAccessError
 from .order_email import send_order_confirmation, send_order_status
 from .routes import DB, STOCK_VALUE
@@ -227,8 +227,9 @@ def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTas
         updated = db.execute('UPDATE public.customer_orders SET status=%s WHERE order_id=%s RETURNING ' +
                              columns, (payload.status, order_id)).fetchone()
         publish_order_event(db, order_id, payload.status)
-        recipient = db.execute('SELECT email FROM public.users WHERE user_id=%s', (row['user_id'],)).fetchone()
-    tasks.add_task(send_order_status, recipient['email'], order_id, payload.status)
+        recipient = db.execute('SELECT email,to_jsonb(users)->\'notification_preferences\' AS notification_preferences FROM public.users WHERE user_id=%s', (row['user_id'],)).fetchone()
+    if email_allowed(recipient, 'delivery' if payload.status in ('shipped','delivered') else 'order'):
+        tasks.add_task(send_order_status, recipient['email'], order_id, payload.status)
     return updated
 
 
@@ -383,11 +384,13 @@ def place_order(payload: CheckoutRequest, tasks: BackgroundTasks, customer=CUSTO
             receipt, new_items = save_order(db, customer['user_id'], payload)
             if new_items is not None:
                 publish_order_event(db, int(receipt.order_id), 'placed')
+                recipient=db.execute("SELECT to_jsonb(users)->'notification_preferences' AS notification_preferences FROM public.users WHERE user_id=%s",
+                                     (customer['user_id'],)).fetchone()
     except CheckViolation as exc:
         if exc.diag.constraint_name == 'customer_orders_stock_available':
             raise HTTPException(409, 'Product availability or stock changed.') from exc
         raise
-    if new_items is not None:
+    if new_items is not None and email_allowed(recipient, 'order'):
         tasks.add_task(send_order_confirmation, {'email': customer['email']}, receipt, new_items)
     return receipt
 

@@ -12,7 +12,7 @@ def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args in (['--help'], ['-h']):
         print('Manual SMTP test: python -B -m backend.smtp_probe')
-        print('Uses backend/.env. Prompts locally for one recipient; sends one test message.')
+        print('Uses the production process environment or local backend/.env. Sends one test message.')
         print('Does not verify login notifications or connect to the database.')
         return 0
     if args:

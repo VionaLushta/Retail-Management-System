@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createApi } from '../services/api';
-import { createDemoApi, demoUser } from '../demo/fixtures';
+import { demoUser } from '../demo/user';
 import { roles } from '../services/policy';
 import { mergeGuestBag, readBag, saveBag } from '../services/cart-storage';
 
@@ -37,7 +37,17 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
   const [generation, setGeneration] = useState(0);
   const real = useMemo(() => apiFactory({ base: import.meta.env?.VITE_API_BASE || '/api',
     onExpired: () => { if (!demoRef.current) { setUser(null); setNotice('Your session has expired. Sign in again.'); } } }), [apiFactory]);
-  const api = useMemo(() => demo ? createDemoApi() : real, [demo, real]);
+  const [demoApi, setDemoApi] = useState(null);
+  const [demoError, setDemoError] = useState(false);
+  useEffect(() => {
+    if (!demo || demoApi) return;
+    let active = true;
+    import('../demo/fixtures').then(({ createDemoApi }) => {
+      if (active) setDemoApi(createDemoApi());
+    }).catch(() => { if (active) setDemoError(true); });
+    return () => { active = false; };
+  }, [demo, demoApi]);
+  const api = demo ? demoApi : real;
   useEffect(() => {
     if (demo) return;
     let cancelled = false;
@@ -65,6 +75,7 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
   function enterDemo(role) {
     if (!Object.hasOwn(roles, role)) return;
     demoRef.current = true;
+    setDemoError(false);
     setBags(current => ({ ...current, demo: [] }));
     setDemo(true); setUser(demoUser(role)); setLoading(false); setNotice('');
   }
@@ -99,6 +110,33 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
     const updated = await api.updateProfile(details);
     setUser(current => current?.user_id === updated.user_id ? updated : current);
   }
+  const [favorites, setFavorites] = useState(null);
+  const [favoriteError, setFavoriteError] = useState('');
+  const favoriteOwner = !demo && user?.role === 'customer' ? user.user_id : null;
+  useEffect(() => {
+    setFavorites(null); setFavoriteError('');
+    if (!favoriteOwner || !api?.favorites) return;
+    const controller = new AbortController();
+    api.favorites(controller.signal).then(ids => {
+      if (!controller.signal.aborted) setFavorites({ owner: favoriteOwner, ids: new Set(ids) });
+    }).catch(() => {
+      if (!controller.signal.aborted) setFavoriteError('Wishlist is temporarily unavailable.');
+    });
+    return () => controller.abort();
+  }, [api, favoriteOwner]);
+  async function setFavorite(id, saved) {
+    await api.setFavorite(id, saved);
+    setFavorites(previous => {
+      if (previous?.owner !== favoriteOwner) return previous;
+      const ids = new Set(previous.ids);
+      if (saved) ids.add(String(id)); else ids.delete(String(id));
+      return { owner: favoriteOwner, ids };
+    });
+  }
+  if (demo && !demoApi) return <main className="loading" role={demoError ? 'alert' : 'status'}>
+    {demoError ? <>Could not load the demo. <button type="button" onClick={exitDemo}>Return to sign-in</button></>
+      : 'Loading demo workspace?'}
+  </main>;
   return <Context.Provider value={{ demo, user, loading, notice, setNotice, api, accountApi: real, login, logout, clearSession, updateProfile,
-    enterDemo, exitDemo, cart, setCart }}>{children}</Context.Provider>;
+    enterDemo, exitDemo, cart, setCart, setFavorite, favoriteError, favorites: favorites?.owner === favoriteOwner ? favorites?.ids : null }}>{children}</Context.Provider>;
 }

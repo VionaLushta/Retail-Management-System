@@ -40,7 +40,7 @@ export default function AdminLayout() {
             {links.map(key => {
               const [name, Icon] = items[key];
               const target = key === 'overview' ? roles[user.role].home : `/app/${key}`;
-              return <NavLink key={key} aria-label={name} title={name} to={target} onClick={() => setMobile(false)}>
+              return <NavLink key={key} aria-label={name} title={name} end={key === 'overview'} to={target} onClick={() => setMobile(false)}>
                 <Icon size={19}/><span>{name}</span>
               </NavLink>;
             })}
@@ -57,6 +57,7 @@ export default function AdminLayout() {
         {user.role === 'super_admin' && <AdminSearch/>}
         <div className="topbar-right">
           <NotificationBell/>
+          {!demo && <Link className="text-link" to="/notification-settings">Notification preferences</Link>}
           {demo && <Badge tone="amber">DEMO DATA</Badge>}
           <button aria-label={dark ? 'Use light mode' : 'Use dark mode'} onClick={() => setDark(value => !value)}>{dark ? <Sun size={19}/> : <Moon size={19}/>}</button>
           {!demo && user.role === 'super_admin' && <Link to="/create-account" className="text-link admin-create-account">Create account</Link>}
