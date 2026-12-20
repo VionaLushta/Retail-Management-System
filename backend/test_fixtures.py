@@ -92,6 +92,13 @@ class FixtureDB:
             return self.connection.execute('SELECT 1')
         query = query.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
         from .pricing import EFFECTIVE_PRICE, PROMOTION_PROJECTION, REGULAR_PRICE
+        if catalog_write:
+            from .routes import _catalog_writer_projection
+            query = query.replace(_catalog_writer_projection(EFFECTIVE_PRICE), 'unit_price')
+            query = query.replace(_catalog_writer_projection(PROMOTION_PROJECTION),
+                                  'unit_price AS regular_price, NULL AS sale_ends_at')
+            query = query.replace('(stock_quantity::text)::bigint', 'stock_quantity')
+            query = query.replace('catalog_metadata AS catalog_metadata', 'NULL AS catalog_metadata')
         query = query.replace(EFFECTIVE_PRICE, 'unit_price')
         query = query.replace(PROMOTION_PROJECTION, 'unit_price AS regular_price, NULL AS sale_ends_at')
         query = query.replace(REGULAR_PRICE, 'unit_price')

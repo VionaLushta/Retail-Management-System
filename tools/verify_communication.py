@@ -220,7 +220,7 @@ def run_authenticated_browser(root, output, password, script, *, settings=None):
                 if not server.started:
                     raise RuntimeError('Isolated audit API did not start.')
                 subprocess.run(['node','tools/'+script],cwd=root/'frontend',
-                               env=environment,check=True,timeout=220)
+                               env=environment,check=True,timeout=360 if script=='functional-audit-browser.mjs' else 220)
             finally:
                 server.should_exit = True
                 worker.join(15)

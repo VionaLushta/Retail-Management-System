@@ -540,6 +540,14 @@ def exercise(connect,profile,output):
                     eur_invoice=f'/api/operational-invoices/{eur_id}'
                     card={'request_id':str(uuid4()),'kind':'payment','amount':'14.80','reference':'staging-terminal'}
                     assert client.post(eur_invoice+'/payments',json=card).json()['payment_status']=='paid'
+                    with patch.object(logistics,'account_connection',writer):
+                        route='/api/logistics/shipments'
+                        card_rows=client.get(route,params={'collection':'card','sort':'oldest'}).json()
+                        assert next(row for row in card_rows if row['order_id']==str(eur_id))['payment_status']=='paid'
+                        found=client.get(route,params={'search':'  staging courier  ','status':'delivered'}).json()
+                        assert {str(first),str(eur_id)}.issubset({row['order_id'] for row in found})
+                        assert client.get(route,params={'search':'%_!'}).json()==[]
+
                     current=actors['customer']
                     assert client.get(eur_invoice).json()['currency']=='EUR'
                     assert client.post(eur_invoice+'/payments',json=card).status_code==403

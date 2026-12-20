@@ -5,7 +5,7 @@ import { useApp } from '../../contexts/AppContext';
 import { Activity, CashSummary, Summary } from './Summary';
 import { DeliveryMap, Network } from './Network';
 import { Orders, Shipments } from './Records';
-import { destination, EmptyState, Filters, Pager, Panel, recipient, stages, State } from './ui';
+import { EmptyState, Filters, Pager, Panel, stages, State } from './ui';
 
 export const sections = {
   overview: ['Overview', 'Monitor order intake, dispatch, delivery and cash collection.'],
@@ -29,14 +29,6 @@ const resources = {
   shipments: 'shipments', map: 'shipments', payments: 'shipments', failed: 'shipments', returns: 'shipments', activity: 'shipments',
 };
 
-const dateValue = row => Date.parse(row.created_at || row.history?.[0]?.at || '') || 0;
-const sorters = {
-  default: () => 0,
-  oldest: (a, b) => dateValue(a) - dateValue(b),
-  newest: (a, b) => dateValue(b) - dateValue(a),
-  destination: (a, b) => (a.municipality || a.city || '').localeCompare(b.municipality || b.city || ''),
-};
-
 export default function LogisticsSection({ section }) {
   const { api, user } = useApp();
   const [page, setPage] = useState(1);
@@ -52,13 +44,24 @@ export default function LogisticsSection({ section }) {
   const resource = resources[section];
   const paginated = ['orders', 'shipments'].includes(resource);
   const activeStatus = Object.hasOwn(stages, params.get('status')) ? params.get('status') : '';
-  const status = ({ failed: 'failed', returns: 'returned', shipments: activeStatus })[section] || '';
+  const status = ({ failed: 'failed', returns: 'returned', shipments: activeStatus, orders:localFilter })[section] || '';
+  const [delayedSearch,setDelayedSearch]=useState('');
+  useEffect(()=>{
+    if (!paginated || section==='activity') return;
+    const timer=setTimeout(()=>setDelayedSearch(query.trim()),250);
+    return ()=>clearTimeout(timer);
+  },[query,paginated,section]);
+  const search=paginated && section!=='activity' ? delayedSearch : '';
+  const collection=section==='payments' ? localFilter : '';
   const reload = () => refresh(value => value + 1);
   useEffect(() => {
     if (!resource) return;
     const controller = new AbortController();
     const options = paginated ? { page } : {};
     if (status) options.status = status;
+    if (search) options.search = search;
+    if (collection) options.collection = collection;
+    if (paginated && section!=='activity' && sort!=='default') options.sort=sort;
     setState(previous => ({ ...previous, loading: true, error: '' }));
     let pending=false;
     const load=()=>{
@@ -78,7 +81,7 @@ export default function LogisticsSection({ section }) {
     load();
     const timer=paginated ? setInterval(load,10000) : null;
     return () => {controller.abort();clearInterval(timer);};
-  }, [api, page, paginated, resource, revision, section, status]);
+  }, [api, page, paginated, resource, revision, section, status, search, collection, sort]);
 
   useEffect(() => {
     if (!message) return;
@@ -106,14 +109,7 @@ export default function LogisticsSection({ section }) {
 
   const [title, description] = sections[section];
   const term = query.trim().toLowerCase();
-  const pageRows = paginated ? state.data?.slice(0, 25) ?? [] : [];
-  const rows = pageRows.filter(row => {
-    if (section === 'activity') return true;
-    if (localFilter && section === 'orders' && row.status !== localFilter) return false;
-    if (localFilter && section === 'payments' && (['cash', 'card'].includes(localFilter) ? row.payment_method !== localFilter : row.payment_method !== 'cash' || row.collection_status !== localFilter)) return false;
-    return [row.order_id, row.tracking_code, row.municipality, destination(row), recipient(row), row.courier].some(value =>
-      String(value ?? '').toLowerCase().includes(term));
-  }).sort(sorters[sort]);
+  const rows = paginated ? state.data?.slice(0,25) ?? [] : [];
 
   return <div className="lg-stack">
     <div className="lg-page-head"><div><h1>{title}</h1><p>{description}</p></div>{resource &&
@@ -130,20 +126,21 @@ export default function LogisticsSection({ section }) {
       {resource === 'couriers' && state.data && <Network data={state.data} section={section} busy={busy} mutate={mutate} query={query} setQuery={setQuery}/>}
       {paginated && <>
         {section === 'payments' && (state.summary ? <CashSummary summary={state.summary}/> : <p className="lg-muted">Cash totals are temporarily unavailable.</p>)}
-        <Filters query={query} onQuery={setQuery} placeholder={section === 'activity' ? 'Search events on this page' : 'Search this page'}>
+        <Filters query={query} onQuery={value=>{setQuery(value);if(section!=='activity')setPage(1);}}
+          placeholder={section === 'activity' ? 'Search events on this page' : section==='orders' ? 'Search incoming orders' : 'Search shipments'}>
           {section === 'shipments' && <label>Status<select aria-label="Status" value={activeStatus} onChange={event => { setParams(event.target.value ? { status: event.target.value } : {}); setPage(1); }}>
             <option value="">All statuses</option>{Object.entries(stages).map(([key, name]) => <option value={key} key={key}>{name}</option>)}</select></label>}
-          {['orders', 'payments', 'activity'].includes(section) && <label>{section === 'payments' ? 'Collection' : 'Status'}<select aria-label={section === 'payments' ? 'Collection' : 'Status'} value={localFilter} onChange={event => setLocalFilter(event.target.value)}>
+          {['orders', 'payments', 'activity'].includes(section) && <label>{section === 'payments' ? 'Collection' : 'Status'}<select aria-label={section === 'payments' ? 'Collection' : 'Status'} value={localFilter} onChange={event => {setLocalFilter(event.target.value);setPage(1);}}>
             <option value="">All</option>{Object.entries(section === 'orders' ? { pending: 'Pending', confirmed: 'Confirmed', processing: 'Processing' } :
               section === 'payments' ? { cash: 'Cash on delivery', card: 'Card on delivery', collected: 'Cash collected', pending: 'Cash pending', failed: 'Collection failed' } : stages).map(([key, name]) =>
               <option value={key} key={key}>{name}</option>)}</select></label>}
-          {section !== 'activity' && <label>Sort<select value={sort} onChange={event => setSort(event.target.value)}><option value="default">API order</option><option value="newest">Newest on page</option><option value="oldest">Oldest on page</option><option value="destination">Destination A–Z</option></select></label>}
+          {section !== 'activity' && <label>Sort<select value={sort} onChange={event => {setSort(event.target.value);setPage(1);}}><option value="default">API order</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="destination">Destination A–Z</option></select></label>}
         </Filters>
         {section === 'map' ? <DeliveryMap rows={rows} coverage={state.coverage}/> : section === 'activity' ? <Activity rows={rows} query={term} status={localFilter}/> :
           <Panel>{section === 'orders' ? <Orders rows={rows} busy={busy} mutate={mutate} error={error}/> : <Shipments rows={rows} section={section} busy={busy} mutate={mutate} error={error}/>}</Panel>}
         <Pager page={page} hasNext={(state.data?.length ?? 0) > 25 && page < 100000} onPage={setPage} count={rows.length}/>
         {section === 'orders' && <p className="lg-muted">Recipient and street details become available in the shipment record.</p>}
-        {section === 'failed' && <p className="lg-muted">Use “Out for delivery” to retry a shipment. Scheduled delivery appointments require a scheduling service.</p>}
+        {section === 'failed' && <p className="lg-muted">Use “Out for delivery” to retry a shipment. Open a shipment to reschedule it.</p>}
         {section === 'returns' && <p className="lg-muted">This view shows shipments marked returned. Customer return requests and approvals require a returns service.</p>}
       </>}
     </State>}

@@ -13,6 +13,7 @@ from .account_database import account_connection
 from .communication import email_allowed, publish_order_event
 from .order_email import send_order_status
 from .orders import OrderID, kosovo_columns, order_actor
+from .routes import pattern
 from .kosovo import Municipality
 
 router = APIRouter(prefix='/api/logistics', tags=['logistics'],
@@ -82,8 +83,17 @@ def overview():
                     payments_by_currency=payments_by_currency)
 
 
+LogisticsSort = Literal['default','oldest','newest','destination']
+Search = Annotated[str, Query(max_length=120)]
+SORTS = {
+    'default': 'o.order_id DESC', 'newest':'o.created_at DESC,o.order_id DESC',
+    'oldest':'o.created_at,o.order_id', 'destination':"lower(coalesce(o.city,'')),o.order_id DESC",
+}
+
+
 @router.get('/orders', dependencies=read)
-def incoming_orders(page: int = Query(1, ge=1, le=100000)):
+def incoming_orders(page: int = Query(1, ge=1, le=100000), search: Search = '',
+                    status: Literal['pending','confirmed','processing'] | None = None, sort: LogisticsSort = 'default'):
     with account_connection() as db:
         check_installed(db)
         upgraded = kosovo_columns(db)
@@ -102,8 +112,10 @@ def incoming_orders(page: int = Query(1, ge=1, le=100000)):
                 WHERE z.country='Kosovo' AND lower(z.city)=lower({municipality})
             ) match ON o.country='Kosovo'
             WHERE s.order_id IS NULL AND o.status IN ('pending','confirmed','processing')
-            ORDER BY o.order_id DESC LIMIT 26 OFFSET %s
-            """, ((page-1)*25,)).fetchall()
+              AND (%s::text IS NULL OR o.status=%s)
+              AND concat_ws(' ',o.order_id, {municipality},o.country) ILIKE %s ESCAPE '!'
+            ORDER BY {SORTS[sort]} LIMIT 26 OFFSET %s
+            """, (status,status,pattern(search),(page-1)*25)).fetchall()
 
 
 @router.post('/orders/{order_id}/confirm', status_code=204, dependencies=mutation)
@@ -195,9 +207,19 @@ def register_shipment(order_id: OrderID, payload: ShipmentInput, user=Depends(au
 
 
 @router.get('/shipments', dependencies=read)
-def shipments(status: Status | None = None, page: int = Query(1, ge=1, le=100000)):
-    where = " WHERE s.status=%s AND o.status<>'cancelled'" if status else ''
-    params = (status,) if status else ()
+def shipments(status: Status | None = None, page: int = Query(1, ge=1, le=100000), search: Search = '',
+              collection: Literal['cash','card','collected','pending','failed'] | None = None,
+              sort: LogisticsSort = 'default'):
+    clauses,params=["concat_ws(' ',o.order_id,s.tracking_code,o.address,o.city,o.postal_code,o.country,o.recipient_first_name,o.recipient_last_name,c.name) ILIKE %s ESCAPE '!'"],[pattern(search)]
+    if status:
+        clauses.append("s.status=%s AND o.status<>'cancelled'")
+        params.append(status)
+    if collection in ('cash','card'):
+        clauses.append('o.payment_method=%s')
+        params.append(collection)
+    elif collection:
+        clauses.append("o.payment_method='cash' AND s.collection_status=%s")
+        params.append(collection)
     with account_connection() as db:
         check_installed(db)
         currency = 'o.currency' if kosovo_columns(db) else "'GBP'::text"
@@ -205,11 +227,21 @@ def shipments(status: Status | None = None, page: int = Query(1, ge=1, le=100000
             SELECT o.order_id::text, c.name AS courier, s.tracking_code,
                    CASE WHEN o.status='cancelled' THEN 'cancelled' ELSE s.status END AS status,
                    s.collection_status, s.collected_at,
+                   CASE WHEN o.status='cancelled' THEN 'void'
+                        WHEN pay.paid>0 AND pay.refunded=pay.paid THEN 'refunded'
+                        WHEN pay.refunded>0 THEN 'partially_refunded'
+                        WHEN pay.paid>=o.total THEN 'paid'
+                        WHEN pay.paid>0 THEN 'partial' ELSE 'outstanding' END AS payment_status,
                    s.history, o.recipient_first_name, o.recipient_last_name, o.address,o.city,o.country,o.postal_code,
                    o.phone,o.delivery_latitude,o.delivery_longitude,o.total,o.payment_method,{currency} AS currency
             FROM public.logistics_shipments s JOIN public.customer_orders o USING(order_id)
             JOIN public.logistics_couriers c USING(courier_id)
-            """ + where + ' ORDER BY o.order_id DESC LIMIT 26 OFFSET %s', (*params, (page-1)*25)).fetchall()
+            LEFT JOIN LATERAL (
+                SELECT coalesce(sum(amount) FILTER (WHERE kind='payment'),0) AS paid,
+                       coalesce(sum(amount) FILTER (WHERE kind='refund'),0) AS refunded
+                FROM public.operational_payment_events e WHERE e.order_id=o.order_id
+            ) pay ON true
+            """ + ' WHERE ' + ' AND '.join(clauses) + ' ORDER BY ' + SORTS[sort] + ' LIMIT 26 OFFSET %s', (*params, (page-1)*25)).fetchall()
 
 
 @router.patch('/shipments/{order_id}', dependencies=mutation)

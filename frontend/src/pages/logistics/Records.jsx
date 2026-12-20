@@ -49,7 +49,7 @@ export function Shipments({ rows, section, busy, mutate, error }) {
       rows={rows} render={row => <tr key={row.order_id}>
         <th scope="row">#{row.order_id}<small className="lg-tracking" title={row.tracking_code}>{row.tracking_code}</small></th>
         <td>{recipient(row) || '—'}<small>{destination(row)}</small></td><td>{row.courier}</td>
-        <td>{payment ? <><span>{method(row)}</span><small>{row.payment_method === 'cash' ? label(row.collection_status) : 'Card outcome unavailable'}</small></> : <Badge status={row.status}/>}</td>
+        <td>{payment ? <><span>{method(row)}</span><small>{row.payment_method === 'cash' ? label(row.collection_status) : (row.payment_status?.replaceAll('_',' ') || 'Payment status unavailable')}</small></> : <Badge status={row.status}/>}</td>
         <td>{exception ? latestNote(row, section === 'failed' ? 'failed' : 'returned') : amount(row)}</td>
         <td><RowAction onClick={() => setSelected(row)}>View details</RowAction></td>
       </tr>}/>

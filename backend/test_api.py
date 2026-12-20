@@ -167,6 +167,21 @@ class APITests(unittest.TestCase):
             for value in ('-1', '0', 'abc', '1.5', '9223372036854775808'):
                 self.assertEqual(self.client.get('/api/' + resource + '/' + value).status_code, 422)
 
+    def test_inventory_history_accepts_only_its_pagination_parameters(self):
+        from fastapi import HTTPException, Request
+        from .routes import validate_query
+
+        def request(query):
+            return Request({'type':'http','scheme':'http','server':('localhost',80),
+                            'path':'/api/inventory/1/history','query_string':query,'headers':[],
+                            'path_params':{'product_id':1}})
+
+        validate_query(request(b'page=2&page_size=20'))
+        for query in (b'page=1&page=2', b'search=unexpected'):
+            with self.subTest(query=query), self.assertRaises(HTTPException) as failure:
+                validate_query(request(query))
+            self.assertEqual(failure.exception.status_code,422)
+
     def test_invalid_parameters(self):
         for resource in ('products', 'customers', 'invoices'):
             url = '/api/' + resource

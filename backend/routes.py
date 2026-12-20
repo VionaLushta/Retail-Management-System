@@ -32,6 +32,8 @@ def validate_query(request: Request):
         '/api/finance/expenses': {'status'},
         '/api/invoices': {'year', 'sort', 'direction'},
     }.get(request.url.path, ()))
+    if request.url.path.endswith('/history') and request.url.path.startswith('/api/inventory/'):
+        allowed.update({'page', 'page_size'})
     if request.url.path.endswith('/history') and request.url.path.startswith('/api/customers/'):
         allowed.update({'order_page', 'invoice_page', 'page_size'})
     keys = list(request.query_params.keys())
@@ -60,7 +62,16 @@ PRODUCT_COLUMNS = 'product_id,stock_code,description,unit_price AS current_price
 STOCK_VALUE = "(to_jsonb(products)->>'stock_quantity')::bigint"
 STOCK_PRODUCT_COLUMNS = PRODUCT_COLUMNS + f', {STOCK_VALUE} AS stock_quantity'
 CATALOG_PRODUCT_COLUMNS = STOCK_PRODUCT_COLUMNS.replace('unit_price AS current_price', f'({EFFECTIVE_PRICE}) AS current_price') + ', ' + PROMOTION_PROJECTION + ", to_jsonb(products)->'catalog_metadata' AS catalog_metadata"
-PRODUCT_MUTATION_COLUMNS = CATALOG_PRODUCT_COLUMNS + ', catalog_revision::text AS catalog_revision'
+# Whole-row references require access to columns outside the catalog writer's grant.
+def _catalog_writer_projection(projection):
+    fields = ('stock_quantity', 'promotion_kind', 'promotion_value',
+              'promotion_starts_at', 'promotion_ends_at')
+    for field in fields:
+        projection=projection.replace(f"to_jsonb(products)->>'{field}'",f'{field}::text')
+    return projection.replace("to_jsonb(products)->'catalog_metadata'",'catalog_metadata')
+
+
+PRODUCT_MUTATION_COLUMNS = _catalog_writer_projection(CATALOG_PRODUCT_COLUMNS) + ', catalog_revision::text AS catalog_revision'
 CATALOG_AVAILABLE = ("is_active AND unit_price > 0 AND stock_code NOT IN ('D', 'POST')"
                      f" AND coalesce({STOCK_VALUE}, 1) > 0")
 CUSTOMER_COLUMNS = 'customer_id,source_customer_id AS original_customer_id,first_name,last_name,email,phone,country'

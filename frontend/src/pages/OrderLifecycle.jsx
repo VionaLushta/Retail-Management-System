@@ -11,6 +11,11 @@ const stages = {
   delivered:'Delivered Orders', failed:'Failed Deliveries', rescheduled:'Rescheduled Deliveries',
   cancelled:'Cancelled Orders', returned:'Returned Orders', refunded:'Refunded Orders',
 };
+const stageGroups = {
+  'Preparation': ['pending','confirmed','processing'],
+  'Dispatch': ['ready','assigned','out_for_delivery'],
+  'Completed & exceptions': ['delivered','failed','rescheduled','cancelled','returned','refunded'],
+};
 export const lifecycleLabel = value => value?.replaceAll('_',' ');
 const date = value => value ? new Date(value).toLocaleString() : '—';
 const itemText = item => item.quantity + ' × ' + (item.description || item.stock_code);
@@ -68,37 +73,52 @@ export function LifecycleOrders({staff}) {
       setExportError(error.status===422 ? 'Check the date range or narrow the export to 5,000 orders.' : error.message);
     } finally {setExporting(false);}
   }
-  return <section className="store-section lifecycle">
-    <PageHeading title={staff?'Orders':'My orders'} description={staff?'Order management and delivery history':'Your purchases, payments and delivery updates'}/>
-    {staff && <>
-      <nav aria-label="Order stages" className="lifecycle-stages">
-        {Object.entries(stages).map(([key,title])=><button key={key} className="button secondary"
-          aria-pressed={filters.stage===key} onClick={()=>filter({stage:key})}>{title}</button>)}
-      </nav>
-      <form className="panel lifecycle-filters" onSubmit={event=>{
-        event.preventDefault(); filter(Object.fromEntries(new FormData(event.currentTarget)));
-      }}>
+  return <section className={staff ? 'lifecycle lifecycle-admin' : 'store-section lifecycle'}>
+    <PageHeading title={staff?'Orders':'My orders'}
+      description={staff?'Order management and delivery history':'Your purchases, payments and delivery updates'}
+      action={staff && <details className="lifecycle-export">
+        <summary className="button secondary">Export orders</summary>
+        <div className="panel">
+          <button type="button" disabled={exporting} onClick={()=>download('csv')}>Export CSV</button>
+          <button type="button" disabled={exporting} onClick={()=>download('xlsx')}>Export Excel</button>
+        </div>
+      </details>}/>
+    {staff && <form className="panel lifecycle-controls" onSubmit={event=>{
+      event.preventDefault(); filter(Object.fromEntries(new FormData(event.currentTarget)));
+    }} onReset={()=>{setPage(1);setFilters({stage:'',sort:'newest'});}}>
+      <div className="lifecycle-toolbar">
         <label>Search orders<input name="search" maxLength={120} placeholder="Order number, name or email"/></label>
-        <label>From (UTC)<input name="start" type="date"/></label>
-        <label>To (UTC)<input name="end" type="date"/></label>
-        <label>Courier<select name="courier_id"><option value="">All couriers</option>
-          {couriers.map(person=><option key={person.user_id} value={person.user_id}>{person.first_name} {person.last_name}</option>)}
+        <label>Order status<select aria-label="Order status" value={filters.stage} onChange={event=>filter({stage:event.target.value})}>
+          <option value="">{stages['']}</option>
+          {Object.entries(stageGroups).map(([group,keys])=><optgroup key={group} label={group}>
+            {keys.map(key=><option key={key} value={key}>{stages[key]}</option>)}
+          </optgroup>)}
         </select></label>
-        <label>Customer account ID<input name="customer_id" inputMode="numeric" pattern="[0-9]+"/></label>
         <label>Sort orders<select name="sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="status">Order status</option></select></label>
         <button className="button primary">Apply filters</button>
-        <button type="reset" className="button secondary" onClick={()=>{setPage(1);setFilters({stage:'',sort:'newest'});}}>Reset filters</button>
-        <button type="button" className="button secondary" disabled={exporting} onClick={()=>download('csv')}>Export CSV</button>
-        <button type="button" className="button secondary" disabled={exporting} onClick={()=>download('xlsx')}>Export Excel</button>
-      </form>
-    </>}
+      </div>
+      <details className="lifecycle-more">
+        <summary>More filters</summary>
+        <div className="lifecycle-toolbar">
+          <label>From (UTC)<input name="start" type="date"/></label>
+          <label>To (UTC)<input name="end" type="date"/></label>
+          <label>Courier<select name="courier_id"><option value="">All couriers</option>
+            {couriers.map(person=><option key={person.user_id} value={person.user_id}>{person.first_name} {person.last_name}</option>)}
+          </select></label>
+          <label>Customer account ID<input name="customer_id" inputMode="numeric" pattern="[0-9]+"/></label>
+        </div>
+      </details>
+      <div className="lifecycle-filter-footer">
+        <span>{stages[filters.stage]}{filters.search && ' / Search: '+filters.search}{(filters.start || filters.end || filters.courier_id || filters.customer_id) && ' / Additional filters applied'}</span>
+        <button type="reset" className="text-link">Reset filters</button>
+      </div>
+    </form>}
     {exportError && <p role="alert">{exportError}</p>}
     {result?.error && <p role="alert">{result.error} <button onClick={reload}>Retry</button></p>}
     {!result && <p role="status">Loading orders…</p>}
-    {staff && result?.data && <div className="stats-grid lifecycle-summary">
-      <div className="stat"><p>Matching orders</p><strong>{result.data.total.toLocaleString()}</strong><small>{stages[filters.stage]}</small></div>
-      <div className="stat"><p>Orders on this page</p><strong>{result.data.items.length}</strong><small>Page {page}</small></div>
-    </div>}
+    {staff && result?.data && <p className="lifecycle-result">
+      <strong>{result.data.total.toLocaleString()}</strong> {result.data.total===1?'matching order':'matching orders'}
+    </p>}
     {result?.data && (result.data.items.length ? <section className="panel records-panel">
       <div className="table-scroll" role="region" aria-label="Order history" tabIndex={0}>
         <table><thead><tr><th scope="col">Order</th>{staff && <th scope="col">Customer</th>}

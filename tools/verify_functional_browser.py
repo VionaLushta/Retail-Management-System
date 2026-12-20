@@ -1,5 +1,6 @@
 """Authenticated browser audit over the complete disposable release schema."""
 from contextlib import ExitStack, contextmanager
+import json
 import os
 import secrets
 from types import SimpleNamespace
@@ -13,8 +14,11 @@ from tools.verify_communication import run_authenticated_browser
 
 
 def verify(connect, root):
+    super_admin_audit=os.getenv('RETAIL_SUPER_ADMIN_AUDIT')=='1'
     password = secrets.token_urlsafe(24)
     digest = auth.hash_password(password)
+    expected_orders = ''
+    dashboard_evidence = {}
     with connect() as db:
         db.execute("UPDATE users SET password_hash=%s WHERE email LIKE '%%@example.invalid'",(digest,))
         for first, email, role in (('Finance','finance-audit','payment_admin'),('Review','review-audit','supervisor')):
@@ -26,6 +30,35 @@ def verify(connect, root):
             ORDER BY o.order_id LIMIT 1""").fetchone()
         assert order
         db.execute("UPDATE products SET stock_quantity=100 WHERE stock_code='BI-QA'")
+        if super_admin_audit:
+            db.execute("""UPDATE products SET catalog_metadata = coalesce(catalog_metadata,'{}'::jsonb)
+                || jsonb_build_object('category','QA Lifecycle Category') WHERE stock_code='BI-QA'""")
+            db.execute("INSERT INTO customers(source_customer_id,first_name,last_name) VALUES ('SUPER-ADMIN-AUDIT','Audit','Customer')")
+            db.execute('''WITH batch AS (
+                INSERT INTO customer_orders(user_id,request_id,request_hash,address,city,postal_code,country,
+                    phone,payment_method,items,total,created_at,status,stock_reserved)
+                SELECT o.user_id,gen_random_uuid(),'search-audit',
+                    CASE WHEN sample=1 THEN 'Older fixture %%_ marker' ELSE 'Search audit street' END,
+                    o.city,o.postal_code,o.country,o.phone,o.payment_method,o.items,o.total,
+                    current_date+sample*interval '1 minute','delivered',false
+                FROM customer_orders o CROSS JOIN generate_series(1,27) sample WHERE o.order_id=%s
+                ORDER BY sample RETURNING order_id
+            )
+            INSERT INTO logistics_shipments(order_id,courier_id,tracking_code,status,history)
+            SELECT batch.order_id,s.courier_id,gen_random_uuid(),'delivered','[]'::jsonb
+            FROM batch CROSS JOIN logistics_shipments s WHERE s.order_id=%s''',(order['order_id'],order['order_id']))
+            dashboard_evidence = db.execute("""
+                SELECT
+                    (SELECT count(*) FROM customer_orders WHERE status='pending'
+                        AND order_id NOT IN (SELECT order_id FROM logistics_shipments)) AS pending,
+                    (SELECT count(*) FROM customer_orders WHERE status IN ('confirmed','processing')
+                        AND order_id NOT IN (SELECT order_id FROM logistics_shipments)) AS unassigned,
+                    (SELECT count(*) FROM logistics_shipments WHERE status='failed') AS failed,
+                    (SELECT count(*) FROM logistics_shipments WHERE status='returned') AS returned,
+                    (SELECT product_id FROM products WHERE stock_code='BI-QA') AS product_id,
+                    (SELECT customer_id FROM customers WHERE source_customer_id='SUPER-ADMIN-AUDIT') AS customer_id
+            """).fetchone()
+            expected_orders=str(db.execute('SELECT count(*) AS n FROM customer_orders').fetchone()['n'])
 
     @contextmanager
     def writer():
@@ -78,9 +111,34 @@ def verify(connect, root):
             with writer() as db:
                 db.execute('UPDATE users SET password_hash=%s WHERE email=%s',(digest,email))
         print('PASS: one-use reset, old-password denial and new-password login in a disposable database',flush=True)
-        run_authenticated_browser(root,output,password,'functional-audit-browser.mjs',settings={
+        script='super-admin-audit.mjs' if super_admin_audit else 'functional-audit-browser.mjs'
+        run_authenticated_browser(root,output,password,script,settings={
             'RETAIL_PERSISTENT_SESSIONS':'true','RETAIL_COMMUNICATION_ORDER_ALERTS':'true','RETAIL_AUDIT_ORDER':str(order['order_id']),
+            'RETAIL_AUDIT_EXPECTED_ORDERS':expected_orders,
+            'RETAIL_AUDIT_DASHBOARD':json.dumps(dashboard_evidence),
         })
+    if super_admin_audit:
+        if os.getenv('RETAIL_AUDIT_BATCH') == '1' and (not os.getenv('RETAIL_AUDIT_FOCUS') or '/app/inventory' in os.getenv('RETAIL_AUDIT_FOCUS').split(',')):
+            with connect() as db:
+                evidence=db.execute('''SELECT a.previous_quantity,a.new_quantity,a.operation
+                    FROM inventory_adjustments a JOIN products p USING(product_id)
+                    WHERE p.stock_code='BI-QA' AND a.reason='Isolated admin audit' ''').fetchall()
+                assert len(evidence)==1 and evidence[0]['operation']=='add'
+                assert evidence[0]['new_quantity']-evidence[0]['previous_quantity']==3
+            print('PASS: independent PostgreSQL query confirmed one +3 stock adjustment',flush=True)
+        if '/app/products' in os.getenv('RETAIL_AUDIT_FOCUS','').split(',') and os.getenv('RETAIL_AUDIT_FRAMEWORK')=='1':
+            with connect() as db:
+                rows=db.execute('''SELECT is_active,unit_price FROM public.products
+                    WHERE stock_code LIKE 'SA-AUDIT-%' AND description IN ('Isolated product audit','Isolated product audit updated') ''').fetchall()
+                assert len(rows)==1 and not rows[0]['is_active'] and str(rows[0]['unit_price'])=='9.50',rows
+            print('PASS: independent PostgreSQL query confirmed one inactive product at GBP 9.50',flush=True)
+        if '/app/customers' in os.getenv('RETAIL_AUDIT_FOCUS','').split(',') and os.getenv('RETAIL_AUDIT_FRAMEWORK')=='1':
+            with connect() as db:
+                rows = db.execute("""SELECT first_name,last_name,user_id FROM customers
+                    WHERE source_customer_id LIKE 'SA-CUSTOMER-%' """).fetchall()
+                assert rows == [{'first_name':'Functional','last_name':'Audit','user_id':None}], rows
+            print('PASS: independent PostgreSQL query confirmed one unlinked customer after duplicate rejection',flush=True)
+        return
     with connect() as db:
         user=db.execute("SELECT first_name FROM users WHERE email='buyer@example.invalid'").fetchone()
         if os.getenv('RETAIL_LIFECYCLE_ONLY')!='1':

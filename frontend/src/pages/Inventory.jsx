@@ -137,7 +137,7 @@ export default function Inventory() {
       {history.items.length ? <ul>{history.items.map(entry => <li key={entry.adjustment_id}>
         {operationLabel(entry.operation)} ? {entry.previous_quantity} ? {entry.new_quantity} ? {new Date(entry.changed_at).toLocaleString()}
       </li>)}</ul> : <p>No changes recorded.</p>}
-      <Pagination page={history.page} total={history.total} size={20} onChange={value => showHistory(history.item,value)}/>
+      <Pagination page={history.page} total={history.total} size={20} onPage={value => showHistory(history.item,value)}/>
       <button className="text-link" onClick={() => setHistory(null)}>Close history</button>
     </section>}
   </>;

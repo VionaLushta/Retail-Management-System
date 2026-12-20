@@ -1,7 +1,56 @@
-.lifecycle-stages,.lifecycle-filters { display:flex; flex-wrap:wrap; align-items:end; gap:10px; margin-bottom:1rem; }
+.lifecycle-filters { display:flex; flex-wrap:wrap; align-items:end; gap:10px; margin-bottom:1rem; }
 .lifecycle-filters label { flex:1 1 10rem; margin:0; }
-.lifecycle-stages [aria-pressed="true"] { outline:2px solid currentColor; outline-offset:-3px; }
 .lifecycle td small { display:block; margin-top:.3rem; white-space:normal; max-width:22rem; }
 .lifecycle details { padding:.7rem 0; }
 .lifecycle summary { cursor:pointer; }
-.lifecycle-summary { grid-template-columns:repeat(auto-fit,minmax(10rem,1fr)); }
+
+.lifecycle-admin > .page-heading { margin-bottom: 18px; }
+.lifecycle-admin .lifecycle-controls { padding: 16px; margin-bottom: 16px; }
+.lifecycle-toolbar {
+  display: grid;
+  grid-template-columns: minmax(15rem, 2fr) repeat(2, minmax(9rem, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+}
+.lifecycle-toolbar label { min-width: 0; margin: 0; }
+.lifecycle-toolbar :is(input, select) { width: 100%; }
+.lifecycle .lifecycle-more { padding: 12px 0 0; }
+.lifecycle-more .lifecycle-toolbar { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 12px; }
+.lifecycle-filter-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.lifecycle-filter-footer button { white-space: nowrap; }
+.lifecycle-result { margin: 0 0 10px; font-size: 13px; }
+.lifecycle details.lifecycle-export { padding: 0; position: relative; }
+.lifecycle-export summary { list-style: none; }
+.lifecycle-export summary::-webkit-details-marker { display: none; }
+.lifecycle-export .panel {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 150px;
+  padding: 6px;
+}
+.lifecycle-export button { display: block; text-align: left; white-space: nowrap; width: 100%; padding: 9px; }
+.lifecycle-export button:hover { background: var(--admin-hover); border-radius: 5px; }
+.lifecycle-admin table { min-width: 680px; }
+.lifecycle-admin td { vertical-align: top; }
+.lifecycle-admin td small { color: var(--muted); }
+.lifecycle-admin .row-link { font-weight: 700; }
+@media (max-width: 1050px) {
+  .lifecycle-toolbar, .lifecycle-more .lifecycle-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 500px) {
+  .lifecycle-toolbar > label:first-child { grid-column: 1 / -1; }
+  .lifecycle-more .lifecycle-toolbar > label:first-child { grid-column: auto; }
+  .lifecycle-toolbar > button { grid-column: 1 / -1; }
+}
