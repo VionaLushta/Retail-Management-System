@@ -1,3 +1,4 @@
+import { Ratings, CouponInput } from '../components/StoreExtras';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package } from 'lucide-react';
@@ -8,21 +9,25 @@ import { money, cartTotal, cartCompatiblePrice, productCanBeOrdered, orderQuanti
 import { SearchForm } from '../components/SearchAutocomplete';
 import PaymentStatus from '../components/PaymentStatus';
 import { provenance, productName } from '../services/product-images';
+import { useTranslation } from '../components/Preferences';
 export function StoreHome() {
-  return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Pay on delivery</span><span><ShoppingBag size={20}/> Sign in at checkout</span></section><Catalog featured/></>;
+  const t = useTranslation();
+  return <><section className="store-hero"><div><div className="eyebrow">{t("THE EVERYDAY, RECONSIDERED", "NJË TJETËR PAMJE E PËRDITSHMËRISË")}</div><h1>{t("Little things.", "Gjëra të vogla.")}<br/><em>{t("Lasting impressions.", "Mbresa të paharrueshme.")}</em></h1><p>{t("Discover a considered collection of simple objects for the way you live, work and give.", "Zbulo produkte të zgjedhura me kujdes për shtëpi, punë dhe dhurata.")}</p><Link className="button primary" to="/store/catalog">{t("Explore the collection", "Shfleto koleksionin")} <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> {t("Thoughtfully presented", "Zgjedhur me kujdes")}</span><span><ShieldCheck size={20}/> {t("Pay on delivery", "Paguaj në dorëzim")}</span><span><ShoppingBag size={20}/> {t("Sign in at checkout", "Hyr për të porositur")}</span></section><Catalog featured/></>;
 }
 export function Wishlist() {
+  const t = useTranslation();
   const { wishlist, toggleWishlist } = useApp();
-  return <section className="store-section"><PageHeading title="Wishlist"/>
+  return <section className="store-section"><PageHeading title={t("Wishlist", "Të preferuarat")}/>
     {wishlist.length ? wishlist.map(({product}) => <div className="rank-row" key={product.product_id}>
       <ProductArt product={product} small index={product.product_id}/>
       <Link to={`/store/products/${product.product_id}`}>{productName(product)}</Link>
-      <button className="text-link" onClick={() => toggleWishlist(product)}>Remove</button>
-    </div>) : <Empty title="Your wishlist is empty"><Link to="/store/catalog">Explore the collection</Link></Empty>}
+      <button className="text-link" onClick={() => toggleWishlist(product)}>{t("Remove", "Hiq")}</button>
+    </div>) : <Empty title={t("Your wishlist is empty", "Nuk ke produkte të preferuara")}><Link to="/store/catalog">{t("Explore the collection", "Shfleto koleksionin")}</Link></Empty>}
   </section>;
 }
 
 export function Catalog({ featured = false }) {
+  const t = useTranslation();
   const { user, loading } = useApp();
   const navigate = useNavigate();
   const { state: locationState } = useLocation();
@@ -42,9 +47,9 @@ export function Catalog({ featured = false }) {
   let rows = [...(state.data?.items || [])];
   if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (productName(a) || '').localeCompare(productName(b) || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
   if (featured) rows = rows.slice(0,4);
-  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description="All prices in GBP." action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><SearchForm resource={resource} label="Search collection" placeholder="Search product name, SKU or ID"
+  return <section className="store-section"><PageHeading eyebrow={featured ? t('A FEW GOOD FINDS', 'PRODUKTE TË ZGJEDHURA') : t('THE COLLECTION', 'KOLEKSIONI')} title={featured ? t('Made for the everyday', 'Për çdo ditë') : t('Find your next favourite', 'Gjej produktin tënd të preferuar')} description={t("All prices in GBP.", "Të gjitha çmimet janë në GBP.")} action={featured && <Link className="text-link" to="/store/catalog">{t("View all", "Shiko të gjitha")} {state.data?.total?.toLocaleString() || ''} {t('products', 'produktet')} <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><SearchForm resource={resource} label={t("Search collection", "Kërko në koleksion")} placeholder={t("Search product name, SKU or ID", "Kërko sipas emrit, SKU ose ID")}
     value={query} onChange={setQuery} onViewAll={applySearch} availableOnly={availableOnly} {...filters}
-    onSelect={row => navigate('/store/products/' + row.product_id)}/><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Featured first</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select><label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> Available to order</label></div>
+    onSelect={row => navigate('/store/products/' + row.product_id)}/><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">{t("Featured first", "Të përzgjedhurat së pari")}</option><option value="low">{t("Price: low to high", "Çmimi në rritje")}</option><option value="high">{t("Price: high to low", "Çmimi në zbritje")}</option><option value="name">{t("Name", "Emri")}</option></select><label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> {t("Available to order", "Në dispozicion për porosi")}</label></div>
     {!featured && <form className="shop-filters" onSubmit={event => {
       event.preventDefault();
       const fields = Object.fromEntries(new FormData(event.currentTarget));
@@ -53,22 +58,23 @@ export function Catalog({ featured = false }) {
       }
       setFilterError(''); setFilters(fields); setPage(1);
     }} onReset={() => { setFilters({}); setFilterError(''); setPage(1); }}>
-      <label>Category<select name="category">
-        <option value="">All categories</option>
-        <option value="lighting">Lighting</option><option value="kitchen">Kitchen</option>
-        <option value="decor">Home decor</option><option value="accessories">Accessories</option>
-        <option value="other">Other</option>
+      <label>{t("Category", "Kategoria")}<select name="category">
+        <option value="">{t("All categories", "Të gjitha kategoritë")}</option>
+        <option value="lighting">{t("Lighting", "Ndriçim")}</option><option value="kitchen">{t("Kitchen", "Kuzhinë")}</option>
+        <option value="decor">{t("Home decor", "Dekor")}</option><option value="accessories">{t("Accessories", "Aksesorë")}</option>
+        <option value="other">{t("Other", "Të tjera")}</option>
       </select></label>
       <label>Min GBP<input type="number" min="0" step="0.01" name="minPrice"/></label>
       <label>Max GBP<input type="number" min="0" step="0.01" name="maxPrice"/></label>
-      <button className="button secondary">Apply filters</button>
-      <button className="text-link" type="reset">Reset filters</button>
+      <button className="button secondary">{t("Apply filters", "Apliko filtrat")}</button>
+      <button className="text-link" type="reset">{t("Reset filters", "Pastro filtrat")}</button>
       {filterError && <span role="alert">{filterError}</span>}
     </form>}
-    <p className="table-note">Sorting applies to this page. Images are illustrative.</p><ResourceState state={state}>{rows.length ? <div className="product-grid">{rows.map(row => <Link className="product-card" key={row.product_id} to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{productName(row) || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">Discover product <ArrowUpRightIcon/></span></Link>)}</div> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
+    <p className="table-note">{t("Sorting applies to this page. Images are illustrative.", "Renditja vlen për këtë faqe. Imazhet janë ilustruese.")}</p><ResourceState state={state}>{rows.length ? <div className="product-grid">{rows.map(row => <Link className="product-card" key={row.product_id} to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{productName(row) || 'Description not provided'}</h3></div><strong>{money(row.current_price)}</strong></div><span className="product-view">{t("Discover product", "Shiko produktin")} <ArrowUpRightIcon/></span></Link>)}</div> : <Empty title={t("No products found", "Nuk u gjet asnjë produkt")}/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
 }
 function ArrowUpRightIcon() { return <ArrowRight size={15} className="diagonal-arrow"/>; }
 export function StoreProduct() {
+  const t = useTranslation();
   const { id } = useParams();
   const { setCart, user, loading, wishlist, toggleWishlist } = useApp();
   const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{id,enabled: !loading});
@@ -83,12 +89,13 @@ export function StoreProduct() {
     });
     setNotice('Added to your shopping bag.');
   }
-  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> The collection</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><h1>{productName(state.data)}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. Prices are confirmed at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}<label>Quantity<input aria-label="Quantity" type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!productCanBeOrdered(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!productCanBeOrdered(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> Add to bag</button>
+  return <section className="store-section"><Link className="back-link" to="/store/catalog"><ArrowLeft size={16}/> {t("The collection", "Koleksioni")}</Link><ResourceState state={state}>{state.data && <div className="product-detail"><ProductArt product={state.data} index={state.data.product_id}/><div><h1>{productName(state.data)}</h1><p className="product-price">{money(state.data.current_price)}</p><p className="muted">Stock code {state.data.stock_code}. Prices are confirmed at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}<label>{t("Quantity", "Sasia")}<input aria-label={t("Quantity", "Sasia")} type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!productCanBeOrdered(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!productCanBeOrdered(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {t("Add to bag", "Shto në shportë")}</button>
     <button className="button secondary full" onClick={() => toggleWishlist(state.data)}>
       {wishlist.some(item => item.product.product_id === state.data.product_id) ? 'Remove from wishlist' : 'Save to wishlist'}
-    </button>{!productCanBeOrdered(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</div></div>}</ResourceState></section>;
+    </button>{!productCanBeOrdered(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}<Ratings key={id} id={id}/></div></div>}</ResourceState></section>;
 }
 export function Cart() {
+  const t = useTranslation();
   const { cart, setCart, user } = useApp();
   const { state } = useLocation();
   const [reviewing, setReviewing] = useState(state?.reviewCheckout === true);
@@ -99,9 +106,9 @@ export function Cart() {
   }
 
   return <section className="store-section">
-    <PageHeading title="Your shopping bag"/>
-    {!cart.length && !showCheckout && <Empty title="Your bag is waiting">
-      <Link to="/store/catalog" className="button primary">Explore the collection</Link>
+    <PageHeading title={t("Your shopping bag", "Shporta jote")}/>
+    {!cart.length && !showCheckout && <Empty title={t("Your bag is waiting", "Shporta është bosh")}>
+      <Link to="/store/catalog" className="button primary">{t("Explore the collection", "Shfleto koleksionin")}</Link>
     </Empty>}
     <div className={cart.length ? 'checkout-grid' : undefined}>
       {!!cart.length &&
@@ -126,10 +133,10 @@ export function Cart() {
       {!!cart.length && <OrderSummary cart={cart}>
         {!showCheckout && (user?.role === 'customer'
           ? <button className="button primary full" onClick={() => setReviewing(true)}>
-            Review checkout <ArrowRight size={17}/>
+            {t('Review checkout', 'Kontrollo porosinë')} <ArrowRight size={17}/>
           </button>
           : <Link className="button primary full" to="/login" state={{ checkout: true }}>
-            Checkout <ArrowRight size={17}/>
+            {t('Checkout', 'Vazhdo me porosinë')} <ArrowRight size={17}/>
           </Link>)}
       </OrderSummary>}
       {showCheckout && <Checkout inline/>}
@@ -139,11 +146,12 @@ export function Cart() {
 }
 
 export function OrderSummary({ cart, children }) {
+  const t = useTranslation();
   const quantity = cart.reduce((total, row) => total + row.quantity, 0);
-  return <aside className="panel order-summary" aria-label="Bag summary">
-    <h2>Bag summary</h2>
-    <div><span>Items</span><span>{quantity}</span></div>
-    <div><span>Subtotal</span><strong>{money(cartTotal(cart) / 100)}</strong></div>
+  return <aside className="panel order-summary" aria-label={t("Bag summary", "Përmbledhja e shportës")}>
+    <h2>{t("Bag summary", "Përmbledhja e shportës")}</h2>
+    <div><span>{t("Items", "Artikuj")}</span><span>{quantity}</span></div>
+    <div><span>{t("Subtotal", "Nëntotali")}</span><strong>{money(cartTotal(cart) / 100)}</strong></div>
     {children}
   </aside>;
 }
@@ -155,7 +163,9 @@ function googleMapsSearch(query) {
 }
 
 export function Checkout({ inline = false }) {
+  const t = useTranslation();
   const { api, cart, setCart, user } = useApp();
+  const [discount, setDiscount] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -238,7 +248,7 @@ export function Checkout({ inline = false }) {
       product_id: product.product_id, unit_price: product.current_price, quantity,
     }));
     const [latitude, longitude] = location ? location.split(',').map(Number) : [];
-    const payload = { ...details, items, delivery: { first_name, last_name, courier },
+    const payload = { ...details, items, ...(discount ? { discount } : {}), delivery: { first_name, last_name, courier },
       ...(location ? { location: { latitude, longitude } } : {}) };
     const fingerprint = JSON.stringify(payload);
     if (submission.current?.fingerprint !== fingerprint) {
@@ -292,20 +302,21 @@ export function Checkout({ inline = false }) {
       : <div className={inline ? undefined : 'checkout-grid'}>
         <section className="panel">
           {inline && priceCheck}
+          {!needsLivePrices && <CouponInput cart={cart} discount={discount} onChange={setDiscount}/>}
           <form onSubmit={submit} onChange={() => { if (error) setError(''); }}>
             <fieldset disabled={busy}>
-              <legend>Delivery details</legend>
+              <legend>{t("Delivery details", "Të dhënat e dorëzimit")}</legend>
               <div className="form-grid">
-                <label>First name<input name="first_name" autoComplete="shipping given-name" defaultValue={user.first_name} maxLength={100} required/></label>
-                <label>Last name<input name="last_name" autoComplete="shipping family-name" defaultValue={user.last_name} maxLength={100} required/></label>
+                <label>{t("First name", "Emri")}<input name="first_name" autoComplete="shipping given-name" defaultValue={user.first_name} maxLength={100} required/></label>
+                <label>{t("Last name", "Mbiemri")}<input name="last_name" autoComplete="shipping family-name" defaultValue={user.last_name} maxLength={100} required/></label>
               </div>
-              <label>Phone number<input name="phone" type="tel" autoComplete="shipping tel" minLength={6} maxLength={31} required/></label>
-              <label>Street address<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
+              <label>{t("Phone number", "Numri i telefonit")}<input name="phone" type="tel" autoComplete="shipping tel" minLength={6} maxLength={31} required/></label>
+              <label>{t("Street address", "Adresa")}<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
               <div className="form-grid">
-                <label>City<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>
-                <label>Postal code<input name="postal_code" autoComplete="shipping postal-code" value={addressFieldsValue.postal_code} maxLength={200} required onChange={updateAddress}/></label>
+                <label>{t("City", "Qyteti")}<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>
+                <label>{t("Postal code", "Kodi postar")}<input name="postal_code" autoComplete="shipping postal-code" value={addressFieldsValue.postal_code} maxLength={200} required onChange={updateAddress}/></label>
               </div>
-              <label>Country<input name="country" autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
+              <label>{t("Country", "Shteti")}<input name="country" autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
               <div className="notice checkout-address">
                 <button type="button" className="button secondary" disabled={locating} onClick={useCurrentLocation}>Use my current location</button>
                 {locationMessage && <p role="status">{locationMessage}</p>}
@@ -324,15 +335,15 @@ export function Checkout({ inline = false }) {
                 </label>}
               </div>
               <small>Carrier requests are subject to availability. Staff arrange shipping manually unless DHL automation is configured.</small>
-              <label>Delivery courier<select name="courier" defaultValue="" required>
-                <option value="" disabled>Choose a courier</option>
+              <label>{t("Delivery courier", "Kompania e transportit")}<select name="courier" defaultValue="" required>
+                <option value="" disabled>{t("Choose a courier", "Zgjidh kompaninë")}</option>
                 {Object.entries(couriers).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select></label>
-              <label>Payment on delivery<select name="payment_method" defaultValue="cash">
-                <option value="cash">Cash on delivery</option>
-                <option value="card">Card on delivery</option>
+              <label>{t("Payment on delivery", "Pagesa në dorëzim")}<select name="payment_method" defaultValue="cash">
+                <option value="cash">{t("Cash on delivery", "Me para në dorë")}</option>
+                <option value="card">{t("Card on delivery", "Me kartë")}</option>
               </select></label>
-              <button className="button primary full" disabled={locating || needsLivePrices || !addressConfirmed}>{busy ? 'Placing order…' : 'Place order'}</button>
+              <button className="button primary full" disabled={locating || needsLivePrices || !addressConfirmed}>{busy ? 'Placing order…' : t('Place order', 'Konfirmo porosinë')}</button>
             </fieldset>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}
@@ -343,6 +354,7 @@ export function Checkout({ inline = false }) {
 }
 
 export function Account() {
+  const t = useTranslation();
   const { user, updateProfile } = useApp();
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -372,8 +384,8 @@ export function Account() {
         <h2>Profile</h2>
         <p>{user.email}</p>
         <form onSubmit={save}>
-          <label>First name<input name="first_name" defaultValue={user.first_name} maxLength={100} required/></label>
-          <label>Last name<input name="last_name" defaultValue={user.last_name} maxLength={100} required/></label>
+          <label>{t("First name", "Emri")}<input name="first_name" defaultValue={user.first_name} maxLength={100} required/></label>
+          <label>{t("Last name", "Mbiemri")}<input name="last_name" defaultValue={user.last_name} maxLength={100} required/></label>
           <button className="button primary" disabled={busy}>Save profile</button>
           {saved && <p role="status">Profile saved.</p>}
           {error && <p role="alert">{error}</p>}
@@ -507,6 +519,7 @@ export function StaffOrders() {
 }
 
 export function OrderDetails({ staff = false }) {
+  const t = useTranslation();
   const { id } = useParams();
   const state = useResource(staff ? 'staff/orders' : 'my/orders', { id });
   const order = state.data;
@@ -557,7 +570,7 @@ export function OrderDetails({ staff = false }) {
       {order.invoice_id && <p>Invoice WEB-{order.order_id} <PaymentStatus invoice={order}/> <a className="text-link"
         href={`/api/${staff ? '' : 'my/'}invoices/${order.invoice_id}/pdf`} download>Download PDF</a></p>}
       {message && <p role="status">{message}</p>}
-      <h2>Items</h2>
+      <h2>{t("Items", "Artikuj")}</h2>
       {order.items.map(item => <div className="rank-row" key={item.product_id}>
         <strong>{productName(item)}</strong>
         <span>{item.quantity} × {money(item.unit_price)}</span>

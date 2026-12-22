@@ -1,0 +1,33 @@
+.store-extras {padding:16px 0;margin:12px 0;border-block:1px solid var(--line);overflow-wrap:anywhere}
+.store-extras summary {cursor:pointer;font-weight:600}
+.store-extras :is(form,div) {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}
+.store-extras .button {padding:8px 12px}
+.store-extras label {display:grid;gap:5px;margin-bottom:6px}
+.store-extras .text-link {margin-left:10px}
+.preferences {display:flex;align-items:center;justify-content:flex-end;gap:5px}
+.preferences button {display:grid;place-items:center;min-width:32px;height:30px;font-size:12px;font-weight:600;border:1px solid currentColor;border-radius:9px}
+.preferences button:hover {background:#91b29433}
+.store-announcement {display:flex;align-items:center;justify-content:center;gap:12px;padding:6px 4%;flex-wrap:wrap}
+.store-announcement .preferences {margin-left:12px}
+:root[data-theme=dark] {
+  color-scheme:dark;
+  --line:#40554b;
+  --muted:#b9cabc;
+  --white:#1b2a23;
+  --accent:#acd3ad;
+  background:#111c17;
+  color:#edf6ef;
+}
+[data-theme=dark] :is(.store-shell,.admin-body,.auth-main,.auth-page,.main-content,.store-section,.app-shell,.app-footer) {background:#111c17;color:#edf6ef}
+[data-theme=dark] :is(.store-hero,.store-promise,.panel,.topbar,.modal,.product-card,.auth-panel,.stat-card,.table-wrap,table,td,th,.inventory-toolbar,.inventory-summary article,.button.secondary,input,textarea,select) {
+  background-color:#1b2a23;color:#edf6ef;border-color:var(--line)
+}
+[data-theme=dark] :is(.store-header .brand,.store-header nav,.store-header nav a.active,.store-hero h1,.store-hero h1 em,.store-hero p,.store-hero .eyebrow,.product-price,.text-link,.product-view,.page-heading h1,.page-heading p,.back-link,.product-card-info,.store-section h1,.store-section h2,.store-section h3,.table-note,.muted,.panel label,.panel h2,.panel p,.auth-panel label,.auth-panel h1,.auth-panel p,td a,th button) {color:#d4e7d8}
+[data-theme=dark] .button.primary {background:#b2d6ad;color:#142c20}
+[data-theme=dark] :is(input,textarea)::placeholder {color:#afc2b4}
+[data-theme=dark] .panel .field-error {color:#ffb5ac}
+[data-theme=dark] .panel .notice {color:#183629}
+@media(max-width:540px) {
+  .store-announcement {justify-content:space-between;gap:3px}
+  .store-announcement .preferences {margin-left:0}
+}

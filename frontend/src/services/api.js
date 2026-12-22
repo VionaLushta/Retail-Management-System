@@ -69,6 +69,12 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     cancelOrder: id => orderAction('my', id, 'cancel'),
     collectPayment: id => orderAction('staff', id, 'collect'),
     saveProduct: body => request('/staff/catalog', { method: 'POST', body }),
+    ratings: id => request('/public/ratings/' + id),
+    rate: (id, stars) => request('/my/ratings/' + id, { method: 'POST', body: { stars } }),
+    extras: () => request('/staff/extras'),
+    saveCoupon: body => request('/staff/coupons', { method: 'POST', body }),
+    coupon: code => request('/my/coupons/' + encodeURIComponent(code)),
+    salesFile: ext => request('/staff/overview/' + ext, { download: true, timeoutMs: 30000 }),
     overview: signal => request('/staff/overview', { signal, timeoutMs: 25000 }),
     placeOrder: body => request('/my/orders', { method: 'POST', body }),
     dispatchOrder: (id, body) => {

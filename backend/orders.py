@@ -11,7 +11,7 @@ from psycopg.errors import CheckViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from . import auth, neon_runtime, dhl
+from . import auth, neon_runtime, dhl, store_extras
 from .account_database import account_settings
 from .account_database import account_connection
 from .database import DatabaseAccessError, get_connection
@@ -77,6 +77,7 @@ class CheckoutRequest(BaseModel):
     phone: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r'^\+?[0-9][0-9 .()-]{5,29}$')]
     payment_method: Literal['cash', 'card']
     items: list[OrderItem] = Field(min_length=1, max_length=100)
+    discount: store_extras.Discount | None = None
     delivery: DeliveryDetails | None = None
     location: DeliveryLocation | None = None
 
@@ -111,6 +112,7 @@ class OrderSummary(BaseModel):
 
 
 class PurchasedItem(OrderItem):
+    discount: store_extras.Discount | None = Field(default=None, exclude_if=lambda value: value is None)
     stock_code: str
     description: str | None
 
@@ -305,12 +307,17 @@ def save_order(db, user_id, payload):
         by_id = {product['product_id']: product for product in products}
         items = []
         total = Decimal('0.00')
+        factor = store_extras.discount_factor(payload.discount)
         for item in payload.items:
             product = by_id.get(item.product_id)
             if not product or product['unit_price'] != item.unit_price:
                 raise HTTPException(409, 'Product availability or price changed.')
-            total += product['unit_price'] * item.quantity
-            items.append({**product, 'unit_price': str(product['unit_price']), 'quantity': item.quantity})
+            price = store_extras.discounted_price(product['unit_price'], factor)
+            total += price * item.quantity
+            line = {**product, 'unit_price': str(price), 'quantity': item.quantity}
+            if payload.discount:
+                line['discount'] = payload.discount.model_dump()
+            items.append(line)
         values = (user_id, payload.request_id, request_hash, payload.address, payload.city,
                   payload.postal_code, payload.country, payload.phone, payload.payment_method,
                   Jsonb(items), total)

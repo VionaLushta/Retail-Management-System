@@ -1,3 +1,4 @@
+import { AdminExtras } from './StoreExtras';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
@@ -8,6 +9,22 @@ import './StoreManagement.css';
 export function SalesOverview() {
   const { api } = useApp();
   const [data, setData] = useState(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  async function download(ext) {
+    setExporting(true);
+    setExportError('');
+    try {
+      const url = URL.createObjectURL(await api.salesFile(ext));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'delivered-sales.' + ext;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch {
+      setExportError('Download failed. Please try again.');
+    } finally { setExporting(false); }
+  }
   const [notification, setNotification] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
@@ -24,7 +41,7 @@ export function SalesOverview() {
         const updates = [];
         if (previous && report.newest_order > previous.newest_order) updates.push('New order #' + report.newest_order);
         if (previous && report.low > previous.low) updates.push('Low stock count increased to ' + report.low);
-        if (updates.length) setNotification(updates.join(' ? '));
+        if (updates.length) setNotification(updates.join(' · '));
         previous = report;
         setData(report);
         setError('');
@@ -44,7 +61,13 @@ export function SalesOverview() {
   if (!data?.months) return error ? <p role="alert">Sales report unavailable. {error}</p> : null;
   const largest = Math.max(1, ...data.months.map(item => Number(item.sales)));
   return <section className="panel sales-report">
+    <AdminExtras/>
     <h2>Delivered sales · {money(data.sales)}</h2>
+    {api.salesFile && <div className="sales-alerts">
+      <button className="button secondary" disabled={exporting} onClick={() => download('xlsx')}>Export Excel</button>
+      <button className="button secondary" disabled={exporting} onClick={() => download('pdf')}>Export PDF</button>
+    </div>}
+    {exportError && <p role="alert">{exportError}</p>}
     <p>{data.delivered} delivered orders overall. Chart by order month, excluding pending and cancelled orders.</p>
     {error && <p role="alert">Last refresh failed. Showing earlier totals.</p>}
     <div className="sales-months">{data.months.map(item => <div key={item.month}>

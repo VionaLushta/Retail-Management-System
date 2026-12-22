@@ -9,6 +9,7 @@ const navGroups = [
   { label: 'Management', pages: ['users', 'inventory', 'orders'] },
   { label: 'Business Records', pages: ['products', 'customers', 'invoices'] },
 ];
+import Preferences from '../components/Preferences';
 export default function AdminLayout() {
   const { user, logout } = useApp();
   const [collapsed, collapse] = useState(false);
@@ -34,7 +35,7 @@ export default function AdminLayout() {
       </nav>
       <div className="sidebar-bottom"><button className="collapse-button" onClick={() => collapse(!collapsed)} aria-label="Toggle compact sidebar"><PanelLeftClose size={18}/><span>Collapse sidebar</span></button></div>
     </aside>
-    <div className="admin-body"><header className="topbar"><button className="mobile-toggle" aria-label="Open navigation" onClick={() => setMobile(true)}><Menu/></button><div className="breadcrumb">Workspace <span>/</span> {roles[user.role].title}</div><div className="topbar-right"><Link to="/change-password" className="text-link">Change password</Link><span className="avatar">{user.first_name[0]}{user.last_name[0]}</span><button title="Sign out" aria-label="Sign out" onClick={async () => { try { await logout(); navigate('/login'); } catch {} }}><LogOut size={19}/></button></div></header>
+    <div className="admin-body"><header className="topbar"><button className="mobile-toggle" aria-label="Open navigation" onClick={() => setMobile(true)}><Menu/></button><div className="breadcrumb">Workspace <span>/</span> {roles[user.role].title}</div><div className="topbar-right"><Preferences/><Link to="/change-password" className="text-link">Change password</Link><span className="avatar">{user.first_name[0]}{user.last_name[0]}</span><button title="Sign out" aria-label="Sign out" onClick={async () => { try { await logout(); navigate('/login'); } catch {} }}><LogOut size={19}/></button></div></header>
       <main id="main-content" className="admin-content"><Outlet/></main><footer className="app-footer">Retail Studio <span>Data Processing Systems · Development workspace</span></footer>
     </div>
   </div>;

@@ -53,6 +53,9 @@ try {
       return route.fulfill({ json: account(signedInRole), headers: { 'set-cookie': syntheticCookie } });
     }
     const hasSession = signedInRole && (await request.headerValue('cookie'))?.includes('retail_test=session');
+    if (path === '/api/public/ratings/1') return route.fulfill({json:{votes:2,score:4.5}});
+    if (path === '/api/staff/extras') return route.fulfill({json:{coupons:[], activity:[]}});
+    if (path === '/api/my/coupons/SAVE') return route.fulfill({json:{code:'SAVE',percent:10}});
     if (path === '/api/public/products/1' || (hasSession && path === '/api/catalog/products/1')) return route.fulfill({ json: product });
     if (path === '/api/public/products' || (hasSession && path === '/api/catalog/products')) {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
@@ -237,6 +240,8 @@ try {
       assert.equal(await quick.getByRole('link', { name: 'View inventory' }).getAttribute('href'), '/app/inventory');
       assert.equal(await quick.getByRole('link', { name: 'Manage orders' }).getAttribute('href'), '/app/orders');
       await page.getByRole('heading', {name:/Delivered sales/}).waitFor();
+      await page.getByText('Coupons and admin activity').click();
+      await page.getByLabel('New coupon').waitFor();
       await page.goto(base + '/app/products');
       await page.getByRole('button', {name: 'Add product'}).click();
       await page.getByRole('dialog').getByLabel('SKU').waitFor();
@@ -400,6 +405,14 @@ try {
   }
   assert.equal(logins, roles.length);
   await page.goto(base + '/');
+  await page.getByRole('button', {name: 'Shqip'}).click();
+  await page.getByRole('button', {name: 'Pamja e errët'}).click();
+  await page.reload();
+  await page.locator('html[lang="sq"][data-theme="dark"]').waitFor();
+  await page.getByRole('heading', {name: /Gjëra të vogla/}).waitFor();
+  await page.getByRole('button', {name: 'English'}).click();
+  await page.getByRole('button', {name: 'Dark mode'}).click();
+  console.log('PASS: Albanian and dark mode survive reload');
   await page.getByRole('heading', { name: /Little things/ }).waitFor();
   await page.getByRole('link',{name:/Explore the collection/}).click();
   await page.getByLabel('Category').selectOption('lighting');
@@ -409,6 +422,7 @@ try {
   await filtered;
   await page.locator('.product-card').first().click();
   await page.getByRole('button', { name: 'Add to bag' }).click();
+  await page.getByText('★ 4.5 / 5 (2)').waitFor();
   await page.getByRole('button', { name: 'Save to wishlist' }).click();
   await page.getByRole('link', { name: 'View bag' }).click();
   await page.reload();
@@ -424,6 +438,9 @@ try {
   await page.getByRole('button', { name: 'Sign in securely' }).click();
   await page.getByRole('heading', { name: 'Checkout' }).waitFor();
   await page.getByRole('link', { name: /WHITE HANGING HEART/ }).waitFor();
+  await page.getByLabel('Coupon code').fill('save');
+  await page.getByRole('button', {name:'Apply coupon'}).click();
+  await page.getByText(/SAVE −10%/).waitFor();
   console.log('PASS: Public homepage, guest bag, sign-in and checkout review');
 } finally {
   await browser?.close();

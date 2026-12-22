@@ -12,6 +12,8 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .routes import public_catalog, router
+from . import store_extras
+from starlette.concurrency import run_in_threadpool
 from .store_operations import router as store_router
 from .schemas import ErrorResponse
 from .auth import router as auth_router, sessions, attempts, session_versions, lock
@@ -60,6 +62,7 @@ app = FastAPI(title='Retail Management System', version='0.2.0', lifespan=lifesp
                          503: {'model': ErrorResponse}, 500: {'model': ErrorResponse}})
 app.include_router(router)
 app.include_router(store_router)
+app.include_router(store_extras.router)
 app.include_router(public_catalog)
 app.include_router(auth_router)
 app.include_router(accounts_router)
@@ -91,6 +94,15 @@ async def local_requests_only(request: Request, call_next):
         # configuration/SQL traceback containing secrets after sending a 500.
         logger.error('Request failed (%s).', type(exc).__name__)
         response = error(500, 'internal_error', 'Unable to complete request.')
+    actor = getattr(request.state, 'admin_id', None)
+    if (actor and request.method in {'POST', 'PATCH', 'PUT', 'DELETE'}
+            and response.status_code < 300 and neon_runtime.required()
+            and (request.url.path.startswith(('/api/staff/', '/api/inventory/'))
+                 or request.url.path in {'/api/auth/accounts', '/api/auth/accounts/role'})):
+        try:
+            await run_in_threadpool(store_extras.record, actor, request.method + ' ' + request.scope['route'].path)
+        except Exception as exc:
+            logger.error('Activity logging failed (%s).', type(exc).__name__)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
     return response

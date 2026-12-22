@@ -61,6 +61,25 @@ class OrderTests(TestCase):
             save_order(self.db, 12, self.payload.model_copy(update={'payment_method': 'cash'}))
         self.assertEqual(failure.exception.status_code, 409)
 
+    def test_coupon_is_applied_per_unit_before_storing_the_order(self):
+        from .store_extras import Discount
+        coupon = Discount(code='SAVE', percent=15)
+        payload = self.payload.model_copy(update={'discount': coupon})
+        def execute(sql, params):
+            if 'SELECT order_id' in sql:
+                return Mock(fetchone=lambda: None)
+            if 'FROM public.products' in sql:
+                return Mock(fetchall=lambda: [
+                    dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50'))])
+            return Mock(fetchone=lambda: dict(order_id=9, request_hash=params[2],
+                payment_method=params[8], total=params[10]))
+        self.db.execute.side_effect = execute
+        with patch.object(orders.store_extras, 'quote', return_value=coupon):
+            receipt, items = save_order(self.db, 12, payload)
+        self.assertEqual(receipt.total, Decimal('6.39'))
+        self.assertEqual(items[0]['unit_price'], '2.13')
+        self.assertEqual(items[0]['discount'], coupon.model_dump())
+
     def test_price_change_prevents_insert(self):
         self.db.execute.side_effect = [
             Mock(fetchone=lambda: None),

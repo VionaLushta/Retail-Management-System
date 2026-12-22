@@ -110,6 +110,8 @@ def get_current_user(request: Request):
             or user.get('credential_version', 0) != version):
         revoke(token)
         raise HTTPException(401, 'Authentication required.')
+    if user['role'] == 'super_admin':
+        request.state.admin_id = user['user_id']
     return user
 
 

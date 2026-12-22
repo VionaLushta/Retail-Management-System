@@ -1,6 +1,6 @@
 """Staff catalog, reporting and delivery collection. Reads use the existing role boundaries."""
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg.errors import CheckViolation, UniqueViolation, UndefinedFunction
@@ -81,3 +81,9 @@ def overview(db=Depends(get_connection)):
                 AND o.created_at>=m AND o.created_at<m+interval '1 month'
             GROUP BY m ORDER BY m""").fetchall()
     return {**stock, **counts, 'months': months}
+
+
+@router.get('/overview/{extension}')
+def sales_file(extension: Literal['xlsx', 'pdf'], db=Depends(get_connection)):
+    from .sales_export import export_sales
+    return export_sales(overview(db), extension)
