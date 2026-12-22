@@ -5,12 +5,21 @@ from urllib.parse import urlencode
 
 from .email_service import send_email
 
-COURIER_NAMES = {'lumi': 'Posta Lumi', 'mali': 'Posta Mali', 'ylli': 'Posta Ylli'}
+COURIER_NAMES = {'dhl': 'DHL Express', 'posta_ks': 'Posta e Kosovës',
+                 'eds': 'Express Postë e Shpejtë', 'albanian_courier': 'Albanian Courier'}
 
 
-def send_order_status(email, order_id, status):
-    labels = {'confirmed': 'Konfirmuar', 'processing': 'Në përpunim', 'shipped': 'Dërguar',
-              'delivered': 'Dorëzuar', 'cancelled': 'Anuluar'}
+def send_order_status(email, order_id, status, tracking_id=None):
+    if status in ('shipped', 'delivered'):
+        shipped = status == 'shipped'
+        state = 'është nisur' if shipped else 'është dorëzuar'
+        subject = f'Porosia #{order_id} {state}'
+        message = (f'Korrieri është nisur për t’ju sjellë porosinë #{order_id}.'
+                   if shipped else f'Korrieri e ka dorëzuar porosinë tuaj #{order_id}.')
+        if tracking_id:
+            message += f'\nDHL Express tracking ID: {tracking_id}'
+        return send_email(email, subject, f'Përshëndetje,\n\n{message}\n\nFaleminderit që bletë tek ne!')
+    labels = {'confirmed': 'Konfirmuar', 'processing': 'Në përpunim', 'cancelled': 'Anuluar'}
     subject = f'Porosia #{order_id} · {labels[status]}'
     return send_email(email, subject, f'Statusi i porosisë #{order_id}: {labels[status]}.')
 
@@ -33,7 +42,7 @@ def send_order_confirmation(customer, receipt, checkout, items):
         f'Adresa: {address}',
     ]
     if receipt.courier:
-        summary.append(f'Posta e testimit: {COURIER_NAMES[receipt.courier]}')
+        summary.append(f'Posta: {COURIER_NAMES[receipt.courier]}')
     summary.append(f'Për t’u paguar në dorëzim: £{receipt.total:.2f} {payment}.')
 
     products = []

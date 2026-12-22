@@ -3690,6 +3690,88 @@
         }
       }
     },
+    "/api/staff/orders/{order_id}/dispatch": {
+      "post": {
+        "tags": [
+          "orders"
+        ],
+        "summary": "Dispatch",
+        "operationId": "dispatch_api_staff_orders__order_id__dispatch_post",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Parcel"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
     "/api/staff/orders/{order_id}/status": {
       "patch": {
         "tags": [
@@ -4234,9 +4316,10 @@
           "courier": {
             "type": "string",
             "enum": [
-              "lumi",
-              "mali",
-              "ylli"
+              "dhl",
+              "posta_ks",
+              "eds",
+              "albanian_courier"
             ],
             "title": "Courier"
           }
@@ -5002,6 +5085,22 @@
       },
       "OrderDetail": {
         "properties": {
+          "tracking_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracking Id"
+          },
+          "carrier_managed": {
+            "type": "boolean",
+            "title": "Carrier Managed",
+            "default": false
+          },
           "order_id": {
             "type": "string",
             "title": "Order Id"
@@ -5030,6 +5129,11 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "can_dispatch": {
+            "type": "boolean",
+            "title": "Can Dispatch",
+            "default": false
           },
           "invoice_id": {
             "anyOf": [
@@ -5150,9 +5254,10 @@
               {
                 "type": "string",
                 "enum": [
-                  "lumi",
-                  "mali",
-                  "ylli"
+                  "dhl",
+                  "posta_ks",
+                  "eds",
+                  "albanian_courier"
                 ]
               },
               {
@@ -5269,9 +5374,10 @@
               {
                 "type": "string",
                 "enum": [
-                  "lumi",
-                  "mali",
-                  "ylli"
+                  "dhl",
+                  "posta_ks",
+                  "eds",
+                  "albanian_courier"
                 ]
               },
               {
@@ -5292,6 +5398,22 @@
       },
       "OrderSummary": {
         "properties": {
+          "tracking_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracking Id"
+          },
+          "carrier_managed": {
+            "type": "boolean",
+            "title": "Carrier Managed",
+            "default": false
+          },
           "order_id": {
             "type": "string",
             "title": "Order Id"
@@ -5548,6 +5670,52 @@
           "page_size"
         ],
         "title": "Page[StockProduct]"
+      },
+      "Parcel": {
+        "properties": {
+          "weight": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Weight"
+          },
+          "length": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Length"
+          },
+          "width": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Height"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 70,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "planned": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Planned"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "weight",
+          "length",
+          "width",
+          "height",
+          "description",
+          "planned"
+        ],
+        "title": "Parcel"
       },
       "Product": {
         "properties": {

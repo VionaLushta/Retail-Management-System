@@ -11,7 +11,8 @@ from psycopg.errors import CheckViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from . import auth, neon_runtime
+from . import auth, neon_runtime, dhl
+from .account_database import account_settings
 from .account_database import account_connection
 from .database import DatabaseAccessError, get_connection
 from .order_email import send_order_confirmation, send_order_status
@@ -31,7 +32,7 @@ def order_list_request(request: Request):
 router = APIRouter(prefix='/api/my/orders', tags=['orders'])
 DeliveryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 RecipientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-Courier = Literal['lumi', 'mali', 'ylli']
+Courier = Literal['dhl', 'posta_ks', 'eds', 'albanian_courier']
 OrderStatus = Literal['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled']
 OrderID = Annotated[int, Path(ge=1, le=9223372036854775807)]
 staff_router = APIRouter(prefix='/api/staff/orders', tags=['orders'],
@@ -95,6 +96,8 @@ class OrderReceipt(BaseModel):
 
 
 class OrderSummary(BaseModel):
+    tracking_id: str | None = None
+    carrier_managed: bool = False
     order_id: str
     user_id: str
     total: Decimal
@@ -113,6 +116,7 @@ class PurchasedItem(OrderItem):
 
 
 class OrderDetail(OrderSummary):
+    can_dispatch: bool = False
     invoice_id: int | None = None
     payment_status: str | None = None
     payment_method: Literal['cash', 'card']
@@ -134,10 +138,26 @@ class StatusChange(BaseModel):
     status: OrderStatus
 
 
-SUMMARY_COLUMNS = 'order_id, user_id, total, status, created_at'
-DETAIL_COLUMNS = SUMMARY_COLUMNS + (', payment_method, address, city, postal_code, country, phone, '
-                                    'items, recipient_first_name, recipient_last_name, courier, '
-                                    'delivery_latitude, delivery_longitude')
+SUMMARY_COLUMNS = ("order_id, user_id, total, status, created_at, tracking_id, "
+                   "dispatch_state IS NOT NULL AS carrier_managed")
+DETAIL_COLUMNS = SUMMARY_COLUMNS + (
+    ", payment_method, address, city, postal_code, country, phone, items, "
+    "recipient_first_name, recipient_last_name, "
+    "CASE WHEN courier IN ('lumi','mali','ylli') THEN NULL ELSE courier END AS courier, "
+    "delivery_latitude, delivery_longitude")
+
+
+
+def order_columns(db, columns):
+    if getattr(db, 'dispatch_ready', True) is False:
+        return columns.replace(SUMMARY_COLUMNS,
+            'order_id, user_id, total, status, created_at, NULL AS tracking_id, false AS carrier_managed')
+    return columns
+
+
+def require_dispatch_schema(db):
+    if getattr(db, 'dispatch_ready', True) is False:
+        raise HTTPException(503, 'Courier selection is temporarily unavailable. Please try again later.')
 
 
 def order_history(page, page_size, user_id=None, *, status=None, sort='order_id', direction='desc', search=None):
@@ -158,7 +178,7 @@ def order_history(page, page_size, user_id=None, *, status=None, sort='order_id'
     }[sort] + {'asc': ' ASC', 'desc': ' DESC'}[direction]
     with account_connection() as db:
         total = db.execute('SELECT count(*) AS total FROM public.customer_orders' + where, params).fetchone()['total']
-        rows = db.execute('SELECT ' + SUMMARY_COLUMNS + ' FROM public.customer_orders' + where +
+        rows = db.execute('SELECT ' + order_columns(db, SUMMARY_COLUMNS) + ' FROM public.customer_orders' + where +
                           f' ORDER BY {order_by}, order_id DESC LIMIT %s OFFSET %s',
                           (*params, page_size, (page - 1) * page_size)).fetchall()
     return dict(items=rows, total=total, page=page, page_size=page_size)
@@ -175,7 +195,7 @@ def my_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12,
 def cancel_order(order_id: OrderID, tasks: BackgroundTasks, customer=Depends(auth.require_roles('customer'))):
     with account_connection() as db:
         row = db.execute("UPDATE public.customer_orders SET status='cancelled' "
-                         "WHERE order_id=%s AND user_id=%s AND status='pending' RETURNING " + SUMMARY_COLUMNS,
+                         "WHERE order_id=%s AND user_id=%s AND status='pending' RETURNING " + order_columns(db, SUMMARY_COLUMNS),
                          (order_id, customer['user_id'])).fetchone()
         if not row:
             raise HTTPException(409, 'Only your pending orders can be cancelled.')
@@ -191,7 +211,7 @@ def my_order(order_id: OrderID, customer=Depends(auth.require_roles('customer'))
 def read_order(order_id, *, user_id=None):
     owner_filter, params = (' AND user_id=%s', (user_id,)) if user_id is not None else ('', ())
     with account_connection() as db:
-        row = db.execute('SELECT ' + DETAIL_COLUMNS +
+        row = db.execute('SELECT ' + order_columns(db, DETAIL_COLUMNS) +
                          ' FROM public.customer_orders WHERE order_id=%s' + owner_filter,
                          (order_id, *params)).fetchone()
     if row is None:
@@ -216,22 +236,52 @@ def staff_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(
 
 @staff_router.get('/{order_id}', response_model=OrderDetail, dependencies=[Depends(auth.same_origin)])
 def staff_order(order_id: OrderID):
-    return read_order(order_id)
+    row = read_order(order_id)
+    if row.get('courier') == 'dhl' and row['status'] == 'processing' and not row.get('carrier_managed'):
+        row['can_dispatch'] = dhl.enabled(account_settings(), row['payment_method'])
+    return row
+
+
+@staff_router.post('/{order_id}/dispatch', dependencies=[Depends(auth.same_origin)])
+def dispatch(order_id: OrderID, parcel: dhl.Parcel):
+    settings = account_settings()
+    if not dhl.enabled(settings):
+        raise HTTPException(409, 'DHL production shipping is disabled.')
+    with account_connection() as db:
+        require_dispatch_schema(db)
+        row = db.execute("""SELECT order_id,country,address,city,postal_code,phone,
+            recipient_first_name,recipient_last_name,payment_method,total
+            FROM public.customer_orders WHERE order_id=%s AND courier='dhl'
+            AND status='processing' AND dispatch_state IS NULL FOR UPDATE""", (order_id,)).fetchone()
+        if not row:
+            raise HTTPException(409, 'Order unavailable for dispatch.')
+        if not dhl.enabled(settings, row['payment_method']):
+            raise HTTPException(409, 'DHL payment method is not configured.')
+        try:
+            dhl.shipment(row, parcel, settings)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise HTTPException(422, 'Check Kosovo address, future shipping time and DHL payment settings.') from None
+        state = {'phase': 'queued', 'parcel': parcel.model_dump(mode='json')}
+        db.execute('UPDATE public.customer_orders SET dispatch_state=%s WHERE order_id=%s',
+                   (Jsonb(state), order_id))
+    return {'queued': True}
 
 
 @staff_router.patch('/{order_id}/status', response_model=OrderSummary, dependencies=[Depends(auth.same_origin)])
 def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTasks):
     with account_connection() as db:
-        row = db.execute('SELECT ' + SUMMARY_COLUMNS +
+        row = db.execute('SELECT ' + order_columns(db, SUMMARY_COLUMNS) +
                          ' FROM public.customer_orders WHERE order_id=%s FOR UPDATE', (order_id,)).fetchone()
         if row is None:
             raise HTTPException(404, 'Order not found.')
         if row['status'] == payload.status:
             return row
+        if row.get('carrier_managed'):
+            raise HTTPException(409, 'Shipment managed by DHL.')
         if payload.status not in TRANSITIONS[row['status']]:
             raise HTTPException(409, 'Order status cannot transition to this value.')
         updated = db.execute('UPDATE public.customer_orders SET status=%s WHERE order_id=%s RETURNING ' +
-                             SUMMARY_COLUMNS, (payload.status, order_id)).fetchone()
+                             order_columns(db, SUMMARY_COLUMNS), (payload.status, order_id)).fetchone()
         recipient = db.execute('SELECT email FROM public.users WHERE user_id=%s', (row['user_id'],)).fetchone()
     tasks.add_task(send_order_status, recipient['email'], order_id, payload.status)
     return updated
@@ -268,6 +318,7 @@ def save_order(db, user_id, payload):
         extra_columns = ', recipient_first_name, recipient_last_name, courier' if delivery else ''
         extra_values = ', %s, %s, %s' if delivery else ''
         if delivery:
+            require_dispatch_schema(db)
             values += (delivery.first_name, delivery.last_name, delivery.courier)
         if payload.location:
             extra_columns += ', delivery_latitude, delivery_longitude'

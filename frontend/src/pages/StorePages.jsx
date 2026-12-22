@@ -148,7 +148,7 @@ export function OrderSummary({ cart, children }) {
   </aside>;
 }
 
-const couriers = { lumi: 'Posta Lumi', mali: 'Posta Mali', ylli: 'Posta Ylli' };
+const couriers = { dhl: 'DHL Express', posta_ks: 'Posta e Kosovës', eds: 'Express Postë e Shpejtë', albanian_courier: 'Albanian Courier' };
 const addressFields = { address: '', city: '', postal_code: '', country: '' };
 function googleMapsSearch(query) {
   return `https://www.google.com/maps/search/?${new URLSearchParams({ api: '1', query })}`;
@@ -271,7 +271,7 @@ export function Checkout({ inline = false }) {
       {receipt.mapUrl.length <= 2048 && <a className="text-link" href={receipt.mapUrl} target="_blank" rel="noreferrer">
         <MapPin size={16}/> View delivery location in Google Maps
       </a>}
-      {receipt.courier && <p>Test courier · {couriers[receipt.courier]}</p>}
+      {receipt.courier && <p>Courier · {couriers[receipt.courier]}</p>}
       <p><Link to={`/store/orders/${receipt.order_id}`}>View order and status</Link></p>
       <Link to="/store/catalog">Continue shopping</Link>
     </section>
@@ -323,7 +323,8 @@ export function Checkout({ inline = false }) {
                   Use this delivery address
                 </label>}
               </div>
-              <label>Delivery courier (test)<select name="courier" defaultValue="" required>
+              <small>Carrier requests are subject to availability. Staff arrange shipping manually unless DHL automation is configured.</small>
+              <label>Delivery courier<select name="courier" defaultValue="" required>
                 <option value="" disabled>Choose a courier</option>
                 {Object.entries(couriers).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select></label>
@@ -483,7 +484,7 @@ export function Orders({ staff = false }) {
           {staff ? <div>
             <small>Customer #{order.user_id}</small>
             <Link to={`/app/orders/${order.order_id}`} aria-label={`View order ${order.order_id}`}>View order</Link>
-            {!!nextStatuses[order.status].length && <form onSubmit={event => {
+            {!order.carrier_managed && !!nextStatuses[order.status].length && <form onSubmit={event => {
               event.preventDefault();
               setStatus(order.order_id, new FormData(event.currentTarget).get('status'));
             }}>
@@ -509,6 +510,19 @@ export function OrderDetails({ staff = false }) {
   const { id } = useParams();
   const state = useResource(staff ? 'staff/orders' : 'my/orders', { id });
   const order = state.data;
+  async function dispatch(event) {
+    event.preventDefault();
+    if (pending || !window.confirm('Create a real DHL Express shipment? Charges may apply.')) return;
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    setPending(true);
+    try {
+      await api.dispatchOrder(id, { ...values, planned: new Date(values.planned).toISOString() });
+      setMessage('Queued for DHL Express.');
+      state.retry();
+    } catch (error) {
+      setMessage(error.message);
+    } finally { setPending(false); }
+  }
   const { api } = useApp();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
@@ -554,7 +568,18 @@ export function OrderDetails({ staff = false }) {
       {order.recipient_first_name && <p>{order.recipient_first_name} {order.recipient_last_name}</p>}
       <p>{address || 'Delivery address unavailable'}</p>
       {order.phone && <p>{order.phone}</p>}
+      {order.tracking_id && <p>DHL Express tracking ID · <strong>{order.tracking_id}</strong></p>}
+      {order.carrier_managed && !order.tracking_id && <p>Awaiting DHL confirmation</p>}
       {order.courier && <p>Courier · {couriers[order.courier]}</p>}
+      {staff && order.can_dispatch && <form onSubmit={dispatch}>
+        <h3>DHL Express · Domestic shipment</h3>
+        <label>Package contents<input name="description" required maxLength={70}/></label>
+        <label>Weight (kg)<input type="number" name="weight" step="0.001" min="0.001" required/></label>
+        {['length', 'width', 'height'].map(key => <label key={key}>{key} (cm)
+          <input type="number" name={key} min="1" required/></label>)}
+        <label>Shipping time (local)<input type="datetime-local" name="planned" required/></label>
+        <button className="button primary" disabled={pending}>Create real DHL shipment</button>
+      </form>}
       {mapQuery && <a href={googleMapsSearch(mapQuery)} target="_blank" rel="noreferrer">View delivery location in Google Maps</a>}
     </section>}</ResourceState>
   </section>;

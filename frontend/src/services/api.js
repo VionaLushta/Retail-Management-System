@@ -71,6 +71,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     saveProduct: body => request('/staff/catalog', { method: 'POST', body }),
     overview: signal => request('/staff/overview', { signal, timeoutMs: 25000 }),
     placeOrder: body => request('/my/orders', { method: 'POST', body }),
+    dispatchOrder: (id, body) => {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request(`/staff/orders/${id}/dispatch`, { method: 'POST', body });
+    },
     updateProfile: body => request('/auth/me', { method: 'PATCH', body }),
     updateOrderStatus: (id, status) => {
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);

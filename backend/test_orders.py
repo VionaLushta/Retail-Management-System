@@ -20,7 +20,7 @@ class OrderTests(TestCase):
             address='1 Test Street', city='Test City', postal_code='10000',
             country='Test Country', phone='+383 44 123456', payment_method='card',
             items=[dict(product_id=2, quantity=3, unit_price='2.50')],
-            delivery=dict(first_name='Test', last_name='Recipient', courier='ylli'),
+            delivery=dict(first_name='Test', last_name='Recipient', courier='dhl'),
         )
         self.db = Mock()
 
@@ -47,13 +47,13 @@ class OrderTests(TestCase):
                 ])
             stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
             self.assertEqual(params[9].obj[0]['unit_price'], '2.50')
-            self.assertEqual(params[11:], ('Test', 'Recipient', 'ylli'))
+            self.assertEqual(params[11:], ('Test', 'Recipient', 'dhl'))
             return Mock(fetchone=lambda: stored)
 
         self.db.execute.side_effect = execute
         receipt, items = save_order(self.db, 12, self.payload)
         self.assertEqual((receipt.order_id, receipt.customer_id, receipt.total), ('9', '12', Decimal('7.50')))
-        self.assertEqual(receipt.courier, 'ylli')
+        self.assertEqual(receipt.courier, 'dhl')
         self.assertEqual(len(items), 1)
         self.assertEqual(save_order(self.db, 12, self.payload), (receipt, None))
         self.assertEqual(self.db.execute.call_count, 4)
@@ -193,7 +193,7 @@ class OrderTests(TestCase):
 
     def test_email_has_escaped_product_text_and_a_map_link(self):
         receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card',
-                                      total='7.50', courier='ylli')
+                                      total='7.50', courier='dhl')
         items = [{'description': '<Test>', 'stock_code': 'T2', 'quantity': 3, 'unit_price': '2.50'}]
         with patch.object(order_email, 'send_email') as send:
             order_email.send_order_confirmation({'email': 'customer@example.test'}, receipt, self.payload, items)
@@ -201,7 +201,7 @@ class OrderTests(TestCase):
         html = send.call_args.kwargs['html']
         self.assertEqual(email, 'customer@example.test')
         self.assertIn('#9', subject)
-        self.assertIn('Posta Ylli', body)
+        self.assertIn('DHL Express', body)
         self.assertIn('Për t’u paguar në dorëzim: £7.50 me kartë.', body)
         with patch.object(order_email, 'send_email') as send:
             cash_receipt = receipt.model_copy(update={'payment_method': 'cash'})
@@ -212,6 +212,17 @@ class OrderTests(TestCase):
         self.assertIn('href="https://www.google.com/maps/search/?api=1&amp;query=1+Test+Street', html)
         self.assertIn('&lt;Test&gt;', html)
         self.assertNotIn('<Test>', html)
+
+    def test_courier_emails(self):
+        for status, state in [('shipped', 'është nisur'), ('delivered', 'është dorëzuar')]:
+            with self.subTest(status=status), patch.object(order_email, 'send_email') as send:
+                order_email.send_order_status('customer@example.test', 9, status)
+                send.assert_called_once()
+                recipient, subject, body = send.call_args.args
+                self.assertEqual(recipient, 'customer@example.test')
+                self.assertEqual(subject, f'Porosia #9 {state}')
+                self.assertIn('Korrieri', body)
+                self.assertIn('#9', body)
 
     def test_status_transitions_send_once_after_commit(self):
         row = dict(order_id=9, user_id=12, status='pending', total=Decimal('7.50'),

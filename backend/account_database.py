@@ -77,8 +77,9 @@ def verify_writer(db, kwargs):
         allowed_update['users'].add('storefront_preferences')
     if any(row['relname'] == 'customer_orders' for row in columns):
         delivery_columns = {row['attname'] for row in columns if row['relname'] == 'customer_orders'}
+        db.dispatch_ready = {'tracking_id', 'dispatch_state'} <= delivery_columns
         allowed_insert['customer_orders'] = ORDER_INSERT_COLUMNS | (DELIVERY_INSERT_COLUMNS & delivery_columns)
-        allowed_update['customer_orders'] = {'status'} & delivery_columns
+        allowed_update['customer_orders'] = {'status','tracking_id','dispatch_state'} & delivery_columns
     for table in allowed_insert:
         if {r['attname'] for r in columns if r['relname']==table and r['ins']} != allowed_insert[table]:
             raise DatabaseAccessError('Account writer column grants rejected.')

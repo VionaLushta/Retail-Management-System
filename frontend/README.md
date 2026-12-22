@@ -63,8 +63,7 @@ not product origin. Flags and product descriptions do not prove manufacture orig
 Signed-in customers enter the recipient name, delivery address and phone number.
 They can look up the address in Google Maps or use browser location permission
 to open their current position as a pin. Orders store the typed delivery address.
-The pin is available in the current checkout and confirmation. Posta Lumi,
-Posta Mali and Posta Ylli are test couriers. Customers choose cash or card on
+The pin is available in the current checkout and confirmation. See [shipping setup](../docs/SHIPPING.md) for courier availability. Customers choose cash or card on
 delivery. Live checkout requires the protected Neon backend,
 configured account writer and migrations
 [`002_customer_orders.sql`](../database/migrations/002_customer_orders.sql)

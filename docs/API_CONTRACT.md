@@ -59,7 +59,7 @@ Send a UUID `request_id`, delivery `address`, `city`, `postal_code`, `country`,
 `phone`, `payment_method` (`cash` or `card` on delivery), and `items` containing
 `product_id`, `quantity` and the displayed `unit_price` as a decimal string.
 The storefront sends `delivery` with `first_name`, `last_name` and a test
-`courier` (`lumi`, `mali` or `ylli`). Older clients may omit `delivery`.
+`courier` (`dhl`, `posta_ks`, `eds` or `albanian_courier`). Older clients may omit `delivery`.
 An optional `location` contains `latitude` and `longitude` for the delivery
 pin. Apply [migration 005](../database/migrations/005_order_delivery_location.sql)
 before enabling this workflow. The order detail returns the saved coordinates
@@ -68,7 +68,7 @@ The server verifies the products and prices and calculates the total in GBP.
 Retry an identical request with the same UUID to retrieve the original receipt.
 A changed price, unavailable product or reused UUID with different input returns
 409. The receipt contains `order_id`, `customer_id` (the customer's generated
-account ID), `payment_method`, `total` and the test `courier` when selected.
+account ID), `payment_method`, `total` and the requested `courier` when selected.
 
 Login JSON has exactly `email` and `password`. Extra fields are rejected. Email
 identity is case-sensitive and must not have surrounding whitespace. Login

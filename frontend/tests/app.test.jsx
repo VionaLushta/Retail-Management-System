@@ -205,7 +205,7 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
     detail: async () => ({ product_id: 444, stock_code: 'TEST', description: 'Test product', current_price: '7.77', is_active: true }),
     placeOrder: async body => {
       requests.push(body);
-      return { order_id: '42', customer_id: '9', payment_method: 'card', total: '7.77', courier: 'mali' };
+      return { order_id: '42', customer_id: '9', payment_method: 'card', total: '7.77', courier: 'albanian_courier' };
     },
   });
   mount('/store/products/444', apiFactory);
@@ -220,7 +220,7 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
   await screen.findByRole('heading', { name: 'Checkout' });
   assert.ok(screen.getByRole('heading', { name: 'Your shopping bag' }));
   const fields = {
-    'First name': 'Test', 'Last name': 'Recipient', 'Delivery courier (test)': 'mali',
+    'First name': 'Test', 'Last name': 'Recipient', 'Delivery courier': 'albanian_courier',
     'Street address': '1 Test Street', City: 'Test City', 'Postal code': '10000',
     Country: 'Test Country', 'Phone number': '+383 44123456', 'Payment on delivery': 'card',
   };
@@ -239,7 +239,7 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
   assert.ok(await screen.findByText('Order #42 · Customer #9'));
   assert.ok(screen.getByRole('heading', { name: 'Your shopping bag' }));
   assert.ok(screen.getByRole('heading', { name: 'Order placed' }));
-  assert.ok(screen.getByText('Test courier · Posta Mali'));
+  assert.ok(screen.getByText('Courier · Albanian Courier'));
   assert.equal(requests.length, 1);
   const { request_id, ...body } = requests[0];
   assert.match(request_id, /^[a-f0-9-]{36}$/);
@@ -247,7 +247,7 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
     address: fields['Street address'], city: fields.City, postal_code: fields['Postal code'],
     country: fields.Country, phone: fields['Phone number'], payment_method: 'card',
     items: [{ product_id: 444, unit_price: '7.77', quantity: 1 }],
-    delivery: { first_name: 'Test', last_name: 'Recipient', courier: 'mali' },
+    delivery: { first_name: 'Test', last_name: 'Recipient', courier: 'albanian_courier' },
   });
 });
 test('my order history shows the saved status and opens the matching order details', async () => {
