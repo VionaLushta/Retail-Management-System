@@ -186,7 +186,15 @@ try {
   });
 
   await page.goto(base);
-  await page.waitForURL(base + '/login/super-admin');
+  await page.waitForURL(base + '/store');
+  await page.getByRole('button', {name:'Shqip'}).click();
+  await page.getByRole('button', {name:'Pamja e errët'}).click();
+  await page.reload();
+  await page.locator('html[lang="sq"][data-theme="dark"]').waitFor();
+  await page.getByRole('heading',{name:/Gjëra të vogla/}).waitFor();
+  await page.getByRole('button',{name:'English'}).click();
+  await page.getByRole('button',{name:'Dark mode'}).click();
+  await page.goto(base + '/login/super-admin');
   await page.getByRole('heading', { name: 'Super Admin sign in' }).waitFor();
   for (const path of ['/app/overview', '/app/expenses', '/app/invoices']) {
     await page.goto(base + path + '?demo=true');

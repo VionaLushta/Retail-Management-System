@@ -97,6 +97,13 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       }
     },
     register: body => request('/auth/register', { method: 'POST', body }),
+    carrierOptions: () => request('/my/carrier-options'),
+    ratings: id => request('/public/ratings/' + id),
+    rate: (id, stars) => request('/my/ratings/' + id, { method: 'POST', body: { stars } }),
+    extras: () => request('/staff/extras'),
+    saveCoupon: body => request('/staff/coupons', { method: 'POST', body }),
+    coupon: code => request('/my/coupons/' + encodeURIComponent(code)),
+    deliveredSales: (currency,ext) => request('/staff/delivered-sales/' + currency + '/' + ext, {download:true}),
     placeOrder: body => request('/my/orders', { method: 'POST', body }),
     updateProfile: body => request('/auth/me', { method: 'PATCH', body }),
     eurQuote: items => request('/my/eur-quote', { method: 'POST', body: { items } }),

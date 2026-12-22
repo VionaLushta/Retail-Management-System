@@ -10,7 +10,7 @@ from psycopg.errors import CheckViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from . import auth, neon_runtime
+from . import auth, neon_runtime, store_extras
 from .account_database import account_connection
 from .communication import email_allowed, publish_order_event
 from .database import DatabaseAccessError
@@ -36,7 +36,7 @@ def order_list_request(request: Request):
 router = APIRouter(prefix='/api/my/orders', tags=['orders'])
 DeliveryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 RecipientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-Courier = Literal['lumi', 'mali', 'ylli']
+Courier = Literal['lumi', 'mali', 'ylli', 'dhl', 'posta_ks', 'eds', 'albanian_courier']
 OrderStatus = Literal['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled']
 OrderID = Annotated[int, Path(ge=1, le=9223372036854775807)]
 staff_router = APIRouter(prefix='/api/staff/orders', tags=['orders'],
@@ -81,6 +81,7 @@ class CheckoutRequest(BaseModel):
     phone: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r'^\+?[0-9][0-9 .()-]{5,29}$')]
     payment_method: Literal['cash', 'card']
     items: list[OrderItem] = Field(min_length=1, max_length=100)
+    discount: store_extras.Discount | None = None
     delivery: DeliveryDetails | None = None
     location: DeliveryLocation | None = None
 
@@ -119,11 +120,14 @@ class OrderSummary(BaseModel):
 
 
 class PurchasedItem(OrderItem):
+    regular_eur: Decimal | None = Field(default=None, exclude_if=lambda value: value is None)
+    discount: store_extras.Discount | None = Field(default=None, exclude_if=lambda value: value is None)
     stock_code: str
     description: str | None
 
 
 class OrderDetail(OrderSummary):
+    tracking_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     payment_method: Literal['cash', 'card']
     address: str | None
     city: str | None
@@ -194,8 +198,9 @@ def my_order(order_id: OrderID, customer=Depends(auth.require_roles('customer'))
 def read_order(order_id, *, user_id=None):
     owner_filter, params = (' AND user_id=%s', (user_id,)) if user_id is not None else ('', ())
     with account_connection() as db:
+        tracking = ', tracking_id' if getattr(db, 'dispatch_ready', False) is True else ''
         extra = ', currency, delivery_address_details' if kosovo_columns(db) else ''
-        row = db.execute('SELECT ' + DETAIL_COLUMNS + extra +
+        row = db.execute('SELECT ' + DETAIL_COLUMNS + tracking + extra +
                          ' FROM public.customer_orders WHERE order_id=%s' + owner_filter,
                          (order_id, *params)).fetchone()
     if row is None:
@@ -224,6 +229,10 @@ def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTas
                          ' FROM public.customer_orders WHERE order_id=%s FOR UPDATE', (order_id,)).fetchone()
         if row is None:
             raise HTTPException(404, 'Order not found.')
+        if (getattr(db, 'dispatch_ready', False) is True and db.execute(
+                'SELECT dispatch_state IS NOT NULL AS managed FROM public.customer_orders WHERE order_id=%s',
+                (order_id,)).fetchone()['managed']):
+            raise HTTPException(409, 'This order is managed by a carrier.')
         if row['status'] == payload.status:
             return row
         if payload.status not in TRANSITIONS[row['status']]:
@@ -338,11 +347,16 @@ def save_order(db, user_id, payload):
         by_id = {product['product_id']: product for product in products}
         items = []
         total = fee
+        factor = store_extras.discount_factor(payload.discount)
         for item in payload.items:
             product = by_id.get(item.product_id)
             if not product or product['unit_price'] != item.unit_price:
                 raise HTTPException(409, 'Product availability or price changed.')
-            total += product['unit_price'] * item.quantity
+            price = product['unit_price']
+            if payload.discount:
+                price = store_extras.discounted_price(price, factor)
+                product = {**product, 'unit_price': price, 'discount': payload.discount.model_dump()}
+            total += price * item.quantity
             items.append({key: str(value) if isinstance(value,Decimal) else value for key,value in product.items()}
                          | {'quantity':item.quantity})
         values = (user_id, payload.request_id, request_hash, address, payload.city,
@@ -352,6 +366,9 @@ def save_order(db, user_id, payload):
         extra_columns = ', recipient_first_name, recipient_last_name, courier' if delivery else ''
         extra_values = ', %s, %s, %s' if delivery else ''
         if delivery:
+            if (delivery.courier not in ('lumi', 'mali', 'ylli')
+                    and getattr(db, 'dispatch_ready', False) is not True):
+                raise HTTPException(409, 'Carrier selection is unavailable.')
             values += (delivery.first_name, delivery.last_name, delivery.courier)
         if payload.location:
             extra_columns += ', delivery_latitude, delivery_longitude'

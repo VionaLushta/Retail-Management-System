@@ -10,8 +10,11 @@ import { money, cartTotal, cartCompatiblePrice, productCanBeOrdered, orderQuanti
 import { provenance, productName } from '../services/product-images';
 import municipalities from '../services/kosovo-municipalities.json';
 import { applyQuote, checkoutFingerprint, forgetCheckout, pendingCheckout, rememberCheckout } from '../services/checkout';
+import { Ratings, CouponInput } from '../components/StoreExtras';
+import { useTranslation } from '../components/Preferences';
 export function StoreHome() {
-  return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Transparent catalog experience</span><span><ShoppingBag size={20}/> Your bag, in your browser memory</span></section><Catalog featured/></>;
+  const t = useTranslation();
+  return <><section className="store-hero"><div><div className="eyebrow">{t("THE EVERYDAY, RECONSIDERED", "NJË TJETËR PAMJE E PËRDITSHMËRISË")}</div><h1>{t("Little things.", "Gjëra të vogla.")}<br/><em>{t("Lasting impressions.", "Mbresa të paharrueshme.")}</em></h1><p>{t("Discover a considered collection of simple objects for the way you live, work and give.", "Zbulo produkte të zgjedhura me kujdes për shtëpi, punë dhe dhurata.")}</p><Link className="button primary" to="/store/catalog">{t("Explore the collection", "Shfleto koleksionin")} <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> {t("Thoughtfully presented", "Zgjedhur me kujdes")}</span><span><ShieldCheck size={20}/> {t("Transparent catalog experience", "Katalog i hapur")}</span><span><ShoppingBag size={20}/> {t("Your bag, in your browser memory", "Shporta ruhet në shfletues")}</span></section><Catalog featured/></>;
 }
 export function canAddToBag(product, cart, demo) {
   return productCanBeOrdered(demo ? { ...product, is_active: true } : product) &&
@@ -42,6 +45,7 @@ export function CatalogPrice({ product, showEnd = false }) {
 }
 
 export function Catalog({ featured = false }) {
+  const t = useTranslation();
   const { user, loading, setCart, cart, demo } = useApp();
   const [added, setAdded] = useState('');
   const [page,setPage] = useState(1);
@@ -53,10 +57,10 @@ export function Catalog({ featured = false }) {
   let rows = [...(state.data?.items || [])];
   if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (productName(a) || '').localeCompare(productName(b) || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
   if (featured) rows = rows.slice(0,4);
-  return <section className="store-section"><PageHeading eyebrow={featured ? 'A FEW GOOD FINDS' : 'THE COLLECTION'} title={featured ? 'Made for the everyday' : 'Find your next favourite'} description={demo ? 'Complete Online Retail source catalog - historical prices - GBP' : 'Database catalog - API prices in GBP - AI illustrations where available'} action={featured && <Link className="text-link" to="/store/catalog">View all {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label="Search collection" placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Illustrated products first</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option></select>{demo && <label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> Available to order</label>}</div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <>
+  return <section className="store-section"><PageHeading eyebrow={featured ? t("A FEW GOOD FINDS", "PRODUKTE TË ZGJEDHURA") : t("THE COLLECTION", "KOLEKSIONI")} title={featured ? t("Made for the everyday", "Për çdo ditë") : t("Find your next favourite", "Gjej produktin tënd të preferuar")} description={demo ? 'Complete Online Retail source catalog - historical prices - GBP' : 'Database catalog - API prices in GBP - AI illustrations where available'} action={featured && <Link className="text-link" to="/store/catalog">{t("View all", "Shiko të gjitha")} {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label={t("Search collection", "Kërko në koleksion")} placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Illustrated products first</option><option value="low">{t("Price: low to high", "Çmimi në rritje")}</option><option value="high">{t("Price: high to low", "Çmimi në zbritje")}</option><option value="name">{t("Name", "Emri")}</option></select>{demo && <label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> {t("Available to order", "Në dispozicion për porosi")}</label>}</div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <>
     <p className="muted" role="status">{added && <>{added} added to your bag. <Link to="/store/cart">View bag</Link></>}</p>
     <div className="product-grid">{rows.map(row => <article className="product-card" key={row.product_id}>
-      <Link to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{(row.catalog_metadata?.name || productName(row)) || 'Description not provided'}</h3></div><CatalogPrice product={row}/></div><span className="product-view">Discover product <ArrowUpRightIcon/></span>
+      <Link to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{(row.catalog_metadata?.name || productName(row)) || 'Description not provided'}</h3></div><CatalogPrice product={row}/></div><span className="product-view">{t("Discover product", "Shiko produktin")} <ArrowUpRightIcon/></span>
       </Link>
       <FavoriteButton product={row}/>
       <button type="button" className="button primary full" style={{ marginTop: 8 }}
@@ -65,11 +69,12 @@ export function Catalog({ featured = false }) {
         onClick={() => {
           addToBag(setCart, row, 1, demo, !user || user.role !== 'customer');
           setAdded((row.catalog_metadata?.name || productName(row)));
-        }}>Add to bag</button>
-    </article>)}</div></> : <Empty title="No products found"/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
+        }}>{t("Add to bag", "Shto në shportë")}</button>
+    </article>)}</div></> : <Empty title={t("No products found", "Nuk u gjet asnjë produkt")}/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
 }
 function ArrowUpRightIcon() { return <ArrowRight size={15} className="diagonal-arrow"/>; }
 export function StoreProduct({ preview = false }) {
+  const t = useTranslation();
   const { id } = useParams();
   const { cart, demo, setCart, user, loading } = useApp();
   const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{id,enabled: !loading});
@@ -87,9 +92,10 @@ export function StoreProduct({ preview = false }) {
   return <section className="store-section"><Link className="back-link" to={preview ? "/app/products" : "/store/catalog"}><ArrowLeft size={16}/> {preview ? "Back to Products" : "The collection"}</Link><ResourceState state={state}>{state.data && <div className="product-detail"><div><ProductArt product={state.data} index={state.data.product_id}/>
     {state.data.catalog_metadata?.images?.length > 1 && <div className="catalog-gallery">
       {state.data.catalog_metadata.images.slice(1).map((url,index) => <img key={index} src={url} alt={`Product image ${index + 2}`} loading="lazy" referrerPolicy="no-referrer"/>)}
-    </div>}</div><div><Badge>{demo ? 'SOURCE CATALOG - PREVIEW' : 'DATABASE PRODUCT'}</Badge><h1>{(state.data.catalog_metadata?.name || productName(state.data))}</h1><p className="product-price"><CatalogPrice product={state.data} showEnd/></p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}{preview && user?.role==='super_admin' && <NativePriceForm id={state.data.product_id}/>}{!preview && <><label>Quantity<input aria-label="Quantity" type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!canAdd(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!canAdd(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {demo ? 'Add to preview bag' : 'Add to bag'}</button>{!canAdd(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</>}</div></div>}</ResourceState></section>;
+    </div>}{!demo && !preview && import.meta.env?.DEV && <Ratings key={id} id={id}/>}</div><div><Badge>{demo ? 'SOURCE CATALOG - PREVIEW' : 'DATABASE PRODUCT'}</Badge><h1>{(state.data.catalog_metadata?.name || productName(state.data))}</h1><p className="product-price"><CatalogPrice product={state.data} showEnd/></p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}{preview && user?.role==='super_admin' && <NativePriceForm id={state.data.product_id}/>}{!preview && <><label>{t("Quantity", "Sasia")}<input aria-label={t("Quantity", "Sasia")} type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!canAdd(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!canAdd(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {demo ? 'Add to preview bag' : 'Add to bag'}</button>{!canAdd(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</>}</div></div>}</ResourceState></section>;
 }
 export function Cart() {
+  const t = useTranslation();
   const { cart, demo, loading, setCart, user } = useApp();
   const { state } = useLocation();
   const [reviewing, setReviewing] = useState(state?.reviewCheckout === true);
@@ -107,14 +113,14 @@ export function Cart() {
   }
 
   if (loading) return <section className="store-section">
-    <PageHeading title="Your shopping bag"/>
+    <PageHeading title={t("Your shopping bag", "Shporta jote")}/>
     <p role="status">Loading your bag…</p>
   </section>;
 
   return <section className="store-section">
-    <PageHeading title="Your shopping bag"/>
-    {!cart.length && !showCheckout && <Empty title="Your bag is waiting">
-      <Link to="/store/catalog" className="button primary">Explore the collection</Link>
+    <PageHeading title={t("Your shopping bag", "Shporta jote")}/>
+    {!cart.length && !showCheckout && <Empty title={t("Your bag is waiting", "Shporta është bosh")}>
+      <Link to="/store/catalog" className="button primary">{t("Explore the collection", "Shfleto koleksionin")}</Link>
     </Empty>}
     <div className={cart.length ? 'checkout-grid' : undefined}>
       {!!cart.length &&
@@ -139,12 +145,13 @@ export function Cart() {
       <div className="bag-checkout">
       {!!cart.length && <OrderSummary cart={cart}>
         {hasInactiveItems && <p>You can review delivery details now. Remove unavailable products before placing your order.</p>}
-        {!showCheckout && (demo ? <Link className="button primary full" to="/store/checkout">Review checkout <ArrowRight size={17}/></Link> : user?.role === 'customer'
+        {!showCheckout && (demo ? <Link className="button primary full" to="/store/checkout">{t("Review checkout", "Kontrollo porosinë")} <ArrowRight size={17}/></Link> : user?.role === 'customer'
           ? <button className="button primary full" onClick={() => setReviewing(true)}>
             Review checkout <ArrowRight size={17}/>
           </button>
           : accountMode ? <BagAccount mode={accountMode} setMode={setAccountMode}/> : <>
-            <button className="button primary full" onClick={() => openAccount('register')}>Create account</button>
+            <Link className="button primary full" to="/login/customer" state={{checkout:true}}>{t("Checkout", "Vazhdo me porosinë")}</Link>
+            <button className="button secondary full" onClick={() => openAccount('register')}>Create account</button>
             <p><button className="text-link" onClick={() => openAccount('login')}>Already have an account? Sign in</button></p>
           </>)}
       </OrderSummary>}
@@ -155,6 +162,7 @@ export function Cart() {
 }
 
 function BagAccount({ mode, setMode }) {
+  const t = useTranslation();
   const { accountApi, login, loading } = useApp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -202,8 +210,8 @@ function BagAccount({ mode, setMode }) {
     <fieldset disabled={busy || loading}>
       <legend>{creating ? 'Create account' : 'Sign in'}</legend>
       {creating && <div className="form-grid">
-        <label>First name<input name="first_name" autoComplete="given-name" maxLength={100} required/></label>
-        <label>Last name<input name="last_name" autoComplete="family-name" maxLength={100} required/></label>
+        <label>{t("First name", "Emri")}<input name="first_name" autoComplete="given-name" maxLength={100} required/></label>
+        <label>{t("Last name", "Mbiemri")}<input name="last_name" autoComplete="family-name" maxLength={100} required/></label>
       </div>}
       <label>Email address<input name="email" type="email" autoComplete="email" maxLength={255}
         value={email} onChange={event => setEmail(event.target.value)} required/></label>
@@ -227,11 +235,12 @@ function BagAccount({ mode, setMode }) {
 }
 
 export function OrderSummary({ cart, children }) {
+  const t = useTranslation();
   const quantity = cart.reduce((total, row) => total + row.quantity, 0);
-  return <aside className="panel order-summary" aria-label="Bag summary">
-    <h2>Bag summary</h2>
-    <div><span>Items</span><span>{quantity}</span></div>
-    <div><span>Subtotal</span><strong>{money(cartTotal(cart) / 100)}</strong></div>
+  return <aside className="panel order-summary" aria-label={t("Bag summary", "Përmbledhja e shportës")}>
+    <h2>{t("Bag summary", "Përmbledhja e shportës")}</h2>
+    <div><span>{t("Items", "Artikuj")}</span><span>{quantity}</span></div>
+    <div><span>{t("Subtotal", "Nëntotali")}</span><strong>{money(cartTotal(cart) / 100)}</strong></div>
     {children}
   </aside>;
 }
@@ -241,6 +250,7 @@ export function Checkout({ inline = false }) {
   return demo ? <CheckoutPreview/> : <CustomerCheckout inline={inline}/>;
 }
 
+const carriers = { dhl:'DHL Express', posta_ks:'Posta e Kosovës', eds:'Express Postë e Shpejtë', albanian_courier:'Albanian Courier' };
 const couriers = { lumi: 'Posta Lumi', mali: 'Posta Mali', ylli: 'Posta Ylli' };
 const courierEstimates = { lumi: '1?2', mali: '2?3', ylli: '3?5' };
 const addressFields = { address: '', city: '', postal_code: '', country: '' };
@@ -249,7 +259,13 @@ function googleMapsSearch(query) {
 }
 
 function CustomerCheckout({ inline }) {
+  const t = useTranslation();
   const { api, cart, setCart, user } = useApp();
+  const [discount, setDiscount] = useState(() => pendingCheckout(user.user_id)?.discount || null);
+  const [hasCarriers, setHasCarriers] = useState(false);
+  useEffect(() => {
+    if (import.meta.env?.DEV) api.carrierOptions?.().then(r => setHasCarriers(r.enabled === true)).catch(() => {});
+  }, [api]);
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -394,13 +410,14 @@ function CustomerCheckout({ inline }) {
         payload.address_details={municipality:details.city,house_number:houseNumber.trim()};
         payload.expected_delivery_fee=eurReview.quote.delivery_fee;
       }
+      if (discount) payload.discount = discount;
       const fingerprint = await checkoutFingerprint(payload);
       const existing = pendingCheckout(user.user_id);
       if (existing && existing.fingerprint !== fingerprint) {
         setError('A previous submission is still pending. Check order history, or retry with the same bag and delivery details.');
         return;
       }
-      attempt = existing || { fingerprint, id: crypto.randomUUID(), cart, currency:checkoutCurrency };
+      attempt = existing || { fingerprint, id: crypto.randomUUID(), cart, discount, currency:checkoutCurrency };
       rememberCheckout(user.user_id, attempt);
       submitted = true;
       const result = await api.placeOrder({ ...payload, request_id: attempt.id });
@@ -451,7 +468,7 @@ function CustomerCheckout({ inline }) {
       {receipt.mapUrl && receipt.mapUrl.length <= 2048 && <a className="text-link" href={receipt.mapUrl} target="_blank" rel="noreferrer">
         <MapPin size={16}/> View delivery location in Google Maps
       </a>}
-      {receipt.courier && <p>Test courier · {couriers[receipt.courier]}</p>}
+      {receipt.courier && <p>{carriers[receipt.courier] ? 'Courier' : 'Test courier'} · {carriers[receipt.courier] || couriers[receipt.courier]}</p>}
       <p><Link to={receipt.mapUrl ? `/store/orders/${receipt.order_id}` : `/store/order-history/${receipt.order_id}`}>{receipt.mapUrl ? "View order and status" : "View order receipt"}</Link></p>
       <Link to="/store/catalog">Continue shopping</Link>
     </section>
@@ -468,14 +485,14 @@ function CustomerCheckout({ inline }) {
   </>;
 
   return <section className={inline ? 'inline-checkout' : 'store-section'}>
-    {inline ? <h2>Checkout</h2> : <PageHeading title="Checkout" description={`Customer #${user.user_id}`}/>}
+    {inline ? <h2>{t("Checkout", "Vazhdo me porosinë")}</h2> : <PageHeading title={t("Checkout", "Vazhdo me porosinë")} description={`Customer #${user.user_id}`}/>}
     {pending && <p className="notice" role="status">An order submission is pending. <Link to="/store/order-history">Check order history</Link> or retry with the same details. <button type="button" onClick={() => setCart(pending.cart)}>Restore submitted bag</button></p>}
     {!cart.length && !changes.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty>
       : <div className={inline ? undefined : 'checkout-grid'}>
         <section className="panel">
           {inline && priceCheck}
           <label>Checkout currency<select value={checkoutCurrency} disabled={busy || Boolean(pending)}
-            onChange={event=>{const currency=event.target.value;setCheckoutCurrency(currency);setEurReview(null);
+            onChange={event=>{const currency=event.target.value;setCheckoutCurrency(currency);setEurReview(null);setDiscount(null);
               setAddressConfirmed(false); if(currency==='EUR')setAddressFieldsValue(current=>({...current,country:'Kosovo'}));}}>
             <option value="GBP">GBP</option><option value="EUR">EUR ? Kosovo</option>
           </select></label>
@@ -483,28 +500,33 @@ function CustomerCheckout({ inline }) {
             {eurReview.quote.items.map(item=><p key={item.product_id}>{productName(cart.find(row=>row.product.product_id===item.product_id).product)}: {item.quantity} ? {money(item.unit_price,'EUR')}
               {Number(item.regular_eur)>Number(item.unit_price) && <> ? regular {money(item.regular_eur,'EUR')}</>}</p>)}
             <p>Delivery {money(eurReview.quote.delivery_fee,'EUR')}</p>
-            <strong>Total {money(eurReview.quote.total,'EUR')}</strong>
+            <strong>{discount ? 'Before coupon' : 'Total'} {money(eurReview.quote.total,'EUR')}</strong>
           </section>}
+          {import.meta.env?.DEV && !needsLivePrices && (checkoutCurrency==='GBP' || eurReview?.key===bagKey) &&
+            <fieldset disabled={busy || Boolean(pending)}>
+              <CouponInput discount={discount} onChange={setDiscount} cart={cart}
+                quote={checkoutCurrency==='EUR' ? eurReview.quote : null}/>
+            </fieldset>}
           <form onSubmit={submit} onChange={() => { if (error) setError(''); }}>
             <fieldset disabled={busy}>
-              <legend>Delivery details</legend>
+              <legend>{t("Delivery details", "Të dhënat e dorëzimit")}</legend>
               {lastOrder && <button type="button" className="button secondary" onClick={useLastDeliveryAddress}>
                 Use address from my last order
               </button>}
               <div className="form-grid">
-                <label>First name<input name="first_name" autoComplete="shipping given-name" defaultValue={user.first_name} maxLength={100} required/></label>
-                <label>Last name<input name="last_name" autoComplete="shipping family-name" defaultValue={user.last_name} maxLength={100} required/></label>
+                <label>{t("First name", "Emri")}<input name="first_name" autoComplete="shipping given-name" defaultValue={user.first_name} maxLength={100} required/></label>
+                <label>{t("Last name", "Mbiemri")}<input name="last_name" autoComplete="shipping family-name" defaultValue={user.last_name} maxLength={100} required/></label>
               </div>
-              <label>Phone number<input name="phone" type="tel" autoComplete="shipping tel" value={phone} onChange={event => setPhone(event.target.value)} minLength={6} maxLength={31} pattern="\+?[0-9][0-9 .\(\)\-]{5,29}" required/></label>
-              <label>Street address<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
+              <label>{t("Phone number", "Numri i telefonit")}<input name="phone" type="tel" autoComplete="shipping tel" value={phone} onChange={event => setPhone(event.target.value)} minLength={6} maxLength={31} pattern="\+?[0-9][0-9 .\(\)\-]{5,29}" required/></label>
+              <label>{t("Street address", "Adresa")}<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
               <div className="form-grid">
-                 {checkoutCurrency==='EUR' ? <label>Municipality<select name="city" value={addressFieldsValue.city} required onChange={updateAddress}>
-                  <option value="">Choose a municipality</option>{municipalities.map(name=><option key={name}>{name}</option>)}
-                </select></label> : <label>City<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>}
-                <label>Postal code<input name="postal_code" autoComplete="shipping postal-code" value={addressFieldsValue.postal_code} maxLength={200} required onChange={updateAddress}/></label>
+                 {checkoutCurrency==='EUR' ? <label>{t("Municipality", "Komuna")}<select name="city" value={addressFieldsValue.city} required onChange={updateAddress}>
+                  <option value="">{t("Choose a municipality", "Zgjidh komunën")}</option>{municipalities.map(name=><option key={name}>{name}</option>)}
+                </select></label> : <label>{t("City", "Qyteti")}<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>}
+                <label>{t("Postal code", "Kodi postar")}<input name="postal_code" autoComplete="shipping postal-code" value={addressFieldsValue.postal_code} maxLength={200} required onChange={updateAddress}/></label>
               </div>
-              <label>Country<input name="country" readOnly={checkoutCurrency==='EUR'} autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
-              {checkoutCurrency==='EUR' && <label>House number<input value={houseNumber} maxLength={40} required onChange={event=>{setHouseNumber(event.target.value);setAddressConfirmed(false);}}/></label>}
+              <label>{t("Country", "Shteti")}<input name="country" readOnly={checkoutCurrency==='EUR'} autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
+              {checkoutCurrency==='EUR' && <label>{t("House number", "Numri i shtëpisë")}<input value={houseNumber} maxLength={40} required onChange={event=>{setHouseNumber(event.target.value);setAddressConfirmed(false);}}/></label>}
               <div className="notice checkout-address">
                 <button type="button" className="button secondary" disabled={locating} onClick={useCurrentLocation}>Use my current location</button>
                 {locationMessage && <p role="status">{locationMessage}</p>}
@@ -522,16 +544,16 @@ function CustomerCheckout({ inline }) {
                   Use this delivery address
                 </label>}
               </div>
-              <label>Delivery courier (test)<select name="courier" value={courier} onChange={event => setCourier(event.target.value)} required>
-                <option value="" disabled>Choose a courier</option>
-                {Object.entries(couriers).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              <label>{hasCarriers ? 'Delivery courier preference' : 'Delivery courier (test)'}<select name="courier" value={courier} onChange={event => setCourier(event.target.value)} required>
+                <option value="" disabled>{t("Choose a courier", "Zgjidh kompaninë")}</option>
+                {Object.entries(hasCarriers ? {...couriers, ...carriers} : couriers).map(([value, label]) => <option key={value} value={value}>{hasCarriers && couriers[value] ? label + ' (test)' : label}</option>)}
               </select></label>
-              {courier && <p role="status">Estimated delivery (demo): {courierEstimates[courier]} business days.</p>}
-              <label>Payment on delivery<select name="payment_method" defaultValue="cash">
-                <option value="cash">Cash on delivery</option>
-                <option value="card">Card on delivery</option>
+              {courier && courierEstimates[courier] && <p role="status">Estimated delivery (demo): {courierEstimates[courier]} business days.</p>}
+              <label>{t("Payment on delivery", "Pagesa në dorëzim")}<select name="payment_method" defaultValue="cash">
+                <option value="cash">{t("Cash on delivery", "Me para në dorë")}</option>
+                <option value="card">{t("Card on delivery", "Me kartë")}</option>
               </select></label>
-              <button className="button primary full" disabled={locating || needsLivePrices || hasInactiveItems || !addressConfirmed || !cart.length}>{busy ? 'Working...' : checkoutCurrency==='EUR' && eurReview?.key!==bagKey ? 'Review EUR total' : 'Place order'}</button>
+              <button className="button primary full" disabled={locating || needsLivePrices || hasInactiveItems || !addressConfirmed || !cart.length}>{busy ? 'Working...' : checkoutCurrency==='EUR' && eurReview?.key!==bagKey ? 'Review EUR total' : t("Place order", "Konfirmo porosinë")}</button>
             </fieldset>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}
@@ -547,11 +569,13 @@ function CustomerCheckout({ inline }) {
 }
 
 function CheckoutPreview() {
+  const t = useTranslation();
   const { cart } = useApp();
   const [step,setStep] = useState(1);
-  return <section className="store-section"><PageHeading eyebrow="REVIEW ONLY · NO ORDER SUBMISSION" title="Checkout preview" description="Preview checkout with demo items. Use live sign-in to place an order."/>{!cart.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty> : <div className="checkout-grid"><section className="panel"><div className="stepper"><Badge tone={step===1 ? 'green' : ''}>1 · Details</Badge><span>—</span><Badge tone={step===2 ? 'green' : ''}>2 · Review</Badge></div>{step === 1 ? <form onSubmit={event => { event.preventDefault(); setStep(2); }}><h2>Delivery details preview</h2><fieldset disabled><div className="form-grid"><label>First name<input placeholder="Not collected"/></label><label>Last name<input placeholder="Not collected"/></label></div><label>Email<input type="email" placeholder="Not collected"/></label><label>Delivery address<input placeholder="Not collected"/></label><div className="form-grid"><label>City<input placeholder="Not collected"/></label><label>Postal code<input placeholder="Not collected"/></label></div></fieldset><p className="notice">Delivery details are not collected in demo mode.</p><button className="button secondary">Review unavailable submission</button></form> : <><h2>Order review</h2><p>Your bag contains {cart.reduce((total,row) => total+row.quantity,0)} preview items. No address or payment information was collected.</p><p className="notice">This demo cannot place or confirm an order.</p><button className="text-link" onClick={() => setStep(1)}>Back to details preview</button></>}</section><OrderSummary cart={cart}><button className="button primary full" disabled title="Order submission is disabled in demo mode">Place order — unavailable</button></OrderSummary></div>}</section>;
+  return <section className="store-section"><PageHeading eyebrow="REVIEW ONLY · NO ORDER SUBMISSION" title="Checkout preview" description="Preview checkout with demo items. Use live sign-in to place an order."/>{!cart.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty> : <div className="checkout-grid"><section className="panel"><div className="stepper"><Badge tone={step===1 ? 'green' : ''}>1 · Details</Badge><span>—</span><Badge tone={step===2 ? 'green' : ''}>2 · Review</Badge></div>{step === 1 ? <form onSubmit={event => { event.preventDefault(); setStep(2); }}><h2>Delivery details preview</h2><fieldset disabled><div className="form-grid"><label>{t("First name", "Emri")}<input placeholder="Not collected"/></label><label>{t("Last name", "Mbiemri")}<input placeholder="Not collected"/></label></div><label>Email<input type="email" placeholder="Not collected"/></label><label>Delivery address<input placeholder="Not collected"/></label><div className="form-grid"><label>{t("City", "Qyteti")}<input placeholder="Not collected"/></label><label>{t("Postal code", "Kodi postar")}<input placeholder="Not collected"/></label></div></fieldset><p className="notice">Delivery details are not collected in demo mode.</p><button className="button secondary">Review unavailable submission</button></form> : <><h2>Order review</h2><p>Your bag contains {cart.reduce((total,row) => total+row.quantity,0)} preview items. No address or payment information was collected.</p><p className="notice">This demo cannot place or confirm an order.</p><button className="text-link" onClick={() => setStep(1)}>Back to details preview</button></>}</section><OrderSummary cart={cart}><button className="button primary full" disabled title="Order submission is disabled in demo mode">Place order — unavailable</button></OrderSummary></div>}</section>;
 }
 export function Account() {
+  const t = useTranslation();
   const { user, demo, updateProfile } = useApp();
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -582,8 +606,8 @@ export function Account() {
         <p>{user.email}</p>
         {demo && <p>{user.first_name} {user.last_name} (Demo profile)</p>}
         {!demo && <form onSubmit={save}>
-          <label>First name<input name="first_name" defaultValue={user.first_name} maxLength={100} required/></label>
-          <label>Last name<input name="last_name" defaultValue={user.last_name} maxLength={100} required/></label>
+          <label>{t("First name", "Emri")}<input name="first_name" defaultValue={user.first_name} maxLength={100} required/></label>
+          <label>{t("Last name", "Mbiemri")}<input name="last_name" defaultValue={user.last_name} maxLength={100} required/></label>
           <button className="button primary" disabled={busy}>Save profile</button>
           {saved && <p role="status">Profile saved.</p>}
           {error && <p role="alert">{error}</p>}
@@ -591,7 +615,7 @@ export function Account() {
       </section>
       <section className="panel">
         <h2>Account settings</h2>
-        <p><Link to="/store/orders">My orders</Link></p>{!demo && <p><Link to="/store/wishlist">Wishlist</Link> &middot; <Link to="/notification-settings">Notification preferences</Link></p>}{!demo && <p><Link to="/change-password">Change password</Link></p>}
+        <p><Link to="/store/orders">{t("My orders", "Porositë e mia")}</Link></p>{!demo && <p><Link to="/store/wishlist">{t("Wishlist", "Të preferuarat")}</Link> &middot; <Link to="/notification-settings">Notification preferences</Link></p>}{!demo && <p><Link to="/change-password">Change password</Link></p>}
         <p><Link to="/store/invoices">My invoices</Link></p>
       </section>
     </div>
@@ -743,6 +767,7 @@ function ReturnForm({ order, id }) {
   </form>;
 }
 export function OrderDetails({ staff = false }) {
+  const t = useTranslation();
   const { id } = useParams();
   const state = useResource(staff ? 'staff/orders' : 'my/orders', { id });
   const order = state.data;
@@ -755,7 +780,7 @@ export function OrderDetails({ staff = false }) {
     {order && <OrderTracking id={id} estimateEditable={staff}/>}
     <ResourceState state={state}>{order && <section className="panel">
       <p><Badge>{statusLabel(order.status)}</Badge> {orderDate(order.created_at)}</p>
-      <h2>Items</h2>
+      <h2>{t("Items", "Artikuj")}</h2>
       {order.items.map(item => <div className="rank-row" key={item.product_id}>
         <strong>{productName(item)}</strong>
         <span>{item.quantity} × {money(item.unit_price,order.currency)}</span>
@@ -766,7 +791,8 @@ export function OrderDetails({ staff = false }) {
       {order.recipient_first_name && <p>{order.recipient_first_name} {order.recipient_last_name}</p>}
       <p>{address || 'Delivery address unavailable'}</p>
       {order.phone && <p>{order.phone}</p>}
-      {order.courier && <p>Courier · {couriers[order.courier]}</p>}
+      {order.tracking_id && <p>DHL Express · {order.tracking_id}</p>}
+      {order.courier && <p>Courier · {carriers[order.courier] || couriers[order.courier]}</p>}
       {mapQuery && <a href={googleMapsSearch(mapQuery)} target="_blank" rel="noreferrer">View delivery location in Google Maps</a>}
       {order.status !== 'pending' && <p><Link to={'/operational-invoices/'+id}>Operational invoice</Link></p>}
       {staff && ['confirmed','processing','shipped'].includes(order.status) && <AssignCourier id={id}/>}
@@ -777,6 +803,7 @@ export function OrderDetails({ staff = false }) {
 
 
 export function Wishlist() {
+  const t = useTranslation();
   const {api,cart,setCart,favorites}=useApp();
   const [before,setBefore]=useState('');
   const [result,setResult]=useState(null);
@@ -790,7 +817,7 @@ export function Wishlist() {
     return ()=>controller.abort();
   },[api,before,favorites]);
   return <section className="store-section">
-    <PageHeading title="Wishlist" action={<Link to="/store/cart">View bag</Link>}/>
+    <PageHeading title={t("Wishlist", "Të preferuarat")} action={<Link to="/store/cart">View bag</Link>}/>
     {!result && <p role="status">Loading wishlist...</p>}
     {result?.error && <p role="alert">{result.error}</p>}
     {message && <p role="status">{message}</p>}
@@ -806,7 +833,7 @@ export function Wishlist() {
         <FavoriteButton product={product}/>
         <button className="button primary" disabled={!canAddToBag(product,cart,false)} onClick={()=>{
           addToBag(setCart,product,1,false,false);setMessage('Added to your bag.');
-        }}>Add to bag</button>
+        }}>{t("Add to bag", "Shto në shportë")}</button>
       </article>;
     })}</div>
     {result?.data?.next && <button className="button secondary" onClick={()=>setBefore(result.data.next)}>More saved products</button>}

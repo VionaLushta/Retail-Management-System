@@ -3,7 +3,7 @@ from decimal import Decimal
 from .email_service import send_email
 from .email_templates import render_email
 
-COURIER_NAMES = {'lumi': 'Posta Lumi', 'mali': 'Posta Mali', 'ylli': 'Posta Ylli'}
+COURIER_NAMES = {'dhl':'DHL Express', 'posta_ks':'Posta e Kosovës', 'eds':'Express Postë e Shpejtë', 'albanian_courier':'Albanian Courier', 'lumi': 'Posta Lumi', 'mali': 'Posta Mali', 'ylli': 'Posta Ylli'}
 
 
 def send_order_status(email, order_id, status):
@@ -22,7 +22,7 @@ def send_order_confirmation(customer, receipt, items):
         'Porosia juaj është regjistruar.',
     ]
     if receipt.courier:
-        summary.append(f'Posta e testimit: {COURIER_NAMES[receipt.courier]}')
+        summary.append(f'Posta: {COURIER_NAMES[receipt.courier]}')
     summary.append(f'Për t’u paguar në dorëzim: {symbol}{receipt.total:.2f} {payment}.')
     summary.append('Ky email konfirmon porosinë. Pagesa ende nuk është konfirmuar.')
 

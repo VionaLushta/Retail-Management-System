@@ -147,6 +147,11 @@ def verify_writer(db, kwargs):
             raise DatabaseAccessError('Account writer column grants rejected.')
         actual_update = {r['attname'] for r in columns if r['relname']==table and r['upd']}
         approved_updates = [allowed_update[table]]
+        if table == 'customer_orders':
+            dispatch = {'tracking_id', 'dispatch_state'}
+            if dispatch <= delivery_columns:
+                approved_updates.append(allowed_update[table] | dispatch)
+            db.dispatch_ready = dispatch <= actual_update and dispatch <= delivery_columns
         # Stock may be maintained by the order trigger before manual adjustment
         # grants are provisioned. Other writer operations still need to work.
         if table == 'products':

@@ -23,6 +23,25 @@ class OrderTests(TestCase):
         )
         self.db = Mock()
 
+    def test_coupon_is_applied_per_unit_before_storing_the_order(self):
+        from .store_extras import Discount
+        coupon = Discount(code='SAVE', percent=15)
+        payload = self.payload.model_copy(update={'discount': coupon})
+        def execute(sql, params):
+            if 'SELECT order_id' in sql:
+                return Mock(fetchone=lambda: None)
+            if 'FROM public.products' in sql:
+                return Mock(fetchall=lambda: [
+                    dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50'))])
+            return Mock(fetchone=lambda: dict(order_id=9, request_hash=params[2],
+                payment_method=params[8], total=params[10]))
+        self.db.execute.side_effect = execute
+        with patch.object(orders.store_extras, 'quote', return_value=coupon):
+            receipt, items = save_order(self.db, 12, payload)
+        self.assertEqual(receipt.total, Decimal('6.39'))
+        self.assertEqual(items[0]['unit_price'], '2.13')
+        self.assertEqual(items[0]['discount'], coupon.model_dump())
+
     def test_saves_catalog_prices_and_replays_original_receipt(self):
         stored = {}
         catalog_price = Decimal('2.50')
@@ -79,6 +98,52 @@ class OrderTests(TestCase):
             self.assertEqual(payload.model_dump_json(), initial)
             self.assertEqual(save_order(self.db, 12, payload), (receipt, None))
             quote.assert_called_once()
+
+    def test_eur_coupon_preserves_delivery_fee_and_replays_snapshot(self):
+        from .store_extras import Discount
+        coupon = Discount(code='SAVE', percent=15)
+        payload = CheckoutRequest.model_validate({
+            **self.payload.model_dump(), 'country': 'Kosovo', 'city': 'Prishtinë',
+            'currency': 'EUR', 'expected_delivery_fee': '2.30',
+            'address_details': {'municipality': 'Prishtinë', 'house_number': '7'},
+            'discount': coupon.model_dump(),
+        })
+        stored = {}
+
+        def execute(query, params):
+            if 'SELECT order_id' in query:
+                return Mock(fetchone=lambda: stored or None)
+            self.assertEqual(params[3], '1 Test Street, House 7')
+            self.assertEqual(params[9].obj[0]['unit_price'], '2.13')
+            self.assertEqual(params[9].obj[0]['discount'], coupon.model_dump())
+            self.assertEqual(params[-1], Decimal('2.30'))
+            stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
+            return Mock(fetchone=lambda: stored)
+
+        self.db.execute.side_effect = execute
+        products = [dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50'), regular_eur=Decimal('3.00'))]
+        with patch('backend.eur_checkout.quote', return_value=(products, Decimal('2.30'))) as prices, \
+                patch.object(orders.store_extras, 'quote', return_value=coupon) as discount:
+            receipt, items = save_order(self.db, 12, payload)
+            self.assertEqual(orders.PurchasedItem.model_validate(items[0]).regular_eur, Decimal('3.00'))
+            self.assertEqual(receipt.total, Decimal('8.69'))
+            self.assertEqual(receipt.currency, 'EUR')
+            self.assertEqual(save_order(self.db, 12, payload), (receipt, None))
+            prices.assert_called_once()
+            discount.assert_called_once()
+
+    def test_order_detail_retains_tracking_and_structured_address(self):
+        self.db.dispatch_ready = True
+        snapshot = {'tracking_id': 'SYNTHETIC', 'currency': 'EUR',
+                    'delivery_address_details': {'municipality': 'Prishtinë', 'house_number': '7'}}
+        self.db.execute.side_effect = [Mock(fetchone=lambda: {'present': True}),
+                                       Mock(fetchone=lambda: snapshot)]
+        with patch.object(orders, 'account_connection', return_value=nullcontext(self.db)):
+            self.assertEqual(orders.read_order(9, user_id=12), snapshot)
+        query, params = self.db.execute.call_args.args
+        self.assertIn('tracking_id', query)
+        self.assertIn('delivery_address_details', query)
+        self.assertEqual(params, (9, 12))
 
     def test_eur_requires_matching_valid_structured_address(self):
         from .eur_checkout import normalize_delivery
