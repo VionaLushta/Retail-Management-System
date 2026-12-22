@@ -24,7 +24,10 @@ def database_config(environ=None):
     profile = 'neon_development' if neon_runtime.required() else env.get('DB_ENV', 'local')
     if profile not in ('local', 'neon_development'):
         fail()
-    if env.get('APP_ENV', 'development') not in ('development', 'local', 'test'):
+    environment = env.get('APP_ENV', 'development')
+    if environment not in ('development', 'local', 'test', 'production'):
+        fail()
+    if environment == 'production' and (profile != 'neon_development' or env.get('DB_ENV') != 'neon_development'):
         fail()
     # These libpq overrides could redirect a validated host or alter sessions.
     if any(env.get(key) for key in ('PGSERVICE', 'PGSERVICEFILE', 'PGHOSTADDR', 'PGOPTIONS')):

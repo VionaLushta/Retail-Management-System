@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Eye, LockKeyhole, ShieldCheck, ShoppingBag } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, LockKeyhole, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { roles } from '../services/policy';
 import AuthLayout from '../components/AuthLayout';
@@ -8,11 +8,14 @@ import AuthLayout from '../components/AuthLayout';
 const choices = [
   { slug: 'super-admin', role: 'super_admin', icon: ShieldCheck, description: 'Manage team accounts and view business records.' },
   { slug: 'read-only-admin', role: 'supervisor', icon: Eye, description: 'View products, customers and invoices.' },
+  { slug: 'finance', role: 'payment_admin', icon: ShieldCheck, description: 'Review invoices and payment history.' },
+  { slug: 'courier', role: 'courier', icon: Truck, description: 'Update your assigned deliveries.' },
+  { slug: 'logistics-manager', role: 'logistics_manager', icon: Truck, description: 'Manage couriers, shipments and payment collection.' },
   { slug: 'customer', role: 'customer', icon: ShoppingBag, description: 'Browse the catalog and view your invoices.' },
 ];
 
 function RoleSignIn({ choice, loading }) {
-  const { login, setNotice } = useApp();
+  const { login } = useApp();
   const { state } = useLocation();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -27,10 +30,7 @@ function RoleSignIn({ choice, loading }) {
     setBusy(true);
     setError('');
     try {
-      const user = await login(data.get('email'), data.get('password'));
-      if (user.role !== choice.role) {
-        setNotice(`You're signed in as ${roles[user.role].title}. Sign out and use a ${title} account to open that workspace.`);
-      }
+      await login(data.get('email'), data.get('password'), data.has('remember_me'));
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -40,12 +40,15 @@ function RoleSignIn({ choice, loading }) {
   }
 
   return <>
-    <Link className="back-link auth-back" to="/login" state={state}><ArrowLeft size={16}/> Change role</Link>
+    <Link className="back-link auth-back" to="/login"><ArrowLeft size={16}/> Change role</Link>
     <h1>{title} sign in</h1>
     <form onSubmit={submit}>
       <label>Email address<input name="email" type="email" autoComplete="username" maxLength={255} required/></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" maxLength={128} required/></label>
-      <Link className="text-link auth-forgot" to="/forgot-password" state={state}>Forgot password?</Link>
+      {choice.role === 'customer' && <label className="checkout-address-confirm">
+        <input name="remember_me" type="checkbox"/> Keep me signed in for 7 days
+      </label>}
+      <Link className="text-link auth-forgot" to="/forgot-password">Forgot password?</Link>
       {error && <p role="alert" className="field-error">{error}</p>}
       <button className="button primary full" disabled={busy || loading}>
         {busy ? 'Signing in...' : 'Sign in securely'}<ArrowRight size={18}/>
@@ -63,26 +66,49 @@ function RoleSignIn({ choice, loading }) {
   </>;
 }
 
+function SwitchAccount({ user, choice }) {
+  const { logout } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const current = roles[user.role];
+  return <>
+    <h1>{choice ? roles[choice.role].title + ' sign in' : 'Choose your workspace'}</h1>
+    <p>You’re signed in as {current.title}. {choice && 'Sign out to use an account for this workspace.'}</p>
+    <div className="auth-links">
+      <button type="button" className="button primary" disabled={busy} onClick={async () => {
+        setBusy(true);
+        setError('');
+        try { await logout(); }
+        catch { setError('Unable to sign out. Try again.'); }
+        finally { setBusy(false); }
+      }}>Sign out</button>
+      <Link className="text-link" to={current.home}>Continue as {current.title}</Link>
+    </div>
+    {error && <p role="alert" className="field-error">{error}</p>}
+  </>;
+}
+
 export default function Login() {
-  const { user, notice, loading } = useApp();
-  const { role } = useParams();
+  const { user, notice, loading, enterDemo } = useApp();
   const { state } = useLocation();
+  const { role } = useParams();
   const choice = choices.find(item => item.slug === role);
-  if (user?.role === 'customer' && state?.checkout) {
-    return <Navigate to="/store/cart" state={{ reviewCheckout: true }} replace/>;
-  }
-  if (user) return <Navigate to={roles[user.role].home} replace/>;
   if (role && !choice) return <Navigate to="/login" replace/>;
+  if (user?.role === 'super_admin') return <Navigate to={roles.super_admin.home} replace/>;
+  if (user && (choice?.role === user.role || (!choice && user.role !== 'logistics_manager'))) {
+    const checkout = user.role === 'customer' && state?.checkout;
+    return <Navigate to={checkout ? '/store/cart' : roles[user.role].home}
+      state={checkout ? { reviewCheckout: true } : undefined} replace/>;
+  }
 
   return <AuthLayout>
         <span className="login-icon"><LockKeyhole aria-hidden="true"/></span>
         {notice && <p role="status" className="notice">{notice}</p>}
-        {choice ? <RoleSignIn key={choice.role} choice={choice} loading={loading}/> : <>
+        {user ? <SwitchAccount user={user} choice={choice}/> : choice ? <RoleSignIn key={choice.role} choice={choice} loading={loading}/> : <>
           <h1>Choose your role</h1>
-          <p>{state?.checkout ? 'Choose Customer to sign in and complete your order.' : 'Sign in to shop or open your staff workspace.'}</p>
-          {state?.checkout && <Link className="back-link" to="/store/cart"><ArrowLeft size={16}/> Back to bag</Link>}
+          <p>Sign in to shop or open your staff workspace.</p>
           <div className="auth-role-grid">
-            {choices.map(({slug, role, icon: Icon, description}) => <Link className="auth-role" key={role} to={`/login/${slug}`} state={state}
+            {choices.map(({slug, role, icon: Icon, description}) => <Link className="auth-role" key={role} to={`/login/${slug}`}
                 aria-labelledby={`role-${slug}`} aria-describedby={`description-${slug}`}>
               <span className="auth-role-top"><span className="auth-role-icon"><Icon size={19} aria-hidden="true"/></span>
                 <ArrowRight size={16} aria-hidden="true"/></span>
@@ -90,7 +116,15 @@ export default function Login() {
               <span className="auth-role-description" id={`description-${slug}`}>{description}</span>
             </Link>)}
           </div>
-          <Link className="text-link" to="/forgot-password" state={state}>Forgot password?</Link>
+          <Link className="text-link" to="/forgot-password">Forgot password?</Link>
+          <details className="demo-preview">
+            <summary>Explore the isolated demo</summary>
+            <p>Source products and synthetic records. No database changes.</p>
+            <div className="demo-roles">
+              {['super_admin','supervisor','expense_demo','customer'].map(role => <button key={role}
+                type="button" onClick={() => enterDemo(role)}>{roles[role].title}</button>)}
+            </div>
+          </details>
         </>}
   </AuthLayout>;
 }

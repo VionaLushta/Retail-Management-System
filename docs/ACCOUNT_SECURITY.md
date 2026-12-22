@@ -4,14 +4,15 @@ Concrete administrator order, safe SQL checks, writer connection sources and
 step-by-step Chrome verification: [Administrator checklist](ACCOUNT_ADMIN_CHECKLIST.md).
 
 Implemented in FastAPI/Python with the existing Argon2id password rules, cookie
-sessions, same-origin checks and best-effort Gmail SMTP transport. Verify the Neon
-writer grants and test signed-in account operations before live use.
+sessions, same-origin checks and best-effort Gmail SMTP transport. Neon read
+readiness and writer grants can be checked without modifying application data.
+Writer authentication and end-to-end writes require an isolated test target.
 No migration, role change, account write or real email is performed by tests or startup.
 
 ## Required operator work before live use
 
-1. Confirm PostgreSQL/TLS connectivity to the approved Neon endpoint using the
-   existing endpoint/CA pins, `verify-full` and readonly runtime.
+1. Check read readiness using the dedicated Neon launcher and `GET /api/ready`.
+   Keep the current endpoint/CA pins, `verify-full` and readonly runtime unchanged.
 2. Review/backup the existing branch and apply `database/migrations/001_account_security.sql`
    using an authorized migration operator, never `retail_api_readonly`. It adds
    `users.credential_version` and the `password_reset_tokens` table/index. The
@@ -45,6 +46,78 @@ No migration, role change, account write or real email is performed by tests or 
    the frontend normally. Migration is required for login/session credential
    version checks even when account writes are disabled. There is no automatic
    migration or fallback to a different database.
+
+## Isolated Neon verification
+
+Use an operator-approved branch with a direct endpoint, synthetic data and
+separate test-role passwords. The checked-in runtime pins the existing endpoint,
+so the isolated target needs its own reviewed test runtime and endpoint pin.
+Keep its credentials and configuration separate from the normal runtime. Run
+with SMTP disabled or captured locally. Configure two distinct restricted roles
+and verify the schema and grants on the isolated target before the first write.
+The local PostgreSQL profile cannot open the Neon account writer.
+
+Team edits, deactivation and reactivation require the column grants in
+`database/migrations/004_team_management.sql`. Apply the migration with the
+owner on the isolated branch before running the team integration checks:
+
+```powershell
+$testBranch = (Get-Content -Raw "$env:APPDATA\postgresql\retail-neon-test-target.json" | ConvertFrom-Json).branch_id
+.\.venv\Scripts\python.exe -B -m tools.verify_neon_write_test --team $testBranch
+```
+
+The CRUD controls use the existing Super Admin permissions. Deactivation keeps
+the account and its foreign-key references, blocks sign-in and invalidates any
+existing sessions and reset links. Super Admin cannot edit or deactivate their
+own account using the team endpoints.
+
+The integration runner uses the direct endpoint reported for the isolated
+branch and the pinned CA. It
+opens only an in-process HTTP test client, captures email in memory and
+leaves the normal runtime profile untouched. Put the distinct test role
+passwords in `%APPDATA%\postgresql\retail-neon-test.pgpass` under your Windows
+profile, one line for each of `retail_api_readonly` and `retail_account_writer`.
+Use the libpq `host:port:database:role:password` format with the test hostname,
+port 5432 and database `neondb`. Escape colons and backslashes in passwords
+with a backslash, and restrict the file to your Windows user.
+
+Keep the endpoint and branch ID in the separate file
+`%APPDATA%\postgresql\retail-neon-test-target.json`. Confirm the pair against
+Neon Console before entering it, and restrict access to the current Windows
+user using a protected ACL. Use this format with local values only:
+
+```json
+{"host":"DIRECT_TEST_HOSTNAME","branch_id":"TEST_BRANCH_ID"}
+```
+
+The runner rejects the protected runtime endpoint, pooled connections, loose
+target-file permissions and passfile records for other hosts. Write modes
+require the matching branch ID and run a synthetic-data preflight.
+
+Run the preflight from the repository root. It checks TLS, the role grants,
+the needed schema and the synthetic data boundary using SELECT statements.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m tools.verify_neon_write_test
+```
+
+If the preflight reports a missing product, select the test branch in the
+Neon SQL Editor and seed this single fixture using the branch's owner role:
+
+```sql
+INSERT INTO public.products (stock_code, description, unit_price, is_active)
+VALUES ('CODEX-E2E-250', 'Synthetic checkout fixture', 2.50, true)
+ON CONFLICT (stock_code) DO NOTHING;
+```
+
+The explicit execution mode repeats preflight and then commits synthetic
+accounts and orders. It checks persistence using a fresh HTTP client with the same session cookie
+and replays the same order reference to check deduplication.
+
+```powershell
+$testBranch = (Get-Content -Raw "$env:APPDATA\postgresql\retail-neon-test-target.json" | ConvertFrom-Json).branch_id
+.\.venv\Scripts\python.exe -B -m tools.verify_neon_write_test --execute $testBranch
+```
 
 ## Endpoints and UI
 
@@ -114,9 +187,14 @@ Password hashing/verification uses the existing bounded concurrency semaphore.
 Forgot requests perform account lookup and email work in a contained background
 task; public 202 responses do not reveal whether lookup or delivery succeeded.
 
-Background email delivery is best effort with no automatic retries/durable queue;
-shutdown can lose a scheduled message. A successful SMTP acceptance is not proof
-of inbox delivery. Expired/consumed token rows are retained; an operator should
+Background email delivery makes at most three SMTP attempts with delays of
+0.5 and 1 second, only for temporary refusals or known pre-send transport
+failures. Retries reuse one Message-ID. If the connection drops or times out
+while submitting the message, the outcome is unknown and no retry is made.
+SMTP acceptance is recorded only after the server acknowledges the message.
+There is no durable queue across application restarts or inbox receipt
+verification. Order confirmation excludes delivery contact data and states
+that payment is not confirmed. Expired/consumed token rows are retained; an operator should
 schedule reviewed cleanup, never grant cleanup/DELETE to the runtime implicitly.
 
 ## Verification and manual live checks

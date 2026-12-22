@@ -169,6 +169,7 @@ class SessionTests(unittest.TestCase):
         self.flags=dict(rolcanlogin=True,rolsuper=False,rolcreatedb=False,rolcreaterole=False,
                         rolreplication=False,rolbypassrls=False,rolinherit=False)
         self.access=[dict(nspname='public',relname=t,sel=True,colsel=True,writes=False) for t in secure.TABLES]
+        self.order_columns = secure.ORDER_HISTORY_COLUMNS
         self.forbidden=dict(schema_create=False,sequences=False,role_access=False,memberships=False)
         self.db.execute.side_effect=self.execute
         self.kwargs=dict(host=HOST,port=5432,dbname='neondb',user=secure.ROLE,password=SECRET,
@@ -179,18 +180,41 @@ class SessionTests(unittest.TestCase):
         if 'current_database() AS db' in query:cursor.fetchone.return_value=self.identity
         elif 'SELECT rolcanlogin' in query:cursor.fetchone.return_value=self.flags
         elif 'SELECT n.nspname,c.relname' in query:cursor.fetchall.return_value=self.access
+        elif 'SELECT attname FROM pg_attribute' in query:
+            cursor.fetchall.return_value = [{'attname': column} for column in self.order_columns]
         else:cursor.fetchone.return_value=self.forbidden
         return cursor
 
     def test_successful_read_only_session(self):secure.verify_session(self.db,self.kwargs)
 
-    def test_inventory_history_read_grant_is_optional_and_never_writable(self):
-        grant = dict(nspname='public', relname='inventory_adjustments', sel=True, colsel=True, writes=False)
-        self.access.append(grant)
-        secure.verify_session(self.db, self.kwargs)
-        grant['writes'] = True
+    def test_optional_order_status_grant_does_not_allow_customer_contact_columns(self):
+        self.access.append(dict(nspname='public', relname='customer_orders',
+                                sel=False, colsel=True, writes=False))
+        for columns in (secure.ORDER_HISTORY_COLUMNS, secure.ORDER_HISTORY_COLUMNS | {'status'},
+                        secure.ORDER_HISTORY_COLUMNS | {'status','currency'}, secure.BI_ORDER_COLUMNS,
+                        secure.BI_ORDER_COLUMNS | {'currency'}):
+            self.order_columns = columns
+            secure.verify_session(self.db, self.kwargs)
+        self.order_columns |= {'phone'}
         with self.assertRaises(secure.NeonRuntimeError):
             secure.verify_session(self.db, self.kwargs)
+
+    def test_inventory_ledger_grants_exclude_personal_fields_and_writes(self):
+        ledger = dict(nspname='public',relname='inventory_adjustments',sel=False,colsel=True,writes=False)
+        self.access.append(ledger)
+        self.order_columns = {
+            'adjustment_id','product_id','stock_code','description','previous_quantity',
+            'new_quantity','changed_at','operation','previous_operational_status','new_operational_status',
+        }
+        secure.verify_session(self.db,self.kwargs)
+        for field in ('administrator','request_hash','reason'):
+            self.order_columns.add(field)
+            with self.assertRaises(secure.NeonRuntimeError):
+                secure.verify_session(self.db,self.kwargs)
+            self.order_columns.remove(field)
+        ledger['sel']=True
+        with self.assertRaises(secure.NeonRuntimeError):
+            secure.verify_session(self.db,self.kwargs)
 
     def test_tls_identity_role_and_read_only_rejections(self):
         self.db.pgconn.ssl_in_use=False

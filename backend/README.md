@@ -9,8 +9,8 @@ the repository root in an interactive terminal:
 .\.venv\Scripts\python.exe -B -m backend.smtp_probe
 ```
 
-Enter one recipient address at the prompt. This sends exactly one real test
-message using `backend/.env`, with no automatic retries, FastAPI startup, database
+Enter one authorized test recipient address at the hidden prompt. This makes one
+real SMTP attempt using `backend/.env`, with no automatic retries, FastAPI startup, database
 connection or account lookup. `SMTP_TEST_ACCEPTED` means Gmail accepted the
 message, not verified inbox delivery; check inbox/spam. On failure, inspect
 `account_email failed stage=... error_type=...` or `smtp_disabled`.
@@ -21,9 +21,8 @@ noninteractive execution is refused. Offline tests:
 Gmail SMTP notifications now cover all four real roles. Account creation, password
 change and one-use password reset are implemented with a separate opt-in writer.
 See [Account security setup, migrations and verification](../docs/ACCOUNT_SECURITY.md)
-for the current contract. The original readonly connection is unchanged. No migration,
-role provisioning or account write occurs at startup. Neon live verification remains
-blocked by the known connection timeout.
+for the current contract. No migration, role provisioning or account write
+occurs at startup.
 
 SMTP reads only `backend/.env`: `SMTP_ENABLED`, `SMTP_USERNAME`, and
 `SMTP_APP_PASSWORD`. Preserve these settings when adding the separate writer's
@@ -33,9 +32,11 @@ and verified TLS; transport failures log only stage/exception class.
 
 Successful credential logins schedule exactly one notification for the stored
 account email. `/me`, failed logins, logout and demo do not send. Background email
-is best effort, with no durable queue or automatic retries. `smtp_accepted` means
-Gmail accepted the message, not verified inbox delivery. Configuration, connection,
-TLS, authentication and send failures have safe stage names in `account_email` logs.
+uses bounded retries for explicit temporary rejections and known pre-send
+transport failures. An ambiguous send is recorded as `outcome_unknown` and
+does not retry. There is no durable queue. `smtp_accepted` means Gmail
+accepted the submission. Inbox delivery is verified separately. Logs include
+safe stage and exception type, without SMTP response contents.
 
 Start with [Backend onboarding](../docs/BACKEND_ONBOARDING.md),
 [API contract](../docs/API_CONTRACT.md) and [testing](../docs/TESTING.md).
@@ -43,7 +44,7 @@ Start with [Backend onboarding](../docs/BACKEND_ONBOARDING.md),
 The application is `backend.main:app`. The approved local launcher is
 `python -B -m backend.main`, binding only `127.0.0.1:8000`, with proxy-header
 trust disabled. Swagger is `/docs` and the generated schema is `/openapi.json`.
-`APP_ENV` currently accepts only `development`, `local` or `test`.
+`APP_ENV` also accepts `production` with the protected startup gates described in the [production runbook](../docs/PRODUCTION_BLOCKER_RESOLUTION.md).
 
 For a separately authorized Neon read-only local startup, use
 `python -B -m backend.neon_local`. See [secure local Neon startup](../docs/NEON_LOCAL_STARTUP.md).
@@ -100,7 +101,8 @@ for the request and receipt. Pay-on-delivery orders are stored separately from
 historical invoices.
 
 Each newly saved order queues one confirmation to the customer's account email
-after commit. It includes the recipient, delivery address and Google Maps link,
-test courier, payment choice and priced items. Replaying an order request
+after commit. It includes the order reference, test courier, selected payment
+method and saved line prices. Delivery address and phone stay out of the email.
+Replaying an order request
 returns its receipt without sending a duplicate. Set `SMTP_ENABLED`,
 `SMTP_USERNAME` and `SMTP_APP_PASSWORD` in `backend/.env` to enable delivery.

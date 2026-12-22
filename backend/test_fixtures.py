@@ -15,8 +15,7 @@ class Rows:
 
 
 class FixtureDB:
-    def __init__(self, *, include_invoices=True, inventory=False):
-        self.inventory = inventory
+    def __init__(self, *, include_invoices=True, writable_catalog=False, writable_customers=False):
         self.connection = sqlite3.connect(':memory:', check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self.connection.create_function(
@@ -27,8 +26,9 @@ class FixtureDB:
             ),
         )
         self.connection.executescript("""
-            CREATE TABLE products(product_id INTEGER,stock_code TEXT,description TEXT,unit_price NUMERIC,is_active BOOLEAN);
-            CREATE TABLE customers(customer_id INTEGER,source_customer_id TEXT,first_name TEXT,last_name TEXT,email TEXT,phone TEXT,country TEXT,user_id INTEGER);
+            CREATE TABLE products(product_id INTEGER PRIMARY KEY,stock_code TEXT,description TEXT,unit_price NUMERIC,is_active BOOLEAN DEFAULT FALSE);
+            CREATE TABLE customers(customer_id INTEGER PRIMARY KEY,source_customer_id TEXT UNIQUE,first_name TEXT,last_name TEXT,email TEXT,phone TEXT,country TEXT,user_id INTEGER,city TEXT,address TEXT);
+            CREATE TABLE customer_orders(order_id INTEGER PRIMARY KEY,user_id INTEGER,created_at TEXT,total NUMERIC);
             CREATE TABLE invoices(invoice_id INTEGER,invoice_no TEXT,invoice_date TEXT,customer_id INTEGER);
             CREATE TABLE invoice_items(invoice_item_id INTEGER,invoice_id INTEGER,product_id INTEGER,quantity INTEGER,unit_price NUMERIC);
         """)
@@ -36,32 +36,7 @@ class FixtureDB:
                     (3,'HEART','WHITE HANGING HEART',9,True)]
         products += [(i,'SKU'+str(i),'Fixture product',9,True) for i in range(4,161)]
         self.connection.executemany('INSERT INTO products VALUES (?,?,?,?,?)', products)
-        if inventory:
-            self.connection.executescript("""
-                ALTER TABLE products ADD COLUMN stock_quantity INTEGER;
-                ALTER TABLE products ADD COLUMN stock_updated_at TEXT;
-                ALTER TABLE products ADD COLUMN inventory_manual_reserved INTEGER DEFAULT 0;
-                ALTER TABLE products ADD COLUMN inventory_order_reserved INTEGER DEFAULT 0;
-                ALTER TABLE products ADD COLUMN inventory_incoming INTEGER DEFAULT 0;
-                ALTER TABLE products ADD COLUMN inventory_expected_date TEXT;
-                ALTER TABLE products ADD COLUMN inventory_supplier TEXT;
-                ALTER TABLE products ADD COLUMN inventory_reference TEXT;
-                ALTER TABLE products ADD COLUMN inventory_notes TEXT;
-                ALTER TABLE products ADD COLUMN inventory_discontinued INTEGER DEFAULT 0;
-                ALTER TABLE products ADD COLUMN inventory_version INTEGER DEFAULT 0;
-                UPDATE products SET stock_quantity=CASE product_id
-                    WHEN 3 THEN 0 WHEN 4 THEN 1 WHEN 5 THEN 5 WHEN 6 THEN 6 END;
-                CREATE TABLE inventory_adjustments(
-                    adjustment_id INTEGER PRIMARY KEY, product_id INTEGER, description TEXT, stock_code TEXT,
-                    previous_quantity INTEGER, new_quantity INTEGER, administrator_id INTEGER, administrator TEXT,
-                    changed_at TEXT DEFAULT '2026-01-01T00:00:00Z', reason TEXT
-                );
-                CREATE TRIGGER stamp_stock_update AFTER UPDATE OF stock_quantity ON products
-                WHEN OLD.stock_quantity <> NEW.stock_quantity BEGIN
-                    UPDATE products SET stock_updated_at='2026-01-01T00:00:00Z' WHERE product_id=NEW.product_id;
-                END;
-            """)
-        self.connection.executemany('INSERT INTO customers VALUES (?,?,?,?,?,?,?,?)', [
+        self.connection.executemany('INSERT INTO customers (customer_id,source_customer_id,first_name,last_name,email,phone,country,user_id) VALUES (?,?,?,?,?,?,?,?)', [
             (1,'17850',None,None,None,None,'UK',None),
             (2,'12431',None,None,None,None,None,None),
             (3,'00123',None,None,None,None,'UK',None)])
@@ -77,32 +52,65 @@ class FixtureDB:
         for i, product in enumerate(list(range(4,58)) + list(range(4,8)), start=4):
             lines.append((i,4,product,1,'15.28' if i==57 else '4.00'))
         self.connection.executemany('INSERT INTO invoice_items VALUES (?,?,?,?,?)', lines if include_invoices else [])
+        self.writable_catalog = writable_catalog
+        if writable_catalog:
+            self.connection.executescript('''
+                CREATE UNIQUE INDEX products_stock_code_key ON products(stock_code);
+                ALTER TABLE products ADD COLUMN catalog_revision INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE products ADD COLUMN stock_quantity INTEGER NOT NULL DEFAULT 0;
+                UPDATE products SET stock_quantity=6 WHERE product_id=3;
+            ''')
+        self.writable_customers = writable_customers
+        if writable_customers:
+            self.connection.executescript("""
+                ALTER TABLE customers ADD COLUMN customer_revision INTEGER NOT NULL DEFAULT 0;
+                UPDATE customers SET user_id=17 WHERE customer_id=2;
+                INSERT INTO customer_orders VALUES
+                    (8,17,'2026-11-01T12:00:00',12.50),
+                    (9,17,'2026-11-02T12:00:00',7.25),
+                    (10,99,'2026-11-03T12:00:00',100);
+            """)
         self.connection.commit()
-        self.connection.execute('PRAGMA query_only=ON')
+        if not (writable_catalog or writable_customers):
+            self.connection.execute('PRAGMA query_only=ON')
 
     def snapshot(self): return self.connection.serialize()
     def close(self): self.connection.close()
 
     def execute(self, query, params=()):
         query = query if isinstance(query, str) else query.as_string()
-        if not query.lstrip().upper().startswith('SELECT '):
-            raise AssertionError('Fixture accepts SELECT only')
+        command = ' '.join(query.upper().split())
+        catalog_write = self.writable_catalog and command.startswith(
+            ('INSERT INTO PUBLIC.PRODUCTS ', 'UPDATE PUBLIC.PRODUCTS '))
+        customer_write = self.writable_customers and command.startswith(
+            ('INSERT INTO PUBLIC.CUSTOMERS ', 'UPDATE PUBLIC.CUSTOMERS '))
+        if not (command.startswith('SELECT ') or catalog_write or customer_write):
+            raise AssertionError('Fixture accepts SELECT and explicitly enabled mutations only')
+        if "FROM PG_ATTRIBUTE" in command and "ATTNAME='CURRENCY'" in command:
+            return Rows([{"present":False}])
+        if command.startswith("SELECT SET_CONFIG("):
+            return self.connection.execute('SELECT 1')
         query = query.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
-        query = query.replace("(to_jsonb(products)->>'stock_quantity')::bigint",
-                              'stock_quantity' if self.inventory else 'NULL')
-        query = query.replace("(to_jsonb(products)->>'stock_updated_at')::timestamptz",
-                              'stock_updated_at' if self.inventory else 'NULL')
-        query = query.replace("to_regclass('inventory_adjustments') IS NOT NULL",
-                              '1' if self.inventory else '0')
-        if 'FROM pg_roles r CROSS JOIN pg_attribute' in query:
-            return Rows([{'stock_writes_available': self.inventory}])
-        query = re.sub(r"\(to_jsonb\(products\)->>'(inventory_\w+)'\)::\w+",
-                       r'\1' if self.inventory else 'NULL', query)
-        # Legacy audit records have no operation or status metadata.
-        query = re.sub(r"to_jsonb\(inventory_adjustments\)->>?'\w+'", 'NULL', query)
-        query = re.sub(r"to_jsonb\((?:i|invoices)\)->>'payment_status'", 'NULL', query)
-        query = query.replace("to_jsonb(l)->>'sale_description'", "NULL")
-        query = query.replace('strpos(', 'instr(')
+        from .pricing import EFFECTIVE_PRICE, PROMOTION_PROJECTION, REGULAR_PRICE
+        query = query.replace(EFFECTIVE_PRICE, 'unit_price')
+        query = query.replace(PROMOTION_PROJECTION, 'unit_price AS regular_price, NULL AS sale_ends_at')
+        query = query.replace(REGULAR_PRICE, 'unit_price')
+        query = query.replace("(to_jsonb(products)->'catalog_metadata'->>'featured')::boolean", 'NULL')
+        query = query.replace("(to_jsonb(products)->'catalog_metadata'->>'low_stock_threshold')::bigint", 'NULL')
+        query = query.replace("to_jsonb(products)->'catalog_metadata'", 'NULL')
+        query = query.replace("(NULL->>'low_stock_threshold')::bigint", 'NULL')
+        stock = 'stock_quantity' if self.writable_catalog else 'NULL'
+        revision = 'CAST(catalog_revision AS TEXT)' if self.writable_catalog else 'NULL'
+        query = query.replace("(to_jsonb(products)->>'stock_quantity')::bigint", stock)
+        query = query.replace("to_jsonb(products)->>'catalog_revision'", revision)
+        query = query.replace('catalog_revision::text', revision)
+        customer_revision = 'CAST(customer_revision AS TEXT)' if self.writable_customers else 'NULL'
+        query = query.replace("to_jsonb(customers)->>'customer_revision'", customer_revision)
+        query = query.replace('customer_revision::text', customer_revision)
+        from .routes import INVENTORY_LEDGER_FIELDS
+        for name, kind in INVENTORY_LEDGER_FIELDS.items():
+            query = query.replace(f"(to_jsonb(products)->>'{name}')::{kind}", 'NULL')
+        query = query.replace("'GBP'::text", "'GBP'")
         values = []
         # Expand PostgreSQL array parameters only in test SQL.
         parts = re.split(r'(=ANY\(%s\)|%s)', query)
@@ -114,9 +122,8 @@ class FixtureDB:
                 values.extend(array)
             elif part == '%s':
                 parts[i] = '?'
-                value = next(parameters)
-                values.append(float(value) if isinstance(value, Decimal) else value)
-        cursor = self.connection.execute(''.join(parts), values)
+                values.append(next(parameters))
+        cursor = self.connection.execute(''.join(parts), [str(v) if isinstance(v, Decimal) else v for v in values])
         result = []
         for raw in cursor.fetchall():
             row = dict(raw)

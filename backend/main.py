@@ -2,7 +2,8 @@
 import logging
 import os
 from contextlib import asynccontextmanager, contextmanager
-from ipaddress import IPv4Address, ip_address, ip_network
+from ipaddress import ip_address
+from typing import Literal
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -12,18 +13,26 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .routes import public_catalog, router
-from . import store_extras
-from starlette.concurrency import run_in_threadpool
-from .store_operations import router as store_router
 from .schemas import ErrorResponse
 from .auth import router as auth_router, sessions, attempts, session_versions, lock
 from .accounts import router as accounts_router, account_attempts, rate_lock
 from .orders import router as orders_router
 from .orders import staff_router as staff_orders_router
-from .database import DatabaseAccessError, read_only_connection
+from .finance import router as finance_router
+from .logistics import router as logistics_router
+from .communication import router as communication_router
+from .product_pricing import router as pricing_router
+from .operations import router as operations_router
+from .customer_experience import router as experience_router
+from .bi_routes import router as bi_router
+from .database import DatabaseAccessError, check_database_readiness, read_only_connection
 from . import neon_runtime
 from .email_service import configure_notification_logging
 from .config import ConfigurationError
+from .account_database import account_connection
+from . import session_store
+from .observability import observe, configure as configure_http_logging
+from .https_profile import https_origin
 
 logger = logging.getLogger(__name__)
 
@@ -31,18 +40,32 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(application):
     configure_notification_logging()
-    if os.getenv('APP_ENV', 'development') not in ('development', 'local', 'test'):
-        raise RuntimeError('This API supports local single-process development only.')
+    configure_http_logging()
+    origin = https_origin()
+    environment = os.getenv('APP_ENV', 'development')
+    if environment not in ('development', 'local', 'test', 'production'):
+        raise RuntimeError('Unsupported application environment.')
+    production = environment == 'production'
+    if production and (not origin or os.getenv('DB_ENV') != 'neon_development'):
+        raise RuntimeError('Production requires a canonical HTTPS origin and the protected Neon profile.')
+    if production and not session_store.enabled():
+        raise RuntimeError('Production requires persistent sessions.')
     neon = neon_runtime.required() or os.getenv('DB_ENV') == 'neon_development'
     try:
         if neon:
             try:
                 neon_runtime.activate()
-                with contextmanager(read_only_connection)():
-                    pass
+                with contextmanager(read_only_connection)() as reader:
+                    if production:
+                        check_database_readiness(reader)
+                        verify_payment_runtime(reader, writer=False)
+                if production:
+                    with account_connection() as writer:
+                        verify_payment_runtime(writer, writer=True)
+                        writer.execute('SELECT token_digest FROM public.user_sessions LIMIT 0')
             except Exception as exc:
                 neon_runtime.report_failure('startup_readonly_preflight', exc)
-                raise RuntimeError('Protected Neon local startup rejected.') from None
+                raise RuntimeError('Protected Neon startup rejected.') from None
         yield
     finally:
         if neon:
@@ -56,26 +79,50 @@ async def lifespan(application):
             account_attempts.clear()
 
 
+def verify_payment_runtime(db, *, writer):
+    access = db.execute('''SELECT
+      coalesce(has_function_privilege(current_user,
+        to_regprocedure('public.collect_store_payment(bigint,bigint)'), 'EXECUTE'),false) AS legacy,
+      coalesce(has_function_privilege(current_user,
+        to_regprocedure('public.post_operational_payment(bigint,uuid,text,numeric,text,bigint)'), 'EXECUTE'),false) AS posting,
+      coalesce(has_table_privilege(current_user,
+        to_regclass('public.operational_payment_events'), 'INSERT,UPDATE,DELETE,TRUNCATE'),false) AS direct_write
+    ''').fetchone()
+    if access != dict(legacy=False, posting=writer, direct_write=False):
+        raise RuntimeError('Production payment privileges rejected.')
+
+
 app = FastAPI(title='Retail Management System', version='0.2.0', lifespan=lifespan,
               swagger_ui_oauth2_redirect_url=None,
               responses={404: {'model': ErrorResponse}, 422: {'model': ErrorResponse},
                          503: {'model': ErrorResponse}, 500: {'model': ErrorResponse}})
 app.include_router(router)
-app.include_router(store_router)
+from . import store_extras
 app.include_router(store_extras.router)
 app.include_router(public_catalog)
 app.include_router(auth_router)
 app.include_router(accounts_router)
 app.include_router(orders_router)
 app.include_router(staff_orders_router)
-trusted_hosts = ['127.0.0.1', 'localhost', '::1']
-if lan_host := os.getenv('RETAIL_LAN_HOST'):
-    address = IPv4Address(lan_host)
-    if not any(address in ip_network(network)
-               for network in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')):
-        raise RuntimeError('RETAIL_LAN_HOST must be a private IPv4 address.')
-    trusted_hosts.append(str(address))
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
+app.include_router(finance_router)
+app.include_router(logistics_router)
+app.include_router(communication_router)
+app.include_router(pricing_router)
+app.include_router(bi_router)
+app.include_router(operations_router)
+app.include_router(experience_router)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '::1'])
+
+
+@app.get('/api/live', tags=['status'], summary='Check application liveness')
+def liveness() -> dict[str, Literal['alive']]:
+    return {'status': 'alive'}
+
+@app.get('/api/ready', tags=['status'], summary='Check read-only database readiness')
+def readiness() -> dict[str, Literal['ready']]:
+    with contextmanager(read_only_connection)() as connection:
+        check_database_readiness(connection)
+    return {'status': 'ready'}
 
 
 @app.middleware('http')
@@ -94,12 +141,13 @@ async def local_requests_only(request: Request, call_next):
         # configuration/SQL traceback containing secrets after sending a 500.
         logger.error('Request failed (%s).', type(exc).__name__)
         response = error(500, 'internal_error', 'Unable to complete request.')
-    actor = getattr(request.state, 'admin_id', None)
-    if (actor and request.method in {'POST', 'PATCH', 'PUT', 'DELETE'}
-            and response.status_code < 300 and neon_runtime.required()
+    actor = getattr(request.state, 'store_admin_id', None)
+    if (actor and request.method in {'POST','PATCH','PUT','DELETE'} and response.status_code < 300
+            and neon_runtime.required() and store_extras.local_enabled()
             and (request.url.path.startswith(('/api/staff/', '/api/inventory/'))
-                 or request.url.path in {'/api/auth/accounts', '/api/auth/accounts/role'})):
+                 or request.url.path in {'/api/auth/accounts','/api/auth/accounts/role'})):
         try:
+            from starlette.concurrency import run_in_threadpool
             await run_in_threadpool(store_extras.record, actor, request.method + ' ' + request.scope['route'].path)
         except Exception as exc:
             logger.error('Activity logging failed (%s).', type(exc).__name__)
@@ -107,6 +155,10 @@ async def local_requests_only(request: Request, call_next):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
 
+
+@app.middleware('http')
+async def request_telemetry(request: Request, call_next):
+    return await observe(request, call_next)
 
 def error(status, code, message, headers=None):
     return JSONResponse(status_code=status, content={'error': {'code': code, 'message': message}}, headers=headers)
@@ -135,7 +187,7 @@ async def database_configuration_error(request: Request, exc: ConfigurationError
     logger.warning('Database configuration unavailable. Local profile: check root .env '
                    '(PGDATABASE, API_PGUSER, API_PGPASSWORD). '
                    'Neon profile: use backend.neon_local with the existing protected runtime artifact. '
-                   'backend/.env is SMTP-only.')
+                   'backend/.env is for SMTP and the optional account writer.')
     return error(503, 'database_unavailable', 'Database temporarily unavailable.')
 
 
@@ -152,10 +204,6 @@ async def unexpected_error(request: Request, exc: Exception):
     return error(500, 'internal_error', 'Unable to complete request.')
 
 
-def serve(port: int = 8000):
-    import uvicorn
-    uvicorn.run(app, host='127.0.0.1', port=port, proxy_headers=False, access_log=False)
-
-
 if __name__ == '__main__':
-    serve()
+    import uvicorn
+    uvicorn.run(app, host='127.0.0.1', port=8000, proxy_headers=False, access_log=False, workers=1)

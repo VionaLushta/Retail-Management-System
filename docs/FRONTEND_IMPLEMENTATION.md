@@ -16,10 +16,11 @@ unrelated working-tree changes were preserved. No Git publishing or deployment.
 - Expense Manager: DEMO ONLY overview, expenses/search/details, in-memory
   add/edit/delete and monthly/category reports. No expense backend exists.
   Existing `payment_admin` remains a distinct staff invoice workspace.
-- Customer: storefront, catalog/detail, session cart and wishlist,
-  checkout, login, registration, account settings and own-invoice downloads. Catalog reads use the dedicated authenticated
+- Customer: storefront, catalog/detail, memory-only cart/quantity/removal,
+  disabled checkout preview, login, disabled registration, account/settings and
+  own-invoice history/summaries. Catalog reads use the dedicated authenticated
   customer catalog. Offline preview products are source samples; other records
-  remain synthetic. See [store operations](STORE_OPERATIONS.md) for deployment.
+  remain synthetic. Checkout is still unavailable.
 
 Admin demo management forms never persist. Expense edits are page-memory-only,
 reset on navigation and explicitly labelled; report baselines remain synthetic.

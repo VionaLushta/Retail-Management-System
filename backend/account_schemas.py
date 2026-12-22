@@ -36,7 +36,11 @@ class ProfileRequest(BaseModel):
         return value
 
 
-class RegisterRequest(EmailRequest, ProfileRequest):
+class AccountProfile(EmailRequest, ProfileRequest):
+    pass
+
+
+class RegisterRequest(AccountProfile):
     password: SecretStr
 
     @field_validator('password')
@@ -52,7 +56,7 @@ def validate_password(value):
         raise ValueError('Password must contain 12-128 characters, at most 512 UTF-8 bytes.')
 
 
-AccountRole = Literal['super_admin', 'supervisor', 'customer']
+AccountRole = Literal['super_admin', 'supervisor', 'logistics_manager', 'courier', 'customer']
 
 
 class StaffAccountRequest(RegisterRequest):
@@ -63,11 +67,9 @@ class AccountRoleRequest(EmailRequest):
     role: AccountRole
 
 
-class AccountSearchRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    search: str = Field(min_length=2, max_length=200)
-    page: int = Field(default=1, ge=1, le=1000000)
-    page_size: int = Field(default=6, ge=1, le=12)
+class TeamAccountUpdate(AccountProfile):
+    role: Literal['super_admin', 'supervisor', 'payment_admin', 'logistics_manager', 'courier', 'customer']
+    is_active: bool = Field(strict=True)
 
 
 class ChangePasswordRequest(BaseModel):

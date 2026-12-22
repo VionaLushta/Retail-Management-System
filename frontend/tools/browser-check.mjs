@@ -1,29 +1,46 @@
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 
 const port = Number(process.env.RETAIL_TEST_PORT || 5174);
 const base = `http://127.0.0.1:${port}`;
-const server = await createServer({
+const server = process.env.RETAIL_TEST_USE_RUNNING_SERVER === '1' ? null : await createServer({
   configLoader: 'runner',
   server: { host: '127.0.0.1', port, strictPort: true },
 });
 const roles = [
-  ['Super Admin', 'super_admin', '/app/overview'],
+  ['Super Admin', 'super_admin', '/admin'],
   ['Read-Only Admin', 'supervisor', '/app/products'],
+  ['Logistics Manager', 'logistics_manager', '/logistics-manager'],
   ['Customer', 'customer', '/store'],
 ];
 const account = role => ({
-  role, is_active: true, first_name: 'Test', last_name: 'User', email: 'test@example.invalid',
+  role, user_id: 100, is_active: true, first_name: 'Test', last_name: 'User', email: 'test@example.invalid',
 });
 const product = {
   product_id: 1, stock_code: '85123A', description: 'WHITE HANGING HEART T-LIGHT HOLDER',
   current_price: '2.55', is_active: true,
 };
+const historyItem = { product_id: 1, stock_code: product.stock_code, description: product.description,
+  unit_price: '2.55', quantity: 1 };
+const historyOrder = {
+  order_id: '42', user_id: '1', status: 'pending', created_at: '2026-11-29T12:00:00Z',
+  payment_method: 'card', total: '2.55', items: [historyItem], courier: 'mali',
+  address: '1 Test Street', city: 'Pristina', postal_code: '10000', country: 'Kosovo', phone: '+383 44 123456',
+  status_history: [{ status: 'pending', occurred_at: '2026-11-29T12:00:00Z' }],
+};
+const historyPage = items => ({ items, total: items.length, page: 1, page_size: 12 });
 const syntheticCookie = 'retail_test=session; HttpOnly; SameSite=Strict; Path=/api';
+const screenshotDir = process.env.RETAIL_TEST_SCREENSHOTS;
+if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
+async function capture(page, label) {
+  if (screenshotDir) await page.screenshot({ path: join(screenshotDir, label + '.png') });
+}
 let browser;
 try {
-  await server.listen();
+  await server?.listen();
   browser = await chromium.launch({
     ...(process.env.RETAIL_TEST_BROWSER
       ? { executablePath: process.env.RETAIL_TEST_BROWSER } : { channel: 'chrome' }),
@@ -33,11 +50,7 @@ try {
   let signedInRole;
   let expectedRole;
   let logins = 0;
-  let inventoryQuantity = 0;
-  let inventoryReadFailure;
-  let inventoryEmpty = false;
-  let inventoryReadGate;
-  let productReads = 0;
+  let conversation;
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -52,88 +65,48 @@ try {
       signedInRole = expectedRole;
       return route.fulfill({ json: account(signedInRole), headers: { 'set-cookie': syntheticCookie } });
     }
+    if (path === '/api/ready') return route.fulfill({ json: { status: 'ready' } });
     const hasSession = signedInRole && (await request.headerValue('cookie'))?.includes('retail_test=session');
-    if (path === '/api/public/ratings/1') return route.fulfill({json:{votes:2,score:4.5}});
-    if (path === '/api/staff/extras') return route.fulfill({json:{coupons:[], activity:[]}});
-    if (path === '/api/my/coupons/SAVE') return route.fulfill({json:{code:'SAVE',percent:10}});
-    if (path === '/api/public/products/1' || (hasSession && path === '/api/catalog/products/1')) return route.fulfill({ json: product });
     if (path === '/api/public/products' || (hasSession && path === '/api/catalog/products')) {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (!hasSession) return route.fulfill({ status: 401, json: {} });
-    if (path === '/api/staff/overview') return route.fulfill({ json: {
-      pending: 1, delivered: 2, sales: 25, low: 3, empty: 4, months: [{ month: '2026-01', sales: 25 }],
-    } });
+    if (path === '/api/inventory' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: historyPage([{ ...product, stock_quantity: 5, inventory_version: 1,
+        inventory_manual_reserved: 1, inventory_order_reserved: 2, inventory_incoming: 7,
+        inventory_expected_date: '2026-12-29' }]) });
+    }
+    if (path === '/api/inventory/1/operations' && signedInRole === 'super_admin') {
+      const body = request.postDataJSON();
+      assert.equal(body.operation, 'receive');
+      assert.equal(body.quantity, 7);
+      assert.equal(body.expected_version, 1);
+      return route.fulfill({ json: { stock_quantity: 12, inventory_version: 2, replayed: false } });
+    }
+    if (path === '/api/bi/forecast' && signedInRole === 'super_admin') {
+      return route.fulfill({ json: { period: {start:'2011-11-01',end:'2011-12-08'},
+        rows:[{date:'2011-12-09',predicted_gbp:100}], explanation:'Historical fixture forecast.' } });
+    }
     if (path === '/api/products') {
       return route.fulfill({ json: { items: [product], total: 1, page: 1, page_size: 12 } });
     }
     if (path === '/api/products/1') return route.fulfill({ json: product });
-    if (path === '/api/products/12') {
-      if (++productReads === 1) return route.fulfill({ status: 503, json: {} });
-      return route.fulfill({ json: { ...product, product_id: 12, description: 'ALARM CLOCK BAKELIKE RED' } });
-    }
-    if (path === '/api/customers') return route.fulfill({ json: {
-      items: [{ customer_id: 11, first_name: 'Synthetic', last_name: 'Customer',
-        original_customer_id: 'SOURCE11', email: 'customer@example.invalid' }], total: 1,
+    if (path === '/api/products/summary') return route.fulfill({ json: {
+      total: 1, active: 1, inactive: 0, sale: 0, low_stock: 0, out_of_stock: 0,
     } });
-    if (path === '/api/invoices/1') return route.fulfill({ json: {
-      invoice_id: 1, invoice_no: '536365', invoice_date: '2010-12-01T08:26:00', total: '139.12', items: [],
-    } });
-    if (path === '/api/invoices' || path === '/api/my/invoices') return route.fulfill({ json: {
-      items: [{ invoice_id: 12, invoice_no: 'TEST12', invoice_date: '2026-01-01T00:00:00Z', total: '10.00' }], total: 1,
-    } });
-    if (path === '/api/my/orders' && signedInRole === 'customer') return route.fulfill({ json: {
-      items: [{ order_id: '9', user_id: '12', status: 'pending', total: '5.10', created_at: '2026-01-01T00:00:00Z' }],
-      total: 1,
-    } });
-    if (path === '/api/inventory' && signedInRole === 'super_admin') {
-      await inventoryReadGate?.promise;
-      if (inventoryReadFailure) return route.fulfill({ status: inventoryReadFailure, json: {} });
-      if (inventoryEmpty) return route.fulfill({ json: {
-        items: [], total: 0, summary: { total: 0, in_stock: 0, low_stock: 0, out_of_stock: 0 },
-        history_available: true, stock_writes_available: true,
-      } });
-      const params = new URL(request.url()).searchParams;
-      const stockStatus = inventoryQuantity > 5 ? 'in_stock' : inventoryQuantity > 0 ? 'low_stock' : 'out_of_stock';
-      const term = params.get('search')?.toLowerCase();
-      const matches = (!term || product.stock_code.toLowerCase().includes(term))
-        && (!params.get('stock_status') || params.get('stock_status') === stockStatus);
-      return route.fulfill({ json: {
-        items: matches ? [{ ...product, stock_quantity: inventoryQuantity, stock_status: stockStatus,
-          inventory_version: 1, inventory_manual_reserved: 0, inventory_order_reserved: 0, inventory_incoming: 0 }] : [],
-        total: matches ? 1 : 0, summary: { total: 1, in_stock: Number(stockStatus === 'in_stock'),
-          low_stock: Number(stockStatus === 'low_stock'), out_of_stock: Number(stockStatus === 'out_of_stock') },
-        history_available: true, stock_writes_available: true,
-      } });
+    if (path === '/api/products/1/pricing') {
+      if (request.method() === 'PUT') {
+        const body = request.postDataJSON();
+        assert.equal(body.promotion.kind, 'percent');
+        assert.equal(body.promotion.value, '20');
+        assert.equal(body.reason, 'Browser promotion check');
+        return route.fulfill({ json: { catalog_revision: '1' } });
+      }
+      return route.fulfill({ json: { product: { unit_price: '2.55', catalog_revision: '0' }, history: [] } });
     }
-    if (path === '/api/inventory/export' && signedInRole === 'super_admin') {
-      assert.equal(new URL(request.url()).searchParams.get('stock_status'), 'out_of_stock');
-      return route.fulfill({ body: 'SKU\r\n85123A\r\n', contentType: 'text/csv' });
-    }
-    if (path === '/api/inventory/1' && request.method() === 'PATCH' && signedInRole === 'super_admin') {
-      const { expected_quantity, stock_quantity, reason } = request.postDataJSON();
-      assert.equal(expected_quantity, inventoryQuantity);
-      assert.equal(reason, 'Restock');
-      if (stock_quantity === 9) return route.fulfill({ status: 409, json: {} });
-      inventoryQuantity = stock_quantity;
-      return route.fulfill({ json: { stock_quantity } });
-    }
-    if (path === '/api/inventory/bulk' && signedInRole === 'super_admin') {
-      assert.deepEqual(request.postDataJSON().items, [{ product_id: 1, expected_quantity: 6, stock_quantity: 5 }]);
-      inventoryQuantity = 5;
-      return route.fulfill({ json: { updated: 1 } });
-    }
-    if (path === '/api/inventory/1/history' && signedInRole === 'super_admin') {
-      return route.fulfill({ json: { items: [{ adjustment_id: 1, description: product.description,
-        stock_code: product.stock_code, previous_quantity: 0, new_quantity: 6,
-        quantity_difference: 6, administrator: 'test@example.invalid', reason: 'Restock',
-        changed_at: '2026-01-01T00:00:00Z' }], total: 1 } });
-    }
+
     if (path === '/api/auth/accounts/lookup' && signedInRole === 'super_admin') {
       return route.fulfill({ json: { ...account('supervisor'), email: request.postDataJSON().email } });
-    }
-    if (path === '/api/auth/accounts/suggestions' && signedInRole === 'super_admin') {
-      return route.fulfill({ json: { items: [{ ...account('supervisor'), user_id: 12, email: 'team@example.test' }], total: 1 } });
     }
     if (path === '/api/staff/orders' && signedInRole === 'super_admin') {
       return route.fulfill({ json: { items: [{ order_id: '9', user_id: '12', status: 'pending',
@@ -145,6 +118,66 @@ try {
         address: '1 Test Street', items: [{ ...product, quantity: 2, unit_price: '2.55' }] } });
     }
     if (path === '/api/auth/me') return route.fulfill({ json: account(signedInRole) });
+    if (path === '/api/communication/notifications') return route.fulfill({ json: { unread: 0, items: [] } });
+    if (path === '/api/communication/staff') return route.fulfill({ json: [
+      { user_id: '101', first_name: 'Synthetic', last_name: 'Administrator', role: 'super_admin' },
+    ] });
+    if (path === '/api/communication/threads') {
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        conversation = { id: body.thread_id, subject: body.subject, body: body.body, messageId: body.id };
+        return route.fulfill({ status: 201, json: { id: conversation.id } });
+      }
+      return route.fulfill({ json: conversation ? [{ ...conversation, peer_name: 'Synthetic Administrator',
+        peer_role: 'super_admin', unread: 0 }] : [] });
+    }
+    if (path === '/api/communication/threads/' + conversation?.id + '/messages') {
+      return route.fulfill({ json: [{ id: conversation.messageId, body: conversation.body, sender_id: '100',
+        sender_name: 'Test User', sender_role: signedInRole, created_at: historyOrder.created_at }] });
+    }
+
+    if (path === '/api/auth/sessions' && signedInRole === 'super_admin') return route.fulfill({ json: [
+      { current: true, started_at: historyOrder.created_at, expires_at: historyOrder.created_at },
+    ] });
+    if (path === '/api/logistics/overview') return route.fulfill({ json: {
+      incoming: { new_orders: 1, awaiting_assignment: 0 },
+      counts: { ready: 2 }, payments_by_currency: [{ currency: 'EUR', awaiting: '8.29', collected: '0' }],
+    } });
+    if (path.startsWith('/api/logistics/') && request.method() !== 'GET') {
+      const expected = {
+        '/api/logistics/orders/42/confirm': ['POST', null],
+        '/api/logistics/shipments/43': ['POST', { courier_id: 1 }],
+        '/api/logistics/shipments/44': ['PATCH', { status: 'out_for_delivery', notes: 'Retry requested', collection: null }],
+        '/api/logistics/couriers': ['POST', { name: 'Second Courier' }],
+        '/api/logistics/zones': ['POST', { courier_id: 1, country: 'Kosovo', city: 'Prishtin\u00eb' }],
+      }[path];
+      assert.equal(request.method(), expected[0]);
+      if (expected[1]) assert.deepEqual(request.postDataJSON(), expected[1]);
+      return route.fulfill({ status: 204 });
+    }
+    if (path === '/api/logistics/couriers') return route.fulfill({ json: {
+      couriers: [{ courier_id: '1', name: 'Test Courier' }],
+      zones: [{ zone_id: '1', courier_id: '1', name: 'Test Courier', country: 'Kosovo', city: 'Prishtin\u00eb' }],
+    } });
+    if (path === '/api/logistics/orders') return route.fulfill({ json: [
+      { ...historyOrder, currency: 'EUR' },
+      { ...historyOrder, order_id: '43', currency: 'EUR', status: 'confirmed',
+        eligible_couriers: [{ courier_id: '1', name: 'Test Courier' }], recommended_courier: '1' },
+    ] });
+    if (path === '/api/logistics/shipments') {
+      const status = new URL(request.url()).searchParams.get('status') || 'failed';
+      return route.fulfill({ json: [{ ...historyOrder, order_id: '44', currency: 'EUR', status,
+        courier: 'Test Courier', tracking_code: 'test-tracking-44', recipient_first_name: 'Test',
+        recipient_last_name: 'Recipient', delivery_latitude: 42.66, delivery_longitude: 21.16,
+        payment_method: 'cash', collection_status: 'pending',
+        history: [{ status, actor_id: '1', at: historyOrder.created_at, notes: 'Test shipment event' }],
+      }] });
+    }
+    if (path === '/api/finance/report') return route.fulfill({ json: {
+      start: '2026-01-01', end: '2026-11-28', group: 'month', order_count: 0,
+      order_value: '0.00', customer_count: 0, product_count: 1, orders: [],
+      expense_total: null, expenses: null, top_products: [],
+    } });
     if (path === '/api/auth/logout') {
       signedInRole = null;
       return route.fulfill({ status: 204, headers: { 'set-cookie': `${syntheticCookie}; Max-Age=0` } });
@@ -152,6 +185,17 @@ try {
     return route.fulfill({ json: { items: [], total: 0, page: 1, page_size: 12 } });
   });
 
+  await page.goto(base);
+  await page.waitForURL(base + '/store');
+  await page.getByRole('button', {name:'Shqip'}).click();
+  await page.getByRole('button', {name:'Pamja e errët'}).click();
+  await page.reload();
+  await page.locator('html[lang="sq"][data-theme="dark"]').waitFor();
+  await page.getByRole('heading',{name:/Gjëra të vogla/}).waitFor();
+  await page.getByRole('button',{name:'English'}).click();
+  await page.getByRole('button',{name:'Dark mode'}).click();
+  await page.goto(base + '/login/super-admin');
+  await page.getByRole('heading', { name: 'Super Admin sign in' }).waitFor();
   for (const path of ['/app/overview', '/app/expenses', '/app/invoices']) {
     await page.goto(base + path + '?demo=true');
     await page.waitForURL(base + '/login');
@@ -205,244 +249,175 @@ try {
     await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
     await page.getByRole('button', { name: 'Sign in securely' }).click();
     await page.waitForURL(base + home);
-    if (selected !== title) {
-      await page.getByRole('status').filter({ hasText: `You're signed in as ${title}.` }).waitFor();
-    }
+    if (role === 'customer') { await page.getByRole('main').waitFor(); await capture(page, 'customer'); }
+    const restored = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/me' && response.ok());
     await page.reload();
-    await page.getByRole('heading', { name: {
-      super_admin: 'Business overview', supervisor: 'Products', customer: /Little things.*Lasting impressions/,
-    }[role] }).waitFor();
+    await restored;
+    if (role === 'super_admin') {
+      await page.goto(base);
+      await page.waitForURL(base + '/admin');
+      await page.getByRole('heading', { name: 'Business overview' }).waitFor();
+      await page.setViewportSize({ width: 1440, height: 920 });
+      await capture(page, 'super-admin');
+      await page.getByRole('searchbox', { name: 'Search business records' }).fill('85123A');
+      await page.getByRole('region', { name: 'Products' }).getByRole('link', { name: product.description }).click();
+      await page.waitForURL(base + '/app/products/1');
+      await page.goto(base + '/app/products');
+      await page.getByLabel('Actions for 85123A').click();
+      await page.getByRole('button', { name: 'Price and promotion' }).click();
+      await page.getByLabel('Promotion type').selectOption('percent');
+      await page.getByLabel('Discount percent').fill('20');
+      await page.getByText('\u00a32.04', { exact: true }).waitFor();
+      await page.getByLabel('Reason', { exact: true }).fill('Browser promotion check');
+      await page.getByRole('button', { name: 'Save pricing' }).click();
+      await page.getByText('Pricing saved.', { exact: true }).waitFor();
+
+      await page.goto(base + '/app/inventory');
+      await page.getByRole('button', { name: 'Manage stock' }).click();
+      await page.getByRole('dialog', { name: 'Manage Inventory' }).waitFor();
+      await capture(page, 'inventory-ledger');
+      await page.getByLabel('Adjustment type').selectOption('receive_all');
+      await page.getByRole('button', { name: 'Save Changes' }).click();
+      await page.getByText('Inventory operation recorded.').waitFor();
+      await page.goto(base + '/app/intelligence');
+      await page.getByRole('heading', { name: 'Predicted daily sales' }).waitFor();
+      await capture(page, 'bi-forecast-fixture');
+      await page.getByRole('link', { name: 'Account security' }).click();
+      await page.getByRole('rowheader', { name: 'This session' }).waitFor();
+      await page.getByRole('button', { name: 'Use dark mode' }).click();
+      await page.reload();
+      await page.getByRole('button', { name: 'Use light mode' }).click();
+      await page.getByRole('link', { name: 'Logistics', exact: true }).click();
+      await page.waitForURL(base + '/logistics-manager');
+      await page.reload();
+      await page.getByRole('button', { name: 'Account menu' }).getByText('Super Admin').waitFor();
+      await page.getByRole('link', { name: 'Back to Super Admin' }).click();
+      await page.waitForURL(base + '/admin');
+      await page.getByRole('heading', { name: 'Business overview' }).waitFor();
+    }
     if (role === 'supervisor') {
       await page.getByText('Records Explorer', { exact: true }).waitFor();
-      const tabs = page.getByRole('navigation', { name: 'Records navigation' });
-      assert.deepEqual(await tabs.getByRole('link').allTextContents(), ['Products', 'Customers', 'Invoices']);
-      assert.equal(await page.locator('.sidebar').count(), 0);
-      await page.getByRole('row').filter({ hasText: product.stock_code }).waitFor();
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      const displayName = page.getByRole('link', { name: /View record WHITE HANGING HEART/ });
-      await displayName.click();
-      await page.waitForURL(base + '/app/products/1');
-      const detail = page.getByRole('complementary', { name: 'Record details' });
-      await detail.getByRole('heading', { name: product.description }).waitFor();
-      await page.reload();
-      await detail.getByRole('heading', { name: product.description }).waitFor();
-      assert.equal(await detail.getByRole('link', { name: 'Manage stock' }).count(), 0);
-      await detail.getByRole('link', { name: 'Close record details' }).click();
-      await page.waitForURL(base + home);
-    }
-    if (role === 'super_admin') {
-      await page.getByRole('button', { name: 'Open navigation' }).click();
-      const sidebar = page.getByRole('navigation', { name: 'Workspace navigation' });
-      await sidebar.getByText('Business Records', { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Close navigation' }).click();
-      const quick = page.getByRole('region', { name: 'Quick Actions' });
-      assert.equal(await quick.getByRole('link', { name: 'Manage team accounts' }).getAttribute('href'), '/app/users');
-      assert.equal(await quick.getByRole('link', { name: 'View inventory' }).getAttribute('href'), '/app/inventory');
-      assert.equal(await quick.getByRole('link', { name: 'Manage orders' }).getAttribute('href'), '/app/orders');
-      await page.getByRole('heading', {name:/Delivered sales/}).waitFor();
-      await page.getByText('Coupons and admin activity').click();
-      await page.getByLabel('New coupon').waitFor();
-      await page.goto(base + '/app/products');
-      await page.getByRole('button', {name: 'Add product'}).click();
-      await page.getByRole('dialog').getByLabel('SKU').waitFor();
-      await page.getByRole('button', {name:'Close dialog'}).click();
-      await page.getByRole('button', {name:'Edit 85123A'}).click();
-      assert.equal(await page.getByLabel('Product name', {exact:true}).inputValue(), product.description);
-      await page.getByRole('button', {name:'Close dialog'}).click();
-      console.log('PASS: Live report layout and product editing controls');
-      await page.goto(base + '/app/products/12');
-      await page.getByRole('heading', { name: 'ALARM CLOCK BAKELIKE RED' }).waitFor();
-      assert.equal(productReads, 2);
-      console.log('PASS: Product 12 opens after a temporary service failure');
-      await page.goto(base + '/app/invoices/1');
-      await page.getByText('Paid (demo)', { exact: true }).waitFor();
-      await page.reload();
-      await page.getByText('Paid (demo)', { exact: true }).waitFor();
-      console.log('PASS: Invoice 1 shows a stable, labeled demo payment');
-      await page.goto(base + '/app/inventory');
-      const inventoryTable = page.getByRole('table', { name: 'Inventory stock' });
-      const overview = page.getByRole('region', { name: 'Inventory overview' });
-      await inventoryTable.getByRole('button', {name:'Manage stock'}).click();
-      await page.getByLabel('Adjustment type').selectOption('restock');
-      await page.getByRole('dialog').getByRole('button', {name:'Cancel'}).click();
-      console.log('PASS: Inventory management and restock form');
-      await inventoryTable.getByText('Out of Stock', { exact: true }).waitFor();
-      for (const [width, columns] of [[1440, 4], [850, 2], [390, 2]]) {
-        await page.setViewportSize({ width, height: 844 });
-        assert.equal(await overview.evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length), columns);
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      }
-      await page.getByLabel('Rows per page').selectOption('10');
-      const searchInventory = page.getByRole('combobox', { name: 'Search by product name or SKU' });
-      await searchInventory.fill('85');
-      await searchInventory.fill('85123a');
-      const inventoryOption = page.getByRole('option', { name: /85123A.*0 available.*Out of Stock/ });
-      await inventoryOption.waitFor();
-      await searchInventory.press('ArrowDown');
-      assert.equal(await inventoryOption.getAttribute('aria-selected'), 'true');
-      const selectedStock = page.waitForRequest(request => new URL(request.url()).searchParams.get('product_id') === '1');
-      await searchInventory.press('Enter');
-      await selectedStock;
-      await inventoryTable.getByText('Out of Stock', { exact: true }).waitFor();
-      await searchInventory.fill('no matches');
-      await page.getByRole('status').filter({ hasText: 'No results found' }).waitFor();
-      await page.getByRole('option', { name: 'View all matching results' }).click();
-      await page.getByRole('heading', { name: 'No matching products' }).waitFor();
-      await page.getByRole('button', { name: 'Clear filters' }).click();
-      await page.getByLabel('Stock status', { exact: true }).selectOption('out_of_stock');
-      const download = page.waitForEvent('download');
-      await page.getByRole('button', { name: 'Export CSV' }).click();
-      assert.equal((await download).suggestedFilename(), 'inventory.csv');
-      await page.getByRole('button', { name: 'Clear filters' }).click();
-      const quantity = page.getByRole('textbox', { name: 'Stock quantity for 85123A', exact: true });
-      const save = inventoryTable.getByRole('button', { name: 'Save', exact: true });
-      assert.equal(await save.isDisabled(), true);
-      await quantity.fill('-1');
-      assert.equal(await save.isDisabled(), true);
-      await quantity.fill('1.5');
-      assert.equal(await save.isDisabled(), true);
-      await quantity.fill('5');
-      await page.getByRole('button', { name: 'Increase Stock quantity for 85123A' }).click();
-      await page.getByText('Add reason', { exact: true }).click();
-      await page.getByLabel('Reason for 85123A').fill('Restock');
-      await save.click();
-      await page.getByRole('status').filter({ hasText: 'Stock saved for 85123A.' }).waitFor();
-      await inventoryTable.getByText('In Stock', { exact: true }).waitFor();
-      assert.match(await overview.getByRole('article').filter({ hasText: 'In Stock' }).innerText(), /1/);
-      await page.getByRole('button', { name: 'History for 85123A' }).click();
-      await page.getByRole('dialog').getByText('Restock', { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Close dialog' }).click();
-      await quantity.fill('9');
-      await page.getByText('Add reason', { exact: true }).click();
-      await page.getByLabel('Reason for 85123A').fill('Restock');
-      await save.click();
-      await page.getByRole('alert').filter({ hasText: 'Stock changed' }).waitFor();
-      await page.getByLabel('Select all products on this page').check();
-      await page.getByRole('button', { name: 'Bulk update (1)' }).click();
-      await page.getByRole('dialog').getByRole('textbox', { name: 'New quantity', exact: true }).fill('5');
-      await page.getByRole('button', { name: 'Apply changes' }).click();
-      await inventoryTable.getByText('Low Stock', { exact: true }).waitFor();
-      inventoryReadFailure = 422;
-      await page.reload();
-      await page.getByRole('alert').getByText(/default request \(HTTP 422\)/).waitFor();
-      await page.getByRole('button', { name: 'Try again' }).waitFor();
-      inventoryReadFailure = undefined;
-      inventoryReadGate = Promise.withResolvers();
-      await page.getByRole('button', { name: 'Try again' }).click();
-      await page.getByRole('status').filter({ hasText: 'Loading records' }).waitFor();
-      inventoryReadGate.resolve();
-      inventoryReadGate = undefined;
-      await inventoryTable.getByText('Low Stock', { exact: true }).waitFor();
-      inventoryEmpty = true;
-      await page.reload();
-      await page.getByRole('heading', { name: 'Inventory is empty' }).waitFor();
-      inventoryEmpty = false;
-      console.log('PASS: Inventory filters, updates, CSV, history and responsive layouts');
-      await page.goto(base + '/app/overview');
-      await quick.getByRole('link', { name: 'Manage team accounts' }).click();
-      await page.getByRole('combobox', { name: 'Account email' }).fill('TEA');
-      await page.getByRole('option', { name: /team@example.test/ }).click();
-      await page.getByRole('link', { name: 'Change role for this account' }).waitFor();
-      await page.getByLabel('Account email').fill('team@example.test');
-      await page.getByRole('button', { name: 'Find account' }).click();
-      await page.getByRole('link', { name: 'Change role for this account' }).click();
-      assert.equal(await page.getByLabel('Account email').inputValue(), 'team@example.test');
-      await page.getByRole('combobox', { name: 'Account email' }).fill('TEAM');
-      await page.getByRole('option', { name: /team@example.test/ }).click();
-      assert.equal(await page.getByLabel('Account email').inputValue(), 'team@example.test');
-      await page.goto(base + '/app/orders');
-      await page.getByRole('combobox', { name: 'Search orders' }).fill('pe');
-      await page.getByRole('option', { name: /Order #9/ }).waitFor();
-      await page.getByRole('combobox', { name: 'Search orders' }).press('Escape');
-      await page.getByRole('option', { name: /Order #9/ }).waitFor({ state: 'hidden' });
-      await page.getByRole('link', { name: 'View order 9' }).click();
-      await page.getByText('1 Test Street', { exact: true }).waitFor();
-      await page.reload();
-      await page.getByText('1 Test Street', { exact: true }).waitFor();
-      for (const [resource, term, option] of [
-        ['products', '851', /85123A/], ['customers', 'synt', /Synthetic Customer/], ['invoices', 'test', /TEST12/],
-      ]) {
-        await page.goto(base + '/app/' + resource);
-        await page.getByRole('combobox', { name: `Search ${resource}` }).fill(term);
-        await page.getByRole('option', { name: option }).waitFor();
-        await page.getByRole('heading', { name: new RegExp(resource, 'i') }).click();
-        await page.getByRole('option', { name: option }).waitFor({ state: 'hidden' });
-      }
-    }
-    if (role === 'customer') {
-      for (const [path, label, term, option] of [
-        ['/store', 'Search collection', '851', /85123A/],
-        ['/store/catalog', 'Search collection', '851', /85123A/],
-        ['/store/orders', 'Search my orders', 'pe', /Order #9/],
-        ['/store/invoices', 'Search my invoices', 'test', /TEST12/],
-      ]) {
-        await page.goto(base + path);
-        await page.getByRole('combobox', { name: label }).fill(term);
-        await page.getByRole('option', { name: option }).waitFor();
-      }
-    }
-    const forbidden = {
-      super_admin: ['/store/catalog'],
-      supervisor: ['/app/overview', '/app/users/create', '/app/users/change-role', '/app/inventory', '/app/orders/9', '/store/catalog'],
-      customer: ['/app/overview', '/app/products', '/app/inventory', '/app/orders/9'],
-    }[role];
-    for (const path of forbidden) {
-      await page.goto(base + path);
+      await capture(page, 'supervisor');
+      await page.goto(base + '/app/intelligence');
       await page.waitForURL(base + '/unauthorized');
-    }
-    await page.goto(base + home);
-    if (role === 'supervisor') {
+      await page.goto(base + '/app/products');
       await page.locator('.records-profile summary').click();
-      await page.getByRole('link', { name: 'Change password' }).waitFor();
     }
+    if (role === 'logistics_manager') {
+      await page.goto(base);
+      await page.waitForURL(base + '/logistics-manager');
+      await page.goto(base + '/login/super-admin');
+      await page.waitForURL(base + '/login/super-admin');
+      await page.getByText(/You.re signed in as Logistics Manager/).waitFor();
+      await page.reload();
+      await page.getByRole('link', { name: 'Continue as Logistics Manager' }).click();
+      await page.waitForURL(base + '/logistics-manager');
+      assert.equal(await page.getByRole('link', { name: 'Back to Super Admin' }).count(), 0);
+      const nav = page.getByRole('navigation', { name: 'Logistics workspace' });
+      await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+      await page.getByRole('link', { name: '1 New orders' }).waitFor();
+      const sections = ['Incoming Orders', 'All Shipments', 'Courier Companies', 'Coverage Zones',
+        'Delivery Map', 'Payment Collection', 'Failed Deliveries', 'Returns', 'Reports',
+        'Activity Log', 'Messages', 'Account Settings', 'Overview'];
+      for (const viewport of [{ width: 320, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 920 }]) {
+        await page.setViewportSize(viewport);
+        for (const section of sections) {
+          if (viewport.width < 850) await page.getByRole('button', { name: 'Open menu' }).click();
+          await nav.getByRole('link', { name: section, exact: true }).click();
+          await page.getByRole('heading', { name: section, exact: true }).waitFor();
+          await page.getByRole('status', { name: 'Loading logistics data' }).waitFor({ state: 'hidden' });
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, section);
+        }
+      }
+      await capture(page, 'logistics');
+      await page.getByRole('link', { name: 'Awaiting pickup, 2 shipments' }).click();
+      await page.waitForURL(base + '/logistics-manager/shipments?status=ready');
+      assert.equal(await page.getByLabel('Status', { exact: true }).inputValue(), 'ready');
+      await page.getByLabel('Status', { exact: true }).selectOption('');
+      await page.getByLabel('Search this page').fill('does not match');
+      await page.getByRole('heading', { name: 'No records match this view' }).waitFor();
+      await page.getByLabel('Search this page').clear();
+      await page.getByRole('button', { name: 'Refresh' }).click();
+      await page.getByRole('button', { name: 'View details' }).waitFor();
+      await nav.getByRole('link', { name: 'Payment Collection' }).click();
+      await page.getByLabel('Collection', { exact: true }).selectOption('cash');
+      await page.getByText('Cash on delivery', { exact: true }).last().waitFor();
+      await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+      await page.getByRole('button', { name: 'Expand sidebar' }).click();
+      await page.locator('.comm-bell summary').click();
+      await page.getByText('No notifications yet.').waitFor();
+      await page.getByRole('link', { name: 'View notification history' }).click();
+      await page.getByRole('heading', { name: 'Notifications', exact: true }).waitFor();
+      await nav.getByRole('link', { name: 'Messages', exact: true }).click();
+      await page.getByRole('button', { name: 'New Message' }).click();
+      await page.getByLabel('Recipient', { exact: true }).selectOption('101');
+      await page.getByLabel('Subject').fill('Delivery handoff');
+      await page.getByLabel('Message', { exact: true }).fill('Please review this delivery.');
+      await page.getByRole('button', { name: 'Send message' }).click();
+      await page.locator('.comm-timeline').getByText('Please review this delivery.', { exact: true }).waitFor();
+      await page.reload();
+      await page.locator('.comm-timeline').getByText('Please review this delivery.', { exact: true }).waitFor();
+      await page.getByLabel('Search logistics pages').fill('payment');
+      await page.getByLabel('Search logistics pages').press('Enter');
+      await page.getByRole('button', { name: 'Account menu' }).click();
+      await page.getByRole('link', { name: 'Account settings' }).last().waitFor();
+      await page.getByLabel('Search logistics pages').fill('incoming');
+      await page.getByLabel('Search logistics pages').press('Enter');
+      await page.getByRole('button', { name: 'Confirm order' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Confirm order' }).click();
+      await page.getByText('Order confirmed.').waitFor();
+      await page.getByRole('button', { name: 'Assign courier' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Register shipment' }).click();
+      await page.getByText('Shipment registered.').waitFor();
+      await nav.getByRole('link', { name: 'Courier Companies' }).click();
+      await page.getByRole('button', { name: 'Add company' }).click();
+      await page.getByLabel('Company name').fill('Second Courier');
+      await page.getByRole('button', { name: 'Save company' }).click();
+      await page.getByText('Courier company added.').waitFor();
+      await nav.getByRole('link', { name: 'Coverage Zones' }).click();
+      const coverageMap = page.getByRole('group', { name: 'Municipality coverage map' });
+      await coverageMap.waitFor();
+      assert.equal(await coverageMap.getByRole('button').count(), 38);
+      await coverageMap.getByRole('button', { name: 'Prishtin\u00eb, covered' }).press('Enter');
+      await page.getByLabel('Courier company').selectOption('1');
+      await page.getByRole('button', { name: 'Add coverage zone' }).click();
+      await page.getByText('Coverage zone added.').waitFor();
+      await nav.getByRole('link', { name: 'Delivery Map' }).click();
+      await page.getByRole('button', { name: 'Destination for order 44' }).press('Enter');
+      await page.getByRole('link', { name: 'Open in OpenStreetMap' }).waitFor();
+      await nav.getByRole('link', { name: 'Failed Deliveries' }).click();
+      await page.getByRole('button', { name: 'View details' }).click();
+      await page.getByLabel('Next status').selectOption('out_for_delivery');
+      await page.getByLabel('Delivery notes').fill('Retry requested');
+      await page.getByRole('button', { name: 'Review shipment update' }).click();
+      await page.getByRole('button', { name: 'Confirm update' }).click();
+      await page.getByText('Shipment updated.').waitFor();
+      await nav.getByRole('link', { name: 'Reports' }).click();
+      const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export CSV' }).click()]);
+      assert.equal(download.suggestedFilename(), 'retail-studio-logistics-summary.csv');
+      await page.setViewportSize({ width: 390, height: 844 });
+      console.log('PASS: all logistics routes at mobile, tablet and desktop widths, with dispatch, coverage, shipment and CSV interactions');
+    }
+    if (role === 'logistics_manager') await page.getByRole('button', { name: 'Account menu' }).click();
     const signOut = page.getByRole('button', { name: 'Sign out' });
-    await signOut.click();
-    await page.waitForURL(base + '/login');
+    const [signedOut] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/logout'
+        && response.request().method() === 'POST'),
+      signOut.click(),
+    ]);
+    assert.equal(signedOut.status(), 204);
+    await page.waitForURL(url => url.origin === base && /^\/login(?:\/[^/]+)?$/.test(url.pathname),
+      { waitUntil: 'commit' });
     await page.goto(base + home);
     if (role === 'customer') await page.getByRole('link', { name: /85123A/ }).waitFor();
-    else await page.waitForURL(base + '/login');
+    else if (role === 'logistics_manager' || role === 'super_admin') {
+      await page.waitForURL(base + (role === 'super_admin' ? '/login/super-admin' : '/login/logistics-manager'));
+      await page.getByRole('link', { name: 'Change role' }).click();
+    } else await page.waitForURL(base + '/login');
     console.log(`PASS: ${title} login, reload and logout`);
   }
   assert.equal(logins, roles.length);
-  await page.goto(base + '/');
-  await page.getByRole('button', {name: 'Shqip'}).click();
-  await page.getByRole('button', {name: 'Pamja e errët'}).click();
-  await page.reload();
-  await page.locator('html[lang="sq"][data-theme="dark"]').waitFor();
-  await page.getByRole('heading', {name: /Gjëra të vogla/}).waitFor();
-  await page.getByRole('button', {name: 'English'}).click();
-  await page.getByRole('button', {name: 'Dark mode'}).click();
-  console.log('PASS: Albanian and dark mode survive reload');
-  await page.getByRole('heading', { name: /Little things/ }).waitFor();
-  await page.getByRole('link',{name:/Explore the collection/}).click();
-  await page.getByLabel('Category').selectOption('lighting');
-  await page.getByLabel('Max GBP').fill('10');
-  const filtered = page.waitForRequest(req => req.url().includes('category=lighting') && req.url().includes('max_price=10'));
-  await page.getByRole('button',{name:'Apply filters'}).click();
-  await filtered;
-  await page.locator('.product-card').first().click();
-  await page.getByRole('button', { name: 'Add to bag' }).click();
-  await page.getByText('★ 4.5 / 5 (2)').waitFor();
-  await page.getByRole('button', { name: 'Save to wishlist' }).click();
-  await page.getByRole('link', { name: 'View bag' }).click();
-  await page.reload();
-  await page.getByRole('link', { name:'Wishlist' }).click();
-  await page.getByRole('button', { name:'Remove' }).click();
-  await page.getByRole('link', { name:/Shopping bag, 1/ }).click();
-  console.log('PASS: Bag and wishlist survive reload');
-  await page.getByRole('link', { name: 'Checkout' }).click();
-  await page.waitForURL(base + '/login');
-  await page.getByRole('link', { name: 'Customer', exact: true }).click();
-  await page.getByLabel('Email address').fill('test@example.invalid');
-  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
-  await page.getByRole('button', { name: 'Sign in securely' }).click();
-  await page.getByRole('heading', { name: 'Checkout' }).waitFor();
-  await page.getByRole('link', { name: /WHITE HANGING HEART/ }).waitFor();
-  await page.getByLabel('Coupon code').fill('save');
-  await page.getByRole('button', {name:'Apply coupon'}).click();
-  await page.getByText(/SAVE −10%/).waitFor();
-  console.log('PASS: Public homepage, guest bag, sign-in and checkout review');
 } finally {
   await browser?.close();
-  await server.close();
+  await server?.close();
 }

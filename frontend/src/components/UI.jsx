@@ -17,10 +17,11 @@ export function Stat({ title, value, icon: Icon, note }) {
   return <article className="stat"><span className="stat-icon">{Icon && <Icon size={20}/>}</span><p>{title}</p><strong>{value}</strong><small>{note}</small></article>;
 }
 export function ProductArt({ product, index = 0, small = false }) {
-  const image = imageFor(product);
+  const supplied = product.catalog_metadata?.images?.[0];
+  const image = supplied ? { src: supplied, alt: product.catalog_metadata.name || product.description || product.stock_code } : imageFor(product);
   const [failed, setFailed] = useState(null);
   return <div className={`product-art art-${index % 4} ${small ? 'small' : ''} ${image && failed !== image.src ? 'has-photo' : ''}`}>
-    {image && failed !== image.src ? <><img src={image.src} alt={image.alt} loading="lazy" decoding="async" onError={() => setFailed(image.src)}/><span className="image-disclosure">AI illustration</span></> : <><Package aria-label="No verified product photograph available" size={small ? 25 : 62} strokeWidth={1}/><span>PHOTO NOT AVAILABLE</span></>}
+    {image && failed !== image.src ? <><img src={image.src} alt={image.alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(image.src)}/><span className="image-disclosure">{supplied ? "Catalog image" : "AI illustration"}</span></> : <><Package aria-label="No verified product photograph available" size={small ? 25 : 62} strokeWidth={1}/><span>PHOTO NOT AVAILABLE</span></>}
   </div>;
 }
 export function Pagination({ page, total, onPage, size = 12 }) {
@@ -53,7 +54,19 @@ export function Modal({ title, onClose, children }) {
   return <dialog ref={ref} className="modal" onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="modal-title"><header><h2 id="modal-title">{title}</h2><button aria-label="Close dialog" onClick={onClose}><X/></button></header>{children}</dialog>;
 }
 // Accessible SVG plus a text equivalent; no chart requests or third-party assets.
-export function Bars({ title, values, currency = true, color = 'blue' }) {
+export function Bars({ title, values, currency = true, color = 'blue', source = 'Demo analytics', scroll = false }) {
   const max = Math.max(1, ...values.map(row => Number(row.value)));
-  return <section className="panel chart"><div className="panel-heading"><h2>{title}</h2><Badge>Demo analytics</Badge></div><div className="bar-chart" role="img" aria-label={values.map(row => `${row.label}: ${currency ? money(row.value) : row.value}`).join('; ')}>{values.map(row => <div className="bar-column" key={row.label}><span>{currency ? money(row.value) : row.value}</span><div className={`bar ${color}`} style={{ height: `${Math.max(3, Number(row.value) / max * 145)}px` }}/><small>{row.label}</small></div>)}</div></section>;
+  return <section className="panel chart" style={scroll ? {minWidth:0} : undefined}>
+    <div className="panel-heading"><h2>{title}</h2><Badge>{source}</Badge></div>
+    <div className={scroll ? 'table-scroll' : undefined}>
+      <div className="bar-chart" role="img" style={scroll ? {minWidth:values.length * 86} : undefined}
+        aria-label={values.map(row => `${row.label}: ${currency ? money(row.value) : row.value}`).join('; ')}>
+        {values.map(row => <div className="bar-column" key={row.label}>
+          <span>{currency ? money(row.value) : row.value}</span>
+          <div className={`bar ${color}`} style={{ height: `${Math.max(3, Number(row.value) / max * 145)}px` }}/>
+          <small>{row.label}</small>
+        </div>)}
+      </div>
+    </div>
+  </section>;
 }

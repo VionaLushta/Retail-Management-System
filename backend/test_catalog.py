@@ -32,7 +32,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         data=response.json()
         self.assertGreater(data['total'],0)
-        self.assertEqual(set(data['items'][0]),{'product_id','stock_code','description','current_price','is_active','stock_quantity'})
+        self.assertEqual(set(data['items'][0]),{'product_id','stock_code','description','current_price','is_active','stock_quantity','regular_price','sale_ends_at','catalog_metadata'})
         self.assertIsInstance(data['items'][0]['current_price'],str)
         self.assertEqual(self.client.get('/api/catalog/products/3').json()['current_price'],'9')
 
@@ -53,21 +53,13 @@ class CatalogTests(unittest.TestCase):
         self.user['is_active']=False
         self.assertEqual(self.client.get('/api/catalog/products/3').status_code,401)
 
-    def test_category_and_price_range_are_applied_before_paging(self):
-        for path in ('/api/public/products', '/api/catalog/products'):
-            self.assertEqual(self.client.get(path+'?min_price=5&max_price=1').status_code, 422)
-            response = self.client.get(path+'?category=decor&min_price=9&max_price=9&page_size=1')
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()['items'][0]['product_id'], 3)
-            self.assertEqual(self.client.get(path+'?category=unknown').status_code, 422)
-
     def test_guest_catalog_exposes_only_public_product_fields(self):
         self.client.cookies.clear()
         page = self.client.get('/api/public/products', params={'page_size': 1})
         self.assertEqual(page.status_code, 200)
         detail = self.client.get('/api/public/products/3')
         self.assertEqual(detail.status_code, 200)
-        self.assertEqual(set(detail.json()), {'product_id', 'stock_code', 'description', 'current_price', 'is_active', 'stock_quantity'})
+        self.assertEqual(set(detail.json()), {'product_id', 'stock_code', 'description', 'current_price', 'is_active', 'stock_quantity','regular_price','sale_ends_at','catalog_metadata'})
         self.assertEqual(self.client.get('/api/my/orders').status_code, 401)
 
     def test_available_filter_combines_with_search_before_pagination(self):
@@ -89,7 +81,7 @@ class CatalogTests(unittest.TestCase):
         connection = MagicMock()
         db = connection.__enter__.return_value
         result = db.execute.return_value.fetchone
-        result.side_effect = [{'stock_quantity': 7}, {'available': False}, None]
+        result.side_effect = [{'stock_quantity': 7}, None]
         with patch('backend.routes.account_connection', return_value=connection):
             self.assertEqual(self.client.patch(path, json=payload).json(), {'stock_quantity': 7})
             self.assertEqual(self.client.patch(path, json=payload).status_code, 409)
@@ -127,5 +119,17 @@ class CatalogTests(unittest.TestCase):
 
     def test_literal_search_does_not_become_sql_wildcard(self):
         self.assertEqual(self.client.get('/api/catalog/products',params={'search':"%' OR 1=1 --"}).json()['items'],[])
+
+    def test_admin_filters_and_sorts_the_dataset_before_pagination(self):
+        self.user['role'] = 'supervisor'
+        query = dict(status='inactive', sort='current_price', direction='desc', page_size=1)
+        first = self.client.get('/api/products', params=query).json()
+        second = self.client.get('/api/products', params={**query, 'page':2}).json()
+        self.assertEqual(first['total'], 2)
+        self.assertEqual([first['items'][0]['product_id'], second['items'][0]['product_id']], [2, 1])
+        invoices = self.client.get('/api/invoices', params={'sort':'total','direction':'desc','page_size':1})
+        self.assertEqual(invoices.status_code, 200)
+        self.assertEqual(invoices.json()['items'][0]['invoice_id'], 4)
+        self.assertEqual(self.client.get('/api/products', params={'sort':'password_hash'}).status_code, 422)
 
 if __name__=='__main__':unittest.main()

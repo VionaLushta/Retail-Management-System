@@ -1,6 +1,5 @@
 """Checkout for authenticated customer accounts."""
 from datetime import datetime
-from contextlib import closing
 from decimal import Decimal
 from hashlib import sha256
 from typing import Annotated, Literal
@@ -11,18 +10,22 @@ from psycopg.errors import CheckViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from . import auth, neon_runtime, dhl, store_extras
-from .account_database import account_settings
+from . import auth, neon_runtime, store_extras
 from .account_database import account_connection
-from .database import DatabaseAccessError, get_connection
+from .communication import email_allowed, publish_order_event
+from .database import DatabaseAccessError
 from .order_email import send_order_confirmation, send_order_status
+from .routes import DB, STOCK_VALUE
+from .pricing import EFFECTIVE_PRICE
 from .schemas import Page
-from .search import pattern
+
+CUSTOMER = Depends(auth.require_roles('customer'))
+ORDER_COLUMNS = 'order_id,created_at,payment_method,total'
 
 def order_list_request(request: Request):
-    auth.check_origin(request)
+    auth.check_same_origin(request)
     params = request.query_params
-    allowed = {'page', 'page_size', 'search'}
+    allowed = {'page', 'page_size'}
     if request.url.path == '/api/staff/orders':
         allowed |= {'status', 'sort', 'direction'}
     if set(params) - allowed or any(len(params.getlist(key)) != 1 for key in params):
@@ -32,11 +35,11 @@ def order_list_request(request: Request):
 router = APIRouter(prefix='/api/my/orders', tags=['orders'])
 DeliveryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 RecipientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-Courier = Literal['dhl', 'posta_ks', 'eds', 'albanian_courier']
+Courier = Literal['lumi', 'mali', 'ylli', 'dhl', 'posta_ks', 'eds', 'albanian_courier']
 OrderStatus = Literal['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled']
 OrderID = Annotated[int, Path(ge=1, le=9223372036854775807)]
 staff_router = APIRouter(prefix='/api/staff/orders', tags=['orders'],
-                         dependencies=[Depends(auth.require_roles('super_admin'))])
+                         dependencies=[Depends(auth.check_same_origin), Depends(auth.require_roles('super_admin'))])
 TRANSITIONS = {
     'pending': {'confirmed', 'cancelled'},
     'confirmed': {'processing', 'cancelled'},
@@ -81,6 +84,9 @@ class CheckoutRequest(BaseModel):
     delivery: DeliveryDetails | None = None
     location: DeliveryLocation | None = None
 
+    currency: Literal['EUR'] | None = None
+    expected_delivery_fee: Decimal | None = Field(default=None,ge=0,max_digits=12,decimal_places=2)
+
     @model_validator(mode='after')
     def unique_products(self):
         if len({item.product_id for item in self.items}) != len(self.items):
@@ -94,16 +100,16 @@ class OrderReceipt(BaseModel):
     payment_method: Literal['cash', 'card']
     total: Decimal
     courier: Courier | None = None
+    currency: Literal['GBP','EUR'] | None = None
 
 
 class OrderSummary(BaseModel):
-    tracking_id: str | None = None
-    carrier_managed: bool = False
     order_id: str
     user_id: str
     total: Decimal
     status: OrderStatus
     created_at: datetime
+    currency: Literal['GBP','EUR'] = 'GBP'
 
     @model_validator(mode='before')
     @classmethod
@@ -118,9 +124,7 @@ class PurchasedItem(OrderItem):
 
 
 class OrderDetail(OrderSummary):
-    can_dispatch: bool = False
-    invoice_id: int | None = None
-    payment_status: str | None = None
+    tracking_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     payment_method: Literal['cash', 'card']
     address: str | None
     city: str | None
@@ -140,29 +144,23 @@ class StatusChange(BaseModel):
     status: OrderStatus
 
 
-SUMMARY_COLUMNS = ("order_id, user_id, total, status, created_at, tracking_id, "
-                   "dispatch_state IS NOT NULL AS carrier_managed")
-DETAIL_COLUMNS = SUMMARY_COLUMNS + (
-    ", payment_method, address, city, postal_code, country, phone, items, "
-    "recipient_first_name, recipient_last_name, "
-    "CASE WHEN courier IN ('lumi','mali','ylli') THEN NULL ELSE courier END AS courier, "
-    "delivery_latitude, delivery_longitude")
+SUMMARY_COLUMNS = 'order_id, user_id, total, status, created_at'
+DETAIL_COLUMNS = SUMMARY_COLUMNS + (', payment_method, address, city, postal_code, country, phone, '
+                                    'items, recipient_first_name, recipient_last_name, courier, '
+                                    'delivery_latitude, delivery_longitude')
 
 
-
-def order_columns(db, columns):
-    if getattr(db, 'dispatch_ready', True) is False:
-        return columns.replace(SUMMARY_COLUMNS,
-            'order_id, user_id, total, status, created_at, NULL AS tracking_id, false AS carrier_managed')
-    return columns
+def kosovo_columns(db):
+    return db.execute("""SELECT EXISTS(SELECT 1 FROM pg_attribute
+        WHERE attrelid='public.customer_orders'::regclass AND attname='currency' AND NOT attisdropped)
+        AS present""").fetchone()['present']
 
 
-def require_dispatch_schema(db):
-    if getattr(db, 'dispatch_ready', True) is False:
-        raise HTTPException(503, 'Courier selection is temporarily unavailable. Please try again later.')
+def order_currency_columns(db):
+    return ', currency' if kosovo_columns(db) else ''
 
 
-def order_history(page, page_size, user_id=None, *, status=None, sort='order_id', direction='desc', search=None):
+def order_history(page, page_size, user_id=None, *, status=None, sort='order_id', direction='desc'):
     conditions, params = [], []
     if user_id is not None:
         conditions.append('user_id=%s')
@@ -170,17 +168,13 @@ def order_history(page, page_size, user_id=None, *, status=None, sort='order_id'
     if status is not None:
         conditions.append('status=%s')
         params.append(status)
-    if search and search.strip():
-        fields = ['order_id', 'status'] if user_id is not None else ['order_id', 'status', 'user_id']
-        conditions.append('(' + ' OR '.join(f"CAST({field} AS text) ILIKE %s ESCAPE '!'" for field in fields) + ')')
-        params.extend([pattern(search)] * len(fields))
     where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
     order_by = {
         'order_id': 'order_id', 'created_at': 'created_at', 'total': 'total', 'status': 'status',
     }[sort] + {'asc': ' ASC', 'desc': ' DESC'}[direction]
     with account_connection() as db:
         total = db.execute('SELECT count(*) AS total FROM public.customer_orders' + where, params).fetchone()['total']
-        rows = db.execute('SELECT ' + order_columns(db, SUMMARY_COLUMNS) + ' FROM public.customer_orders' + where +
+        rows = db.execute('SELECT ' + SUMMARY_COLUMNS + order_currency_columns(db) + ' FROM public.customer_orders' + where +
                           f' ORDER BY {order_by}, order_id DESC LIMIT %s OFFSET %s',
                           (*params, page_size, (page - 1) * page_size)).fetchall()
     return dict(items=rows, total=total, page=page, page_size=page_size)
@@ -188,21 +182,8 @@ def order_history(page, page_size, user_id=None, *, status=None, sort='order_id'
 
 @router.get('', response_model=Page[OrderSummary], dependencies=[Depends(order_list_request)])
 def my_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100),
-              search: str | None = Query(None, max_length=200),
               customer=Depends(auth.require_roles('customer'))):
-    return order_history(page, page_size, customer['user_id'], search=search)
-
-
-@router.post('/{order_id}/cancel', response_model=OrderSummary, dependencies=[Depends(auth.same_origin)])
-def cancel_order(order_id: OrderID, tasks: BackgroundTasks, customer=Depends(auth.require_roles('customer'))):
-    with account_connection() as db:
-        row = db.execute("UPDATE public.customer_orders SET status='cancelled' "
-                         "WHERE order_id=%s AND user_id=%s AND status='pending' RETURNING " + order_columns(db, SUMMARY_COLUMNS),
-                         (order_id, customer['user_id'])).fetchone()
-        if not row:
-            raise HTTPException(409, 'Only your pending orders can be cancelled.')
-    tasks.add_task(send_order_status, customer['email'], order_id, 'cancelled')
-    return row
+    return order_history(page, page_size, customer['user_id'])
 
 
 @router.get('/{order_id}', response_model=OrderDetail, dependencies=[Depends(auth.same_origin)])
@@ -213,80 +194,126 @@ def my_order(order_id: OrderID, customer=Depends(auth.require_roles('customer'))
 def read_order(order_id, *, user_id=None):
     owner_filter, params = (' AND user_id=%s', (user_id,)) if user_id is not None else ('', ())
     with account_connection() as db:
-        row = db.execute('SELECT ' + order_columns(db, DETAIL_COLUMNS) +
+        tracking = ', tracking_id' if getattr(db, 'dispatch_ready', False) is True else ''
+        row = db.execute('SELECT ' + DETAIL_COLUMNS + tracking + order_currency_columns(db) +
                          ' FROM public.customer_orders WHERE order_id=%s' + owner_filter,
                          (order_id, *params)).fetchone()
     if row is None:
         raise HTTPException(404, 'Order not found.')
-    with closing(get_connection()) as reader:
-        linked = next(reader).execute("""SELECT invoice_id,to_jsonb(invoices)->>'payment_status' AS payment_status
-            FROM public.invoices WHERE invoice_no=%s AND to_jsonb(invoices)->>'order_id'=%s""",
-            (f'WEB-{order_id}', str(order_id))).fetchone()
-        if linked:
-            row.update(linked)
     return row
 
 
 @staff_router.get('', response_model=Page[OrderSummary], dependencies=[Depends(order_list_request)])
 def staff_orders(page: int = Query(1, ge=1, le=1000000), page_size: int = Query(12, ge=1, le=100),
-                 search: str | None = Query(None, max_length=200),
                  status: OrderStatus | None = None,
                  sort: Literal['order_id', 'created_at', 'total', 'status'] = 'order_id',
                  direction: Literal['asc', 'desc'] = 'desc'):
-    return order_history(page, page_size, status=status, sort=sort, direction=direction, search=search)
+    return order_history(page, page_size, status=status, sort=sort, direction=direction)
 
 
 @staff_router.get('/{order_id}', response_model=OrderDetail, dependencies=[Depends(auth.same_origin)])
 def staff_order(order_id: OrderID):
-    row = read_order(order_id)
-    if row.get('courier') == 'dhl' and row['status'] == 'processing' and not row.get('carrier_managed'):
-        row['can_dispatch'] = dhl.enabled(account_settings(), row['payment_method'])
-    return row
-
-
-@staff_router.post('/{order_id}/dispatch', dependencies=[Depends(auth.same_origin)])
-def dispatch(order_id: OrderID, parcel: dhl.Parcel):
-    settings = account_settings()
-    if not dhl.enabled(settings):
-        raise HTTPException(409, 'DHL production shipping is disabled.')
-    with account_connection() as db:
-        require_dispatch_schema(db)
-        row = db.execute("""SELECT order_id,country,address,city,postal_code,phone,
-            recipient_first_name,recipient_last_name,payment_method,total
-            FROM public.customer_orders WHERE order_id=%s AND courier='dhl'
-            AND status='processing' AND dispatch_state IS NULL FOR UPDATE""", (order_id,)).fetchone()
-        if not row:
-            raise HTTPException(409, 'Order unavailable for dispatch.')
-        if not dhl.enabled(settings, row['payment_method']):
-            raise HTTPException(409, 'DHL payment method is not configured.')
-        try:
-            dhl.shipment(row, parcel, settings)
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise HTTPException(422, 'Check Kosovo address, future shipping time and DHL payment settings.') from None
-        state = {'phase': 'queued', 'parcel': parcel.model_dump(mode='json')}
-        db.execute('UPDATE public.customer_orders SET dispatch_state=%s WHERE order_id=%s',
-                   (Jsonb(state), order_id))
-    return {'queued': True}
+    return read_order(order_id)
 
 
 @staff_router.patch('/{order_id}/status', response_model=OrderSummary, dependencies=[Depends(auth.same_origin)])
 def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTasks):
     with account_connection() as db:
-        row = db.execute('SELECT ' + order_columns(db, SUMMARY_COLUMNS) +
+        columns = SUMMARY_COLUMNS + order_currency_columns(db)
+        row = db.execute('SELECT ' + columns +
                          ' FROM public.customer_orders WHERE order_id=%s FOR UPDATE', (order_id,)).fetchone()
         if row is None:
             raise HTTPException(404, 'Order not found.')
+        if (getattr(db, 'dispatch_ready', False) is True and db.execute(
+                'SELECT dispatch_state IS NOT NULL AS managed FROM public.customer_orders WHERE order_id=%s',
+                (order_id,)).fetchone()['managed']):
+            raise HTTPException(409, 'This order is managed by a carrier.')
         if row['status'] == payload.status:
             return row
-        if row.get('carrier_managed'):
-            raise HTTPException(409, 'Shipment managed by DHL.')
         if payload.status not in TRANSITIONS[row['status']]:
             raise HTTPException(409, 'Order status cannot transition to this value.')
         updated = db.execute('UPDATE public.customer_orders SET status=%s WHERE order_id=%s RETURNING ' +
-                             order_columns(db, SUMMARY_COLUMNS), (payload.status, order_id)).fetchone()
-        recipient = db.execute('SELECT email FROM public.users WHERE user_id=%s', (row['user_id'],)).fetchone()
-    tasks.add_task(send_order_status, recipient['email'], order_id, payload.status)
+                             columns, (payload.status, order_id)).fetchone()
+        publish_order_event(db, order_id, payload.status)
+        recipient = db.execute('SELECT email,to_jsonb(users)->\'notification_preferences\' AS notification_preferences FROM public.users WHERE user_id=%s', (row['user_id'],)).fetchone()
+    if email_allowed(recipient, 'delivery' if payload.status in ('shipped','delivered') else 'order'):
+        tasks.add_task(send_order_status, recipient['email'], order_id, payload.status)
     return updated
+
+
+class HistoricalOrderItem(BaseModel):
+    stock_code: str
+    description: str | None
+    quantity: int
+    unit_price: Decimal
+
+
+class RecoveredOrder(BaseModel):
+    order_id: str
+    created_at: datetime
+    currency: Literal['GBP','EUR'] = 'GBP'
+    payment_method: Literal['cash', 'card']
+    total: Decimal
+    status: Literal['recorded'] = 'recorded'
+    items: list[HistoricalOrderItem]
+
+
+class QuoteRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    items: list[OrderItem] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode='after')
+    def unique_products(self):
+        if len({item.product_id for item in self.items}) != len(self.items):
+            raise ValueError('Each product must appear only once.')
+        return self
+
+
+class QuoteItem(BaseModel):
+    product_id: int
+    available: bool
+    unit_price: Decimal | None
+
+
+@router.get('/requests/{request_id}', response_model=RecoveredOrder)
+def order_by_request(request_id: UUID, db: DB, customer=CUSTOMER):
+    row = db.execute('SELECT ' + ORDER_COLUMNS + order_currency_columns(db) + ', items FROM public.customer_orders'
+                     ' WHERE user_id=%s AND request_id=%s', (customer['user_id'], request_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, 'Order not found.')
+    return {**row, 'order_id': str(row['order_id'])}
+
+
+def available_products(db, items, *, include_stock=False):
+    stock = f', {STOCK_VALUE} AS stock_quantity' if include_stock else ''
+    source = 'public.products'
+    if not include_stock and neon_runtime.required():
+        # Whole-row JSON requires every column. Project just the readable pricing fields.
+        optional = ('catalog_metadata','promotion_kind','promotion_value',
+                    'promotion_starts_at','promotion_ends_at','inventory_discontinued')
+        readable = {row['attname'] for row in db.execute("""
+            SELECT attname FROM pg_attribute WHERE attrelid='public.products'::regclass
+            AND attname=ANY(%s) AND NOT attisdropped
+            AND has_column_privilege(current_user,attrelid,attnum,'SELECT')
+        """, (list(optional),)).fetchall()}
+        fields = ', '.join(('product_id','stock_code','description','unit_price','is_active',
+                            *(name for name in optional if name in readable)))
+        source = f"(SELECT {fields} FROM public.products) AS products"
+    return db.execute(f'''SELECT product_id, stock_code, description, ({EFFECTIVE_PRICE}) AS unit_price{stock}
+        FROM {source} WHERE product_id=ANY(%s) AND is_active AND unit_price>0 AND stock_code NOT IN ('D', 'POST')
+        AND NOT coalesce((to_jsonb(products)->>'inventory_discontinued')::boolean,false)''',
+        ([item.product_id for item in items],)).fetchall()
+
+@router.post('/quote', response_model=list[QuoteItem], dependencies=[Depends(auth.same_origin), CUSTOMER])
+def order_quote(payload: QuoteRequest, db: DB, customer=CUSTOMER):
+    quantities = {item.product_id: item.quantity for item in payload.items}
+    prices = {
+        row['product_id']: row['unit_price']
+        for row in available_products(db, payload.items, include_stock=True)
+        if row.get('stock_quantity') is None or row['stock_quantity'] >= quantities[row['product_id']]
+    }
+    return [dict(product_id=item.product_id, available=item.product_id in prices,
+                 unit_price=prices.get(item.product_id)) for item in payload.items]
 
 
 def find_order(db, user_id, request_id):
@@ -300,24 +327,30 @@ def save_order(db, user_id, payload):
     order = find_order(db, user_id, payload.request_id)
     new_items = None
     if not order:
-        products = db.execute('''SELECT product_id, stock_code, description, unit_price
-            FROM public.products WHERE product_id=ANY(%s) AND is_active AND unit_price>0
-                AND stock_code NOT IN ('D', 'POST')''',
-            ([item.product_id for item in payload.items],)).fetchall()
+        if payload.currency=='EUR':
+            from .eur_checkout import quote, normalize_delivery
+            address_details = normalize_delivery(payload)
+            products, fee = quote(db,payload.items,lock=True)
+            if payload.expected_delivery_fee != fee:
+                raise HTTPException(409,'EUR delivery fee changed.')
+        else:
+            products = available_products(db, payload.items)
+            fee = Decimal('0.00')
         by_id = {product['product_id']: product for product in products}
         items = []
-        total = Decimal('0.00')
+        total = fee
         factor = store_extras.discount_factor(payload.discount)
         for item in payload.items:
             product = by_id.get(item.product_id)
             if not product or product['unit_price'] != item.unit_price:
                 raise HTTPException(409, 'Product availability or price changed.')
-            price = store_extras.discounted_price(product['unit_price'], factor)
-            total += price * item.quantity
-            line = {**product, 'unit_price': str(price), 'quantity': item.quantity}
+            price = product['unit_price']
             if payload.discount:
-                line['discount'] = payload.discount.model_dump()
-            items.append(line)
+                price = store_extras.discounted_price(price, factor)
+                product = {**product, 'unit_price': price, 'discount': payload.discount.model_dump()}
+            total += price * item.quantity
+            items.append({key: str(value) if isinstance(value,Decimal) else value for key,value in product.items()}
+                         | {'quantity':item.quantity})
         values = (user_id, payload.request_id, request_hash, payload.address, payload.city,
                   payload.postal_code, payload.country, payload.phone, payload.payment_method,
                   Jsonb(items), total)
@@ -325,12 +358,18 @@ def save_order(db, user_id, payload):
         extra_columns = ', recipient_first_name, recipient_last_name, courier' if delivery else ''
         extra_values = ', %s, %s, %s' if delivery else ''
         if delivery:
-            require_dispatch_schema(db)
+            if (delivery.courier not in ('lumi', 'mali', 'ylli')
+                    and getattr(db, 'dispatch_ready', False) is not True):
+                raise HTTPException(409, 'Carrier selection is unavailable.')
             values += (delivery.first_name, delivery.last_name, delivery.courier)
         if payload.location:
             extra_columns += ', delivery_latitude, delivery_longitude'
             extra_values += ', %s, %s'
             values += (payload.location.latitude, payload.location.longitude)
+        if payload.currency=='EUR':
+            extra_columns += ', currency, delivery_address_details, delivery_fee'
+            extra_values += ', %s, %s, %s'
+            values += ('EUR',Jsonb(address_details),fee)
         order = db.execute(f'''INSERT INTO public.customer_orders
             (user_id, request_id, request_hash, address, city, postal_code, country, phone,
              payment_method, items, total{extra_columns})
@@ -344,23 +383,52 @@ def save_order(db, user_id, payload):
     if order['request_hash'] != request_hash:
         raise HTTPException(409, 'Checkout reference was already used.')
     receipt = OrderReceipt(order_id=str(order['order_id']), customer_id=str(user_id),
-                           payment_method=order['payment_method'], total=order['total'],
+                           payment_method=order['payment_method'], total=order['total'], currency=payload.currency,
                            courier=payload.delivery.courier if payload.delivery else None)
     return receipt, new_items
 
 
 @router.post('', response_model=OrderReceipt, response_model_exclude_none=True, status_code=201,
              dependencies=[Depends(auth.same_origin)])
-def place_order(payload: CheckoutRequest, tasks: BackgroundTasks, customer=Depends(auth.require_roles('customer'))):
+def place_order(payload: CheckoutRequest, tasks: BackgroundTasks, customer=CUSTOMER):
     if not neon_runtime.required():
         raise DatabaseAccessError('Checkout requires the protected Neon profile.')
     try:
         with account_connection() as db:
+            db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+                       (f"retail-order:{customer['user_id']}:{payload.request_id}",))
             receipt, new_items = save_order(db, customer['user_id'], payload)
+            if new_items is not None:
+                publish_order_event(db, int(receipt.order_id), 'placed')
+                recipient=db.execute("SELECT to_jsonb(users)->'notification_preferences' AS notification_preferences FROM public.users WHERE user_id=%s",
+                                     (customer['user_id'],)).fetchone()
     except CheckViolation as exc:
         if exc.diag.constraint_name == 'customer_orders_stock_available':
             raise HTTPException(409, 'Product availability or stock changed.') from exc
         raise
-    if new_items is not None:
-        tasks.add_task(send_order_confirmation, customer, receipt, payload, new_items)
+    if new_items is not None and email_allowed(recipient, 'order'):
+        tasks.add_task(send_order_confirmation, {'email': customer['email']}, receipt, new_items)
     return receipt
+
+class RecordReturn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    request_id: UUID
+    product_id: Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]
+    quantity: Annotated[int, Field(strict=True, gt=0, le=2147483647)]
+    restock: Annotated[bool, Field(strict=True)]
+
+
+@staff_router.post('/{order_id}/returns', dependencies=[Depends(auth.same_origin)])
+def record_return(order_id: OrderID, payload: RecordReturn, actor=Depends(auth.get_current_user)):
+    from psycopg.errors import UndefinedFunction
+
+    try:
+        with account_connection() as db:
+            return db.execute("""SELECT public.record_order_return(%s,%s,%s,%s,%s,%s)
+                                 AS received_at""",
+                              (order_id,payload.request_id,payload.product_id,payload.quantity,
+                               payload.restock,actor['user_id'])).fetchone()
+    except CheckViolation as exc:
+        raise HTTPException(409, 'Return exceeds delivered units, or the request conflicts.') from exc
+    except UndefinedFunction as exc:
+        raise HTTPException(503, 'Return recording is unavailable in this database profile.') from exc

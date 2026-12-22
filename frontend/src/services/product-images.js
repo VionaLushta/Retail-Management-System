@@ -2,7 +2,7 @@ import descriptions from './product-image-descriptions.json';
 
 const normalize = value => String(value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
 function illustratedName(product) {
-  const code = String(product?.stock_code ?? '');
+  const code = String(product?.stock_code ?? '').replace(/^84031a$/, '84031A');
   const description = normalize(product?.description);
   if (!Object.hasOwn(descriptions, code) || !description) return null;
   const [illustratedDescription] = descriptions[code];
@@ -17,7 +17,7 @@ export function productName(product) {
 export function imageFor(product) {
   const illustratedDescription = illustratedName(product);
   if (!illustratedDescription) return null;
-  const code = product.stock_code;
+  const code = String(product.stock_code).replace(/^84031a$/, '84031A');
   return { src: `/images/products/${code}.png`, alt: `AI-generated illustration of ${illustratedDescription}. Not a verified original product photograph.` };
 }
 export const provenance = {

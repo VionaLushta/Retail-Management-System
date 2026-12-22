@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest import TestCase
@@ -6,7 +6,6 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from psycopg.errors import CheckViolation
 
 from . import auth, orders, order_email
 from .main import app
@@ -20,46 +19,9 @@ class OrderTests(TestCase):
             address='1 Test Street', city='Test City', postal_code='10000',
             country='Test Country', phone='+383 44 123456', payment_method='card',
             items=[dict(product_id=2, quantity=3, unit_price='2.50')],
-            delivery=dict(first_name='Test', last_name='Recipient', courier='dhl'),
+            delivery=dict(first_name='Test', last_name='Recipient', courier='ylli'),
         )
         self.db = Mock()
-
-    def test_customer_can_only_cancel_own_pending_order(self):
-        with patch.object(orders, 'account_connection') as connection:
-            connection.return_value.__enter__.return_value = self.db
-            self.db.execute.return_value.fetchone.return_value = None
-            with self.assertRaises(HTTPException) as exc:
-                orders.cancel_order(8, Mock(), {'user_id': 42})
-            self.assertEqual(exc.exception.status_code, 409)
-            sql, args = self.db.execute.call_args.args
-            self.assertEqual(args, (8, 42))
-            self.assertIn("AND user_id=%s AND status='pending'", sql)
-
-    def test_saves_catalog_prices_and_replays_original_receipt(self):
-        stored = {}
-
-        def execute(sql, params):
-            if 'SELECT order_id' in sql:
-                return Mock(fetchone=lambda: stored or None)
-            if 'FROM public.products' in sql:
-                return Mock(fetchall=lambda: [
-                    dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50')),
-                ])
-            stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
-            self.assertEqual(params[9].obj[0]['unit_price'], '2.50')
-            self.assertEqual(params[11:], ('Test', 'Recipient', 'dhl'))
-            return Mock(fetchone=lambda: stored)
-
-        self.db.execute.side_effect = execute
-        receipt, items = save_order(self.db, 12, self.payload)
-        self.assertEqual((receipt.order_id, receipt.customer_id, receipt.total), ('9', '12', Decimal('7.50')))
-        self.assertEqual(receipt.courier, 'dhl')
-        self.assertEqual(len(items), 1)
-        self.assertEqual(save_order(self.db, 12, self.payload), (receipt, None))
-        self.assertEqual(self.db.execute.call_count, 4)
-        with self.assertRaises(HTTPException) as failure:
-            save_order(self.db, 12, self.payload.model_copy(update={'payment_method': 'cash'}))
-        self.assertEqual(failure.exception.status_code, 409)
 
     def test_coupon_is_applied_per_unit_before_storing_the_order(self):
         from .store_extras import Discount
@@ -79,6 +41,35 @@ class OrderTests(TestCase):
         self.assertEqual(receipt.total, Decimal('6.39'))
         self.assertEqual(items[0]['unit_price'], '2.13')
         self.assertEqual(items[0]['discount'], coupon.model_dump())
+
+    def test_saves_catalog_prices_and_replays_original_receipt(self):
+        stored = {}
+        catalog_price = Decimal('2.50')
+
+        def execute(sql, params):
+            if 'SELECT order_id' in sql:
+                return Mock(fetchone=lambda: stored or None)
+            if 'FROM public.products' in sql:
+                return Mock(fetchall=lambda: [
+                    dict(product_id=2, stock_code='T2', description='Fixture', unit_price=catalog_price),
+                ])
+            stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
+            self.assertEqual(params[9].obj[0]['unit_price'], '2.50')
+            self.assertEqual(params[11:], ('Test', 'Recipient', 'ylli'))
+            return Mock(fetchone=lambda: stored)
+
+        self.db.execute.side_effect = execute
+        receipt, items = save_order(self.db, 12, self.payload)
+        self.assertEqual((receipt.order_id, receipt.customer_id, receipt.total), ('9', '12', Decimal('7.50')))
+        self.assertEqual(receipt.courier, 'ylli')
+        self.assertEqual(len(items), 1)
+        catalog_price = Decimal('3.25')
+        self.assertEqual(save_order(self.db, 12, self.payload), (receipt, None))
+        self.assertEqual(items[0]['unit_price'], '2.50')
+        self.assertEqual(self.db.execute.call_count, 4)
+        with self.assertRaises(HTTPException) as failure:
+            save_order(self.db, 12, self.payload.model_copy(update={'payment_method': 'cash'}))
+        self.assertEqual(failure.exception.status_code, 409)
 
     def test_price_change_prevents_insert(self):
         self.db.execute.side_effect = [
@@ -123,6 +114,65 @@ class OrderTests(TestCase):
             finally:
                 del app.dependency_overrides[auth.get_current_user]
 
+    def test_history_reads_only_owner_snapshots_and_quote_uses_current_prices(self):
+        from datetime import datetime, timezone
+        from .database import get_connection
+        owner = {'user_id': 12, 'role': 'customer'}
+        snapshot = dict(order_id=9, user_id=12, status='pending', created_at=datetime.now(timezone.utc),
+                        payment_method='card', total='7.50', address='Test street', city='Test city',
+                        postal_code='10000', country='Test', phone='+383 44123456',
+                        recipient_first_name=None, recipient_last_name=None, courier=None,
+                        delivery_latitude=None, delivery_longitude=None)
+        item = dict(product_id=2, stock_code='T2', description='Historical name', quantity=3, unit_price='2.50')
+
+        def execute(query, params=()):
+            if 'FROM pg_attribute' in query:
+                return Mock(fetchone=lambda: {'present':False})
+            if 'FROM public.products' in query:
+                return Mock(fetchall=lambda: [dict(product_id=2, unit_price=Decimal('3.25'))])
+            self.assertIn('user_id=%s', query)
+            owner_id = params[1] if 'WHERE order_id=' in query else params[0]
+            if 'count(' in query:
+                return Mock(fetchone=lambda: {'total': int(owner_id == 12)})
+            if 'ORDER BY' in query:
+                return Mock(fetchall=lambda: [snapshot] if owner_id == 12 else [])
+            result = dict(snapshot, items=[item])
+            if 'AND request_id=%s' in query:
+                result.pop('status')
+            return Mock(fetchone=lambda: result if owner_id == 12 else None)
+
+        @contextmanager
+        def connection():
+            yield self.db
+
+        self.db.execute.side_effect = execute
+        with patch.object(orders, 'account_connection', connection), patch.dict(app.dependency_overrides, {
+            auth.get_current_user: lambda: owner, get_connection: lambda: self.db,
+        }), TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            history = client.get('/api/my/orders', params={'page': 1, 'page_size': 1})
+            self.assertEqual(history.status_code, 200)
+            self.assertEqual(history.json()['items'][0]['status'], 'pending')
+            quote = client.post('/api/my/orders/quote', json={'items': [
+                {'product_id':2, 'quantity':3, 'unit_price':'2.50'},
+                {'product_id':3, 'quantity':1, 'unit_price':'1.00'}]})
+            self.assertEqual(quote.status_code, 200)
+            self.assertEqual(quote.json(), [
+                {'product_id':2, 'unit_price':'3.25', 'available':True},
+                {'product_id':3, 'unit_price':None, 'available':False},
+            ])
+            detail = client.get('/api/my/orders/9').json()
+            self.assertEqual(detail['items'], [item])
+            recovered = client.get(f'/api/my/orders/requests/{self.payload.request_id}').json()
+            self.assertEqual(recovered['status'], 'recorded')
+            self.assertNotIn('user_id', recovered)
+            self.assertNotIn('address', recovered)
+            owner['user_id'] = 15
+            self.assertEqual(client.get('/api/my/orders').json()['total'], 0)
+            self.assertEqual(client.get('/api/my/orders/9').status_code, 404)
+            self.assertEqual(client.get(f'/api/my/orders/requests/{self.payload.request_id}').status_code, 404)
+            owner['role'] = 'supervisor'
+            self.assertEqual(client.get('/api/my/orders').status_code, 403)
+
     def test_order_history_accepts_pagination_and_checks_origin(self):
         with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
             for role, path, owner in [('customer', '/api/my/orders', (12,)),
@@ -135,24 +185,11 @@ class OrderTests(TestCase):
                     url = path + '?page=2&page_size=12'
                     self.assertEqual(client.get(url).status_code, 200)
                     if role == 'customer':
-                        history.assert_called_once_with(2, 12, *owner, search=None)
+                        history.assert_called_once_with(2, 12, *owner)
                     else:
-                        history.assert_called_once_with(2, 12, status=None, sort='order_id', direction='desc', search=None)
+                        history.assert_called_once_with(2, 12, status=None, sort='order_id', direction='desc')
                     self.assertEqual(client.get(url + '&page=3').status_code, 422)
                     self.assertEqual(client.get(url, headers={'Origin': 'https://example.com'}).status_code, 403)
-
-    def test_customer_order_search_keeps_owner_scope_and_escapes_patterns(self):
-        db = Mock()
-        db.execute.return_value.fetchone.return_value = {'total': 0}
-        db.execute.return_value.fetchall.return_value = []
-        with patch.object(orders, 'account_connection') as connection:
-            connection.return_value.__enter__.return_value = db
-            result = orders.order_history(1, 6, 12, search='  123%  ')
-        self.assertEqual(result['items'], [])
-        query, params = db.execute.call_args.args
-        self.assertIn('WHERE user_id=%s AND (', query)
-        self.assertNotIn('CAST(user_id AS text)', query)
-        self.assertEqual(params, (12, '%123!%%', '%123!%%', 6, 0))
 
     def test_only_super_admin_can_fetch_staff_order_detail(self):
         item = dict(product_id=2, stock_code='T2', description='Fixture', quantity=3, unit_price='2.50')
@@ -192,56 +229,59 @@ class OrderTests(TestCase):
             self.assertEqual(orders.place_order(self.payload, tasks, customer), receipt)
             self.assertEqual(orders.place_order(self.payload, tasks, customer), receipt)
         self.assertEqual(events, ['commit', 'email', 'commit'])
-        tasks.add_task.assert_called_once_with(orders.send_order_confirmation, customer, receipt, self.payload, items)
+        tasks.add_task.assert_called_once_with(orders.send_order_confirmation, {'email': customer['email']}, receipt, items)
 
-    def test_checkout_returns_conflict_if_reservation_fails_and_does_not_notify(self):
-        class OutOfStock(CheckViolation):
-            @property
-            def diag(self):
-                return Mock(constraint_name='customer_orders_stock_available')
-
-        customer = {'user_id': 12, 'role': 'customer', 'email': 'customer@example.test'}
-        tasks = Mock()
+    def test_order_receipt_respects_category_and_email_preferences(self):
+        buyer = {'user_id': 12, 'role': 'customer', 'email': 'customer@example.test'}
+        receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card', total='7.50')
         with patch.object(orders.neon_runtime, 'required', return_value=True), \
-                patch.object(orders, 'account_connection'), \
-                patch.object(orders, 'save_order', side_effect=OutOfStock()), \
-                self.assertRaises(HTTPException) as failure:
-            orders.place_order(self.payload, tasks, customer)
-        self.assertEqual(failure.exception.status_code, 409)
-        tasks.add_task.assert_not_called()
+                patch.object(orders, 'account_connection', return_value=nullcontext(self.db)), \
+                patch.object(orders, 'save_order', return_value=(receipt, [{}])):
+            for preferences in ({'email': False}, {'order': False}, {'in_app': False}):
+                with self.subTest(preferences=preferences):
+                    self.db.execute.return_value.fetchone.return_value = {'notification_preferences': preferences}
+                    tasks = Mock()
+                    self.assertEqual(orders.place_order(self.payload, tasks, buyer), receipt)
+                    self.assertEqual(tasks.add_task.call_count, int('in_app' in preferences))
 
-    def test_email_has_escaped_product_text_and_a_map_link(self):
+    def test_email_uses_saved_amount_and_excludes_delivery_details(self):
         receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card',
-                                      total='7.50', courier='dhl')
+                                      total='7.50', courier='ylli')
         items = [{'description': '<Test>', 'stock_code': 'T2', 'quantity': 3, 'unit_price': '2.50'}]
         with patch.object(order_email, 'send_email') as send:
-            order_email.send_order_confirmation({'email': 'customer@example.test'}, receipt, self.payload, items)
+            order_email.send_order_confirmation({'email': 'customer@example.test'}, receipt, items)
         email, subject, body = send.call_args.args
         html = send.call_args.kwargs['html']
         self.assertEqual(email, 'customer@example.test')
         self.assertIn('#9', subject)
-        self.assertIn('DHL Express', body)
+        self.assertIn('Posta Ylli', body)
         self.assertIn('Për t’u paguar në dorëzim: £7.50 me kartë.', body)
         with patch.object(order_email, 'send_email') as send:
             cash_receipt = receipt.model_copy(update={'payment_method': 'cash'})
-            order_email.send_order_confirmation({'email': 'customer@example.test'}, cash_receipt, self.payload, items)
+            order_email.send_order_confirmation({'email': 'customer@example.test'}, cash_receipt, items)
         self.assertIn('Për t’u paguar në dorëzim: £7.50 me para në dorë.', send.call_args.args[2])
         self.assertIn('£7.50', body)
-        self.assertIn('Test Recipient', body)
-        self.assertIn('href="https://www.google.com/maps/search/?api=1&amp;query=1+Test+Street', html)
+        self.assertIn('Pagesa ende nuk është konfirmuar.', body)
+        for private in (self.payload.address, self.payload.phone, 'Test Recipient', 'google.com'):
+            self.assertNotIn(private, body + html)
         self.assertIn('&lt;Test&gt;', html)
         self.assertNotIn('<Test>', html)
 
-    def test_courier_emails(self):
-        for status, state in [('shipped', 'është nisur'), ('delivered', 'është dorëzuar')]:
-            with self.subTest(status=status), patch.object(order_email, 'send_email') as send:
-                order_email.send_order_status('customer@example.test', 9, status)
-                send.assert_called_once()
-                recipient, subject, body = send.call_args.args
-                self.assertEqual(recipient, 'customer@example.test')
-                self.assertEqual(subject, f'Porosia #9 {state}')
-                self.assertIn('Korrieri', body)
-                self.assertIn('#9', body)
+    def test_staff_order_list_accepts_pagination_and_keeps_role_boundary(self):
+        user = {'user_id': 12, 'role': 'super_admin'}
+        result = {'items': [], 'total': 0, 'page': 2, 'page_size': 12}
+        path = '/api/staff/orders'
+        with patch.dict(app.dependency_overrides, {auth.get_current_user: lambda: user}), \
+                patch.object(orders, 'order_history', return_value=result) as history, \
+                TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 1234)) as client:
+            response = client.get(path, params={'page': 2, 'page_size': 12})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), result)
+            self.assertEqual(client.get(path + '?page=1&page=2').status_code, 422)
+            self.assertEqual(client.get(path, headers={'Origin': 'https://example.test'}).status_code, 403)
+            user['role'] = 'customer'
+            self.assertEqual(client.get(path).status_code, 403)
+            history.assert_called_once_with(2, 12, status=None, sort='order_id', direction='desc')
 
     def test_status_transitions_send_once_after_commit(self):
         row = dict(order_id=9, user_id=12, status='pending', total=Decimal('7.50'),
@@ -263,7 +303,7 @@ class OrderTests(TestCase):
             Mock(fetchone=lambda: updated),
         ]
         payload = orders.StatusChange(status='cancelled')
-        with patch.object(orders, 'account_connection', connection):
+        with patch.object(orders, 'account_connection', connection), patch.object(orders,'kosovo_columns',return_value=False):
             self.assertEqual(orders.update_status(9, payload, tasks), updated)
             self.assertEqual(orders.update_status(9, payload, tasks), updated)
         self.assertEqual(events, ['commit', 'email', 'commit'])

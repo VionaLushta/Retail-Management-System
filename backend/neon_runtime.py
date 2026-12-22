@@ -18,6 +18,9 @@ ENDPOINT_SHA256 = '991f7dff6ee17f8e5723d1ec0fc088770fe41a32eb7f791b80bfbfb0f9f14
 CA_SHA256 = '22b557a27055b33606b6559f37703928d3e4ad79f110b407d04986e1843543d1'
 ROLE = 'retail_api_readonly'
 TABLES = frozenset({'users','customers','products','invoices','invoice_items'})
+BI_ORDER_COLUMNS = {'order_id', 'created_at', 'status', 'items', 'total'}
+ORDER_HISTORY_COLUMNS = {'order_id', 'user_id', 'request_id', 'items', 'total', 'created_at', 'payment_method'}
+EXPENSE_READ_COLUMNS = {'expense_id', 'category', 'description', 'amount', 'expense_date', 'cancelled_at'}
 _required = False
 _cached = None
 logger = logging.getLogger(__name__)
@@ -207,13 +210,25 @@ def verify_session(db, kwargs):
             FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND c.relkind IN ('r','p','v','m','f')""").fetchall()
         stage = 'required_table_select_set'
-        required_tables = {('public', table) for table in TABLES}
-        readable_tables = required_tables | {('public', 'inventory_adjustments')}
-        selected_tables = {(r['nspname'], r['relname']) for r in access if r['sel']}
-        require(required_tables <= selected_tables <= readable_tables)
+        require({(r['nspname'],r['relname']) for r in access if r['sel']} == {('public',t) for t in TABLES})
         stage = 'unexpected_table_or_column_privileges'
-        require(not any(r['writes'] or (r['colsel'] and (r['nspname'], r['relname']) not in readable_tables)
-                        for r in access))
+        extra = {(r['nspname'], r['relname']) for r in access
+                 if r['colsel'] and (r['nspname'] != 'public' or r['relname'] not in TABLES)}
+        approved = {('public', 'customer_orders'): (ORDER_HISTORY_COLUMNS, ORDER_HISTORY_COLUMNS | {'status'},
+                                                   ORDER_HISTORY_COLUMNS | {'status', 'currency'},
+                                                   BI_ORDER_COLUMNS, BI_ORDER_COLUMNS | {'currency'}),
+                    ('public', 'expenses'): (EXPENSE_READ_COLUMNS,),
+                    ('public', 'inventory_adjustments'): ({
+                        'adjustment_id','product_id','stock_code','description','previous_quantity',
+                        'new_quantity','changed_at','operation','previous_operational_status','new_operational_status'},),
+                    ('public', 'order_returns'): ({'order_id','product_id','quantity','restock','received_at'},)}
+        require(not any(r['writes'] for r in access) and extra <= approved.keys())
+        for schema, table in sorted(extra):
+            columns = db.execute("""SELECT attname FROM pg_attribute
+                WHERE attrelid=to_regclass(%s) AND attnum>0 AND NOT attisdropped
+                AND has_column_privilege(current_user,attrelid,attnum,'SELECT')""",
+                (f'{schema}.{table}',)).fetchall()
+            require({row['attname'] for row in columns} in approved[(schema, table)])
         stage = 'forbidden_privilege_query'
         forbidden = db.execute("""SELECT has_database_privilege(current_user,current_database(),'CREATE,TEMP') AS db_create,
             EXISTS(SELECT 1 FROM pg_namespace WHERE has_schema_privilege(current_user,oid,'CREATE')) AS schema_create,

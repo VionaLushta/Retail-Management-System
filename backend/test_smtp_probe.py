@@ -11,7 +11,7 @@ from . import smtp_probe, email_service
 class ProbeTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(smtp_probe.sys.stdin, 'isatty', return_value=True))
-        self.prompt = self.enterContext(patch('builtins.input', return_value='recipient@example.test'))
+        self.prompt = self.enterContext(patch.object(smtp_probe, 'getpass', return_value='recipient@example.test'))
         self.config = self.enterContext(patch.object(email_service, 'dotenv_values', return_value={
             'SMTP_ENABLED': 'true', 'SMTP_USERNAME': 'sender@example.test',
             'SMTP_APP_PASSWORD': 'synthetic-password'}))
@@ -38,6 +38,12 @@ class ProbeTests(unittest.TestCase):
         self.assertNotIn('private credential data', str(logs.output) + self.output.getvalue())
         self.connection.login.assert_called_once()
         self.connection.send_message.assert_not_called()
+
+    def test_temporary_probe_failure_remains_a_single_attempt(self):
+        self.connection.send_message.side_effect = smtplib.SMTPDataError(451, b'private')
+        with self.assertLogs(email_service.logger, level='WARNING'):
+            self.assertEqual(smtp_probe.main([]), 1)
+        self.connection.send_message.assert_called_once()
 
     def test_invalid_recipients_never_send(self):
         for recipient in ('', 'a@example.test,b@example.test', 'a@example.test\r\nBcc: x@example.test'):

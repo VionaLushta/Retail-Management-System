@@ -3,7 +3,8 @@ from contextlib import contextmanager
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 import sqlite3
-from typing import Annotated
+import os
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -13,7 +14,18 @@ from . import auth
 from .account_database import account_connection
 
 FILE = Path(__file__).resolve().parents[1] / 'local-artifacts' / 'store.sqlite3'
-router = APIRouter(prefix='/api')
+
+
+def local_enabled():
+    return os.getenv('APP_ENV', 'development') in ('development','local','test')
+
+
+def require_local():
+    if not local_enabled():
+        raise HTTPException(404, 'Local store tools are disabled.')
+
+
+router = APIRouter(prefix='/api', dependencies=[Depends(require_local)])
 admin = auth.require_roles('super_admin')
 customer = auth.require_roles('customer')
 Code = Annotated[str, Field(pattern=r'^[A-Z0-9]{3,20}$')]
@@ -111,6 +123,7 @@ def quote(code: Code):
 def discount_factor(discount):
     if not discount:
         return Decimal(1)
+    require_local()
     current = quote(discount.code)
     if current.percent != discount.percent:
         raise HTTPException(422, 'Discount changed. Apply the coupon again.')
@@ -119,3 +132,31 @@ def discount_factor(discount):
 
 def discounted_price(price, factor):
     return max(Decimal('0.01'), (price * factor).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+
+@router.get('/staff/delivered-sales/{currency}/{extension}', dependencies=[Depends(admin)])
+def sales_report(currency: Literal['GBP', 'EUR'], extension: Literal['pdf','xlsx']):
+    from .sales_export import export_sales
+    from .orders import kosovo_columns
+    with account_connection() as db:
+        if kosovo_columns(db):
+            clause = "coalesce(currency,'GBP')=%s"
+        else:
+            clause = "%s='GBP'"
+        rows = db.execute(f'''WITH delivered AS (
+                SELECT created_at, total FROM public.customer_orders
+                WHERE status='delivered' AND {clause}
+            )
+            SELECT to_char(m,'YYYY-MM') AS month, coalesce(sum(d.total),0) AS sales,
+                   (SELECT coalesce(sum(total),0) FROM delivered) AS lifetime
+            FROM generate_series(date_trunc('month',now()) - interval '5 months',
+                date_trunc('month',now()),interval '1 month') m
+            LEFT JOIN delivered d ON d.created_at>=m AND d.created_at<m+interval '1 month'
+            GROUP BY m ORDER BY m''', (currency,)).fetchall()
+    return export_sales({'months': rows, 'sales': rows[0]['lifetime']}, extension, currency)
+
+
+@router.get('/my/carrier-options', dependencies=[Depends(customer)])
+def carrier_options():
+    with account_connection() as db:
+        return {'enabled': getattr(db, 'dispatch_ready', False) is True}

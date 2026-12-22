@@ -7,7 +7,7 @@ from openpyxl.styles import Font, PatternFill
 from reportlab.pdfgen.canvas import Canvas
 
 
-def export_sales(report, extension):
+def export_sales(report, extension, currency='GBP'):
     output = BytesIO()
     rows = [(row['month'], row['sales']) for row in report['months']]
     rows.append(('All time', report['sales']))
@@ -16,7 +16,7 @@ def export_sales(report, extension):
         book = Workbook()
         sheet = book.active
         sheet.title = 'Delivered sales'
-        sheet.append([title, 'Sales (GBP)'])
+        sheet.append([title, f'Sales ({currency})'])
         sheet.column_dimensions['A'].width = 38
         sheet.column_dimensions['B'].width = 24
         sheet.freeze_panes = 'A2'
@@ -36,7 +36,7 @@ def export_sales(report, extension):
         pdf.drawString(48, 770, 'Retail Studio')
         pdf.setFont('Helvetica', 13)
         pdf.drawString(48, 720, title)
-        pdf.drawRightString(547, 720, 'Sales (GBP)')
+        pdf.drawRightString(547, 720, f'Sales ({currency})')
         for i, (label, amount) in enumerate(rows):
             y = 680 - i * 36
             if label == 'All time':

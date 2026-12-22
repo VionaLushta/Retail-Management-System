@@ -4,12 +4,14 @@ from types import MappingProxyType
 BUSINESS = ('products', 'customers', 'invoices', 'payments')
 READ_BUSINESS = frozenset(f'{resource}:read' for resource in BUSINESS) | {'reports:read', 'catalog:read'}
 PERMISSIONS = MappingProxyType({
-    'super_admin': READ_BUSINESS | {'users:read'} | frozenset(
+    'super_admin': READ_BUSINESS | {'users:read', 'expenses:read', 'expenses:write'} | frozenset(
         f'{resource}:{action}' for resource in (*BUSINESS, 'users')
         for action in ('create', 'update', 'delete')),
     'supervisor': READ_BUSINESS,
+    'logistics_manager': frozenset(),
     'payment_admin': frozenset({'invoices:read', 'payments:read', 'payments:create',
                                 'payments:update', 'payments:delete'}),
+    'courier': frozenset({'deliveries:assigned'}),
     'customer': frozenset({'invoices:read_own', 'catalog:read'}),
 })
 

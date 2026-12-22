@@ -47,6 +47,12 @@ Git's rename display may vary; inspect paths in the candidate tree, not only
 similarity labels. No backups, datasets or private verification artifacts belong
 in that manifest.
 
+The isolated Neon test hostname and branch ID belong in the private target
+file described in [Account security](ACCOUNT_SECURITY.md#isolated-neon-verification).
+Keep the target, password file and runtime files in the Windows user profile.
+Check the entire Git range intended for publication, since a later removal
+from the working tree leaves the earlier blob reachable from its commit.
+
 ## Review checklist before commit/push approval
 
 1. Inspect the candidate diff and file manifest; preserve the external snapshot.

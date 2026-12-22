@@ -1,6 +1,5 @@
 """Transactional account writes and one-use reset tokens. No startup writes."""
 from collections import defaultdict, deque
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import logging
@@ -12,14 +11,13 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from psycopg.errors import InsufficientPrivilege, UniqueViolation
 
-from . import auth
-from .account_database import account_connection, account_settings
-from .account_schemas import (AccountRoleRequest, RegisterRequest, StaffAccountRequest, EmailRequest, ProfileRequest,
-                              AccountSearchRequest, ChangePasswordRequest, ResetPasswordRequest)
-from .database import get_connection
+from . import auth, session_store
+from .account_database import account_connection, account_settings, require_team_grants
+from .account_schemas import (AccountRoleRequest, RegisterRequest, StaffAccountRequest, EmailRequest,
+                              ChangePasswordRequest, ResetPasswordRequest, ProfileRequest, TeamAccountUpdate)
 from .email_service import notify_account_event, notify_reset_link
-from .schemas import AuthUser, Page
-from .search import pattern
+from .routes import ID, TEAM_COLUMNS
+from .schemas import AuthUser
 
 logger = logging.getLogger(__name__)
 RESET_MINUTES = 15
@@ -30,22 +28,20 @@ router = APIRouter(prefix='/api/auth', tags=['accounts'], dependencies=[Depends(
 
 
 def rate_limit(request, operation, identity):
-    limits, window = ((60, 90, 180), 60) if operation == 'staff_account_suggestions' else ((5, 30, 100), 900)
     now = time.monotonic()
     digest = sha256(identity.encode('utf-8')).hexdigest()
-    keys = [(operation, 'account', digest, limits[0]),
-            (operation, 'peer', request.client.host, limits[1]),
-            (operation, 'global', 'local', limits[2])]
+    keys = [(operation, 'account', digest, 5),
+            (operation, 'peer', request.client.host, 30),
+            (operation, 'global', 'local', 100)]
     with rate_lock:
         for key, times in list(account_attempts.items()):
-            expiry = 60 if key[0] == 'staff_account_suggestions' else 900
-            while times and times[0] <= now-expiry:
+            while times and times[0] <= now-900:
                 times.popleft()
             if not times:
                 del account_attempts[key]
         if len(account_attempts) >= 10000 or any(
                 len(account_attempts[k[:3]]) >= k[3] for k in keys):
-            raise HTTPException(429, 'Too many attempts.', headers={'Retry-After': str(window)})
+            raise HTTPException(429, 'Too many attempts.', headers={'Retry-After': '900'})
         for key in keys:
             account_attempts[key[:3]].append(now)
 
@@ -107,7 +103,8 @@ def issue_reset(email):
                 (digest,user['user_id'],user['credential_version'],now,now+timedelta(minutes=RESET_MINUTES)))
         stage = 'reset_email'
         # Fragment keeps the token out of HTTP request URLs and access logs.
-        notify_reset_link(user, origin + '/reset-password#token=' + raw_token)
+        if not notify_reset_link(user, origin + '/reset-password#token=' + raw_token):
+            logger.info('account_reset email_not_confirmed')
     except Exception as exc:
         logger.warning('account_reset failed stage=%s error_type=%s', stage, type(exc).__name__)
 
@@ -205,29 +202,12 @@ def persist_account_role(db, target, role):
 def lookup_account(payload: EmailRequest, request: Request,
                    admin=Depends(auth.require_permission('users:read'))):
     rate_limit(request, 'staff_account_lookup', str(admin['user_id']))
-    with contextmanager(get_connection)() as db:
+    with account_connection() as db:
         row = db.execute('''SELECT user_id,first_name,last_name,email,role,is_active
             FROM public.users WHERE email=%s''', (payload.email,)).fetchone()
     if row is None:
         raise HTTPException(404, 'Account not found.')
     return row
-
-
-@router.post('/accounts/suggestions', response_model=Page[AuthUser])
-def suggest_accounts(payload: AccountSearchRequest, request: Request,
-                     admin=Depends(auth.require_permission('users:read'))):
-    rate_limit(request, 'staff_account_suggestions', str(admin['user_id']))
-    match = pattern(payload.search)
-    where = """ FROM public.users
-        WHERE email ILIKE %s ESCAPE '!' OR (first_name || ' ' || last_name) ILIKE %s ESCAPE '!'
-            OR CAST(user_id AS text) LIKE %s ESCAPE '!'"""
-    params = (match, match, match)
-    with contextmanager(get_connection)() as db:
-        total = db.execute('SELECT count(*) AS total' + where, params).fetchone()['total']
-        rows = db.execute('SELECT user_id,first_name,last_name,email,role,is_active' + where +
-                          ' ORDER BY lower(email),user_id LIMIT %s OFFSET %s',
-                          (*params, payload.page_size, (payload.page-1)*payload.page_size)).fetchall()
-    return dict(items=rows, total=total, page=payload.page, page_size=payload.page_size)
 
 
 @router.patch('/accounts/role', response_model=AuthUser)
@@ -236,6 +216,7 @@ def change_account_role(payload: AccountRoleRequest, request: Request,
     rate_limit(request, 'staff_role_change', str(admin['user_id']))
     try:
         with account_connection() as db:
+            db.execute('SELECT pg_advisory_xact_lock(188704, 4)')
             # Lock in ID order so two administrators changing each other's roles serialize.
             rows = db.execute('''SELECT user_id,first_name,last_name,email,role,is_active,credential_version
                 FROM public.users WHERE user_id=%s OR email=%s ORDER BY user_id FOR UPDATE''',
@@ -252,10 +233,69 @@ def change_account_role(payload: AccountRoleRequest, request: Request,
             if target['role'] == payload.role:
                 return target
             updated = persist_account_role(db, target, payload.role)
+            if session_store.enabled():
+                session_store.record(db, actor['user_id'], 'role_changed', target['user_id'], target['role'], payload.role)
     except InsufficientPrivilege:
         raise HTTPException(503, 'Account role changes are unavailable.') from None
     auth.revoke_user_sessions(target['user_id'])
     return updated
+
+
+def manage_team_account(admin, user_id, payload=None):
+    actor_id = admin['user_id']
+    if actor_id == user_id:
+        raise HTTPException(409, 'Your own account cannot be managed here.')
+    try:
+        with account_connection() as db:
+            require_team_grants(db)
+            # Serialize team changes and recheck administrator authority after taking the lock.
+            db.execute('SELECT pg_advisory_xact_lock(188704, 4)')
+            actor = db.execute('SELECT role,is_active,credential_version FROM public.users WHERE user_id=%s FOR UPDATE',
+                               (actor_id,)).fetchone()
+            if (not actor or not actor['is_active'] or actor['role'] != 'super_admin'
+                    or actor['credential_version'] != admin['credential_version']):
+                raise HTTPException(403, 'Administrator access required.')
+            target = db.execute('SELECT ' + TEAM_COLUMNS + ' FROM public.users WHERE user_id=%s FOR UPDATE',
+                                (user_id,)).fetchone()
+            if not target:
+                raise HTTPException(404, 'Account not found.')
+            fields = payload.model_dump() if payload else {'is_active': False}
+            if all(target[key] == value for key, value in fields.items()):
+                return target
+            if payload:
+                row = db.execute('''UPDATE public.users SET first_name=%s,last_name=%s,email=%s,
+                    role=%s,is_active=%s,credential_version=credential_version+1
+                    WHERE user_id=%s RETURNING ''' + TEAM_COLUMNS,
+                    (payload.first_name, payload.last_name, payload.email,
+                     payload.role, payload.is_active, user_id)).fetchone()
+            else:
+                row = db.execute('''UPDATE public.users SET is_active=false,
+                    credential_version=credential_version+1 WHERE user_id=%s RETURNING ''' + TEAM_COLUMNS,
+                    (user_id,)).fetchone()
+            invalidate_tokens(db, user_id, datetime.now(timezone.utc))
+            if session_store.enabled() and payload and payload.role != target['role']:
+                session_store.record(db, actor_id, 'role_changed', user_id, target['role'], payload.role)
+    except UniqueViolation:
+        raise HTTPException(409, 'That email address is already in use.') from None
+    auth.revoke_user_sessions(user_id)
+    return row
+
+
+@router.patch('/accounts/{user_id}', response_model=AuthUser)
+def update_team_account(user_id: ID, payload: TeamAccountUpdate, request: Request,
+                        admin=Depends(auth.require_permission('users:update'))):
+    if not payload.is_active:
+        raise HTTPException(422, 'Use the account deactivation endpoint.')
+    rate_limit(request, 'staff_update', str(admin['user_id']))
+    return manage_team_account(admin, user_id, payload)
+
+
+@router.delete('/accounts/{user_id}', status_code=204)
+def deactivate_team_account(user_id: ID, request: Request,
+                            admin=Depends(auth.require_permission('users:delete'))):
+    rate_limit(request, 'staff_delete', str(admin['user_id']))
+    manage_team_account(admin, user_id)
+    return Response(status_code=204)
 
 
 @router.post('/forgot-password', status_code=202)

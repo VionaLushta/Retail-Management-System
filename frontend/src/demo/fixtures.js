@@ -23,20 +23,20 @@ export const expenses = [
 ];
 export const users = ['super_admin','supervisor','payment_admin','customer'].map((role, i) => ({ user_id: i + 1,
   first_name: 'Demo', last_name: `Member ${i + 1}`, email: `${role}@example.invalid`, role, is_active: i !== 2 }));
-export function demoUser(role) {
-  return { user_id: 1, first_name: 'Demo', last_name: 'Operator', email: 'demo@example.invalid', role, is_active: true };
-}
+export { demoUser } from './user';
 export function createDemoApi() {
-  const collections = { products, 'catalog/products': products, customers, invoices, 'my/invoices': invoices.filter(row => row.customer.customer_id === 1) };
+  const collections = { products, 'catalog/products': products, customers, invoices, users,
+    'my/invoices': invoices.filter(row => row.customer.customer_id === 1) };
   return {
     async list(resource, { page = 1, search = '', availableOnly = false,
-      catalogStatus, country, year, sort, direction = 'asc' } = {}) {
+      catalogStatus, status, role, country, year, sort, direction = 'asc' } = {}) {
       const data = collections[resource];
       if (!data) throw new Error('Demo resource unavailable');
       const catalog = resource === 'catalog/products';
       const query = search.toLowerCase();
-      const found = data.filter(row => (!catalog || !availableOnly || productCanBeOrdered(row)) &&
-        (!catalogStatus || row.is_active === (catalogStatus === 'active')) &&
+      const found = data.filter(row => (!catalog || !availableOnly || productCanBeOrdered({ ...row, is_active: true })) &&
+        (!status || status === 'all' || row.is_active === (status === 'active')) &&
+        (!role || role === 'all' || row.role === role) && (!catalogStatus || row.is_active === (catalogStatus === 'active')) &&
         (!country || row.country?.toLowerCase() === country.toLowerCase()) &&
         (!year || row.invoice_date?.slice(0, 4) === String(year)) &&
         (JSON.stringify(row).toLowerCase().includes(query) ||

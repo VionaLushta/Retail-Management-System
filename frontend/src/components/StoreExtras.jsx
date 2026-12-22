@@ -34,7 +34,7 @@ export function Ratings({ id }) {
   </section>;
 }
 
-export function CouponInput({ discount, onChange, cart }) {
+export function CouponInput({ discount, onChange, cart, quote }) {
   const { api } = useApp();
   const t = useTranslation();
   const [code, setCode] = useState('');
@@ -48,11 +48,13 @@ export function CouponInput({ discount, onChange, cart }) {
     catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   }
-  const total = discount && cart.reduce((sum, row) => sum + row.quantity *
-    Math.max(1, Math.round(pence(row.product.current_price) * (100 - discount.percent) / 100)), 0);
+  const lines = quote ? quote.items : cart;
+  const total = discount && lines.reduce((sum, row) => sum + row.quantity *
+    Math.max(1, Math.round(pence(quote ? row.unit_price : row.product.current_price) *
+      (100 - discount.percent) / 100)), quote ? pence(quote.delivery_fee) : 0);
   return <div className="store-extras">
     {discount ? <>
-      <strong>{discount.code} −{discount.percent}% · Total {money(total / 100)}</strong>
+      <strong>{discount.code} −{discount.percent}% · Total {money(total / 100, quote ? 'EUR' : 'GBP')}</strong>
       <button type="button" className="text-link" onClick={() => onChange(null)}>{t('Remove', 'Hiq')}</button>
     </> : <>
       <label>{t('Coupon code', 'Kodi i kuponit')}<input value={code} disabled={busy} maxLength={20}
@@ -69,6 +71,20 @@ export function AdminExtras() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [currency, setCurrency] = useState('EUR');
+  async function download(ext) {
+    setBusy(true);
+    setError('');
+    try {
+      const url = URL.createObjectURL(await api.deliveredSales(currency, ext));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'delivered-sales-' + currency + '.' + ext;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
   async function refresh(coupon) {
     setBusy(true);
     setError('');
@@ -80,7 +96,16 @@ export function AdminExtras() {
   }
   if (!api.extras) return null;
   return <details className="store-extras" onToggle={e => { if (e.currentTarget.open) refresh(); }}>
-    <summary>Coupons and admin activity</summary>
+    <summary>Sales exports, coupons and admin activity</summary>
+    <div>
+      <label>Delivered orders including delivery
+        <select value={currency} onChange={event => setCurrency(event.target.value)}>
+          <option>EUR</option><option>GBP</option>
+        </select>
+      </label>
+      <button className="button secondary" disabled={busy} onClick={() => download('xlsx')}>Export Excel</button>
+      <button className="button secondary" disabled={busy} onClick={() => download('pdf')}>Export PDF</button>
+    </div>
     <form onSubmit={event => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);

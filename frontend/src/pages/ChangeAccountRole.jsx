@@ -1,18 +1,15 @@
 import React, { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
 import { PageHeading } from '../components/UI';
-import SearchAutocomplete from '../components/SearchAutocomplete';
 import { assignableRoles, roles } from '../services/policy';
 
 export default function ChangeAccountRole() {
   const { accountApi, user } = useApp();
-  const navigate = useNavigate();
   const { state } = useLocation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [updated, setUpdated] = useState(null);
-  const [emailQuery, setEmailQuery] = useState(state?.email || '');
 
   async function submit(event) {
     event.preventDefault();
@@ -41,12 +38,8 @@ export default function ChangeAccountRole() {
     <section className="panel account-management-form">
       <form onSubmit={submit}>
         <fieldset disabled={busy}>
-          <label>Account email
-            <SearchAutocomplete resource="accounts" label="Account email" type="email" name="email"
-              placeholder="Search name, email or ID" value={emailQuery} onChange={setEmailQuery}
-              maxLength={255} required disabled={busy} onSelect={account => setEmailQuery(account.email)}
-              onViewAll={term => navigate('/app/users', { state: { accountSearch: term } })}/>
-          </label>
+          <label>Account email<input type="email" name="email" autoComplete="off" maxLength={255}
+            defaultValue={state?.email || ''} required/></label>
           <label>New role<select name="role" defaultValue="" required>
             <option value="" disabled>Select a role</option>
             {assignableRoles.map(value => <option value={value} key={value}>{roles[value].title}</option>)}

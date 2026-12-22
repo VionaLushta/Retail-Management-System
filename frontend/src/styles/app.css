@@ -212,6 +212,9 @@
   .order-history-row > .badge { justify-self: end; }
 }
 
+.stock-adjustment { display: flex; align-items: center; gap: 8px; }
+.stock-adjustment input { width: 105px; }
+
 .admin-body { background: #fbfaf4; }
 .admin-shell .sidebar nav a.active { background: #c9dab5; color: var(--forest); }
 .admin-shell .topbar, .admin-shell .records-panel, .admin-shell .stat { border-color: var(--line); }
@@ -270,7 +273,7 @@
 .records-profile-menu small { color: var(--muted); }
 .records-profile-menu button { padding: 0; text-align: start; }
 .records-profile-menu a:hover, .records-profile-menu button:hover { text-decoration: underline; }
-.records-tabs { display: flex; gap: 8px; }
+.records-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
 .records-tabs a { padding: 12px 16px; border-bottom: 3px solid transparent; font-weight: 600; }
 .records-tabs a.active { background: #edf3e7; border-color: #739568; color: var(--forest); }
 .records-content { padding-block: 32px; }

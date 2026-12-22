@@ -1,18 +1,23 @@
 export const roles = {
-  super_admin: { title: 'Super Admin', home: '/app/overview', pages: ['overview','users','products','customers','invoices','inventory','orders'] },
-  supervisor: { title: 'Read-Only Admin', home: '/app/products', pages: ['products','customers','invoices'] },
-  payment_admin: { title: 'Expense Manager', home: '/app/invoices', pages: ['invoices'] },
+  super_admin: { title: 'Super Admin', home: '/admin', pages: ['overview','products','customers','invoices','users','inventory','orders','expenses','reports','intelligence'] },
+  supervisor: { title: 'Read-Only Admin', home: '/app/products', pages: ['overview','products','customers','invoices','reports'] },
+  expense_demo: { title: 'Expense Manager', home: '/app/overview', pages: ['overview','expenses','reports'] },
+  payment_admin: { title: 'Finance workspace', home: '/app/invoices', pages: ['invoices'] },
+  logistics_manager: { title: 'Logistics Manager', home: '/logistics-manager', pages: [] },
+  courier: { title: 'Courier', home: '/courier', pages: [] },
   customer: { title: 'Customer', home: '/store', pages: [] },
 };
-export const assignableRoles = ['customer', 'supervisor', 'super_admin'];
+export const assignableRoles = ['customer', 'supervisor', 'logistics_manager', 'courier', 'super_admin'];
 
-export function allowed(role, page) {
+export function allowed(role, page, demo = false) {
+  if (role === 'expense_demo' && !demo) return false;
+  if (role === 'super_admin' && demo && ['expenses','inventory','orders','intelligence'].includes(page)) return false;
   return Object.hasOwn(roles, role) && roles[role].pages.includes(page);
 }
 export const unavailable = 'Unavailable: no approved backend endpoint. No database changes will be made.';
-export function money(value) {
+export function money(value, currency = 'GBP') {
   if (value === null || value === undefined || value === '') return 'Price unavailable';
-  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', maximumFractionDigits:6 }).format(Number(value));
+  return new Intl.NumberFormat('en-GB', { style: 'currency', currency, maximumFractionDigits:6 }).format(Number(value));
 }
 export function cartCompatiblePrice(value) {
   return /^\d+(\.\d{1,2})?$/.test(String(value)) && Number(value)>0;

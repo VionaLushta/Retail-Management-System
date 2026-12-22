@@ -1,0 +1,58 @@
+.bi-workspace { --bi-accent: #14665e; --bi-forecast: #4166bf; --bi-line: #dce6e8; --bi-card: #fff; --bi-muted: #4f6473; max-width: 1440px; min-width: 0; margin: 0 auto; padding: clamp(16px, 3vw, 38px); }
+.admin-dark .bi-workspace { --bi-accent: #72d4bd; --bi-forecast: #96adff; --bi-line: #3d5264; --bi-card: #1a2b3d; --bi-muted: #c1cfdb; color: #eef4fb; }
+.bi-workspace h1, .bi-workspace h2, .bi-workspace h3, .bi-workspace p { margin: 0; }
+.bi-workspace h1 { font-size: clamp(1.7rem, 4vw, 2.55rem); line-height: 1.15; letter-spacing: -.045em; }
+.bi-workspace h2 { font-size: 1.4rem; letter-spacing: -.028em; }
+.bi-workspace h3 { font-size: 1rem; }
+.bi-heading, .bi-module-heading, .bi-panel-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.bi-heading p, .bi-module-heading p, .bi-evaluation p { color: var(--bi-muted); margin-top: 6px; line-height: 1.55; }
+.bi-heading > span, .bi-period { display: inline-flex; align-items: center; gap: 7px; font-size: .8rem; color: var(--bi-accent); white-space: nowrap; }
+.bi-heading > span { padding: 8px 12px; border: 1px solid var(--bi-line); border-radius: 8px; }
+.bi-modules { display: flex; flex-wrap: wrap; gap: 5px 10px; margin: 22px 0; border-bottom: 1px solid var(--bi-line); }
+.bi-workspace button, .bi-workspace input, .bi-workspace select { font: inherit; color: inherit; }
+.bi-modules button { border: 0; border-bottom: 3px solid transparent; background: transparent; padding: 9px 10px; color: var(--bi-muted); font-size: .86rem; cursor: pointer; }
+.bi-modules button[aria-current] { border-color: var(--bi-accent); color: var(--bi-accent); font-weight: 750; }
+.bi-module { display: grid; gap: 16px; }
+.bi-filters, .bi-actions, .bi-chart-options { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.bi-filters label, .bi-chart-options label { display: grid; gap: 4px; color: var(--bi-muted); font-size: .8rem; }
+.bi-workspace input, .bi-workspace select, .bi-actions button, .bi-primary { min-height: 38px; border: 1px solid var(--bi-line); border-radius: 8px; background: var(--bi-card); padding: 6px 10px; }
+.bi-filters input { max-width: 100%; }
+.bi-actions button, .bi-primary { display: inline-flex; gap: 7px; align-items: center; cursor: pointer; }
+.bi-workspace .bi-primary { background: #175e56; border-color: #175e56; color: #fff; font-weight: 650; }
+.bi-panel, .bi-summary > div { border: 1px solid var(--bi-line); border-radius: 12px; background: var(--bi-card); }
+.bi-panel { padding: 16px; min-width: 0; }
+.bi-status, .bi-note { color: var(--bi-muted); font-size: .88rem; }
+.bi-note { border-left: 3px solid var(--bi-line); padding-left: 10px; }
+.bi-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px,100%),1fr)); gap: 10px; }
+.bi-summary > div { padding: 14px 16px; }
+.bi-summary span, .bi-evaluation dt, .bi-chart-scale { color: var(--bi-muted); font-size: .8rem; }
+.bi-summary strong { display: block; font-size: clamp(1.35rem, 4vw, 1.9rem); letter-spacing: -.045em; margin-top: 4px; }
+.bi-plot { display: flex; gap: clamp(1px,.4vw,5px); height: clamp(130px,24vw,240px); margin-top: 12px; border-bottom: 1px solid var(--bi-line); background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--bi-line) calc(25% - 1px) 25%); }
+.bi-plot button { flex: 1; min-width: 0; border: 0; background: transparent; display: flex; align-items: end; padding: 0; cursor: crosshair; }
+.bi-plot button span { background: var(--bi-accent); width: 100%; height: var(--bar-height); border-radius: 3px 3px 0 0; opacity: .8; }
+.bi-plot[data-prediction="true"] button span { background: var(--bi-forecast); }
+.bi-plot button[aria-pressed="true"] span, .bi-plot button:hover span { opacity: 1; }
+.bi-chart-scale { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
+.bi-chart-scale output { text-align: center; }
+.bi-evaluation dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(135px,1fr)); gap: 8px; margin: 12px 0 0; }
+.bi-evaluation dd { margin: 3px 0 0; font-weight: 700; }
+.bi-table { overflow: auto; max-height: 540px; padding: 0; }
+.bi-table table { width: 100%; border-collapse: collapse; }
+.bi-table caption { text-align: left; font-weight: 700; padding: 12px; }
+.bi-table th, .bi-table td { text-align: left; padding: 9px 12px; border-top: 1px solid var(--bi-line); font-size: .87rem; }
+.bi-table th { background: var(--bi-card); position: sticky; top: 0; color: var(--bi-muted); }
+@media (max-width: 540px) { .bi-filters label { flex: 1 1 130px; } .bi-chart-scale { flex-wrap: wrap; } .bi-chart-scale output { order: 1; width: 100%; } }
+@media print {
+  @page { size: A4; margin: 14mm; }
+  html:has(.bi-workspace), body:has(.bi-workspace), body:has(.bi-workspace) #root { background: white !important; min-height: 0 !important; }
+  body:has(.bi-workspace) :is(.skip-link,.app-footer) { display: none !important; }
+  .admin-shell:has(.bi-workspace), .admin-shell:has(.bi-workspace) .admin-body { display: block !important; margin: 0 !important; padding: 0 !important; background: white !important; }
+  .admin-shell:has(.bi-workspace) :is(.sidebar,.topbar,.admin-breadcrumb,.bi-modules,.bi-filters,.bi-actions,.bi-chart-options) { display: none !important; }
+  .admin-shell:has(.bi-workspace) .admin-content { padding: 0; min-height: 0; background: white; }
+  .bi-workspace { padding: 0; --bi-card: #fff; --bi-muted: #334; --bi-line: #cdd5d8; color: #111 !important; print-color-adjust: exact; }
+  .bi-workspace .bi-table { overflow: visible; max-height: none; }
+  .bi-table thead { display: table-header-group; }
+  .bi-table th { position: static; }
+  .bi-table tr, .bi-summary, .bi-chart { break-inside: avoid; }
+}
+.bi-workspace .bi-filters button { margin: 0; align-self: end; }
