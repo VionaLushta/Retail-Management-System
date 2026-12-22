@@ -14,6 +14,7 @@ from . import auth, neon_runtime
 from .account_database import account_connection
 from .communication import email_allowed, publish_order_event
 from .database import DatabaseAccessError
+from .kosovo import KosovoAddressDetails
 from .order_email import send_order_confirmation, send_order_status
 from .routes import DB, STOCK_VALUE
 from .pricing import EFFECTIVE_PRICE
@@ -83,6 +84,7 @@ class CheckoutRequest(BaseModel):
     delivery: DeliveryDetails | None = None
     location: DeliveryLocation | None = None
 
+    address_details: KosovoAddressDetails | None = None
     currency: Literal['EUR'] | None = None
     expected_delivery_fee: Decimal | None = Field(default=None,ge=0,max_digits=12,decimal_places=2)
 
@@ -134,6 +136,7 @@ class OrderDetail(OrderSummary):
     courier: Courier | None
     delivery_latitude: float | None
     delivery_longitude: float | None
+    delivery_address_details: dict | None = None
 
 
 class StatusChange(BaseModel):
@@ -191,7 +194,8 @@ def my_order(order_id: OrderID, customer=Depends(auth.require_roles('customer'))
 def read_order(order_id, *, user_id=None):
     owner_filter, params = (' AND user_id=%s', (user_id,)) if user_id is not None else ('', ())
     with account_connection() as db:
-        row = db.execute('SELECT ' + DETAIL_COLUMNS + order_currency_columns(db) +
+        extra = ', currency, delivery_address_details' if kosovo_columns(db) else ''
+        row = db.execute('SELECT ' + DETAIL_COLUMNS + extra +
                          ' FROM public.customer_orders WHERE order_id=%s' + owner_filter,
                          (order_id, *params)).fetchone()
     if row is None:
@@ -319,9 +323,12 @@ def save_order(db, user_id, payload):
     order = find_order(db, user_id, payload.request_id)
     new_items = None
     if not order:
+        address, phone = payload.address, payload.phone
+        if payload.address_details is not None and payload.currency != 'EUR':
+            raise HTTPException(422, 'Structured Kosovo address requires EUR checkout.')
         if payload.currency=='EUR':
             from .eur_checkout import quote, normalize_delivery
-            address_details = normalize_delivery(payload)
+            address_details, address, phone = normalize_delivery(payload)
             products, fee = quote(db,payload.items,lock=True)
             if payload.expected_delivery_fee != fee:
                 raise HTTPException(409,'EUR delivery fee changed.')
@@ -338,8 +345,8 @@ def save_order(db, user_id, payload):
             total += product['unit_price'] * item.quantity
             items.append({key: str(value) if isinstance(value,Decimal) else value for key,value in product.items()}
                          | {'quantity':item.quantity})
-        values = (user_id, payload.request_id, request_hash, payload.address, payload.city,
-                  payload.postal_code, payload.country, payload.phone, payload.payment_method,
+        values = (user_id, payload.request_id, request_hash, address, payload.city,
+                  payload.postal_code, payload.country, phone, payload.payment_method,
                   Jsonb(items), total)
         delivery = payload.delivery
         extra_columns = ', recipient_first_name, recipient_last_name, courier' if delivery else ''

@@ -37,12 +37,13 @@ try {
     await page.setViewportSize({width:1220,height:920});
   }
 
-  let role='customer', checkout, status='out_for_delivery', created=0;
+  let role='customer', checkout, status='out_for_delivery', created=0, invoiceAllowed=true;
   const product={product_id:7,stock_code:'STAGE',description:'Staging item',current_price:'9.99',is_active:true};
   const invoice={invoice_no:'RS-42',total:'12.30',currency:'EUR',outstanding:'12.30',paid:'0',refunded:'0',
-    order_status:'delivered',payment_status:'outstanding',payment_method:'card',payments:[]};
+    order_status:'delivered',payment_status:'outstanding',payment_method:'card',payments:[],order_id:'42',
+    issued_at:'2026-12-17T12:00:00Z',delivery_fee:'2.30',items:[{product_id:7,stock_code:'STAGE',description:'Staging item',quantity:1,unit_price:'10.00'}]};
   const shipment={order_id:'42',status,history:[],collection_status:'pending',address:'1 Test Street',
-    city:'Prishtin\u00eb',postal_code:'10000',phone:'',currency:'EUR',total:'12.30',payment_method:'cash'};
+    city:'Prishtin\u00eb',postal_code:'10000',phone:'',currency:'EUR',total:'12.30',payment_method:'cash',invoice_no:'RS-42'};
   await page.route('**/api/**',async route=>{
     const request=route.request();
     const path=new URL(request.url()).pathname;
@@ -65,7 +66,9 @@ try {
       status='failed';
       return route.fulfill({json:{status}});
     }
-    if (path==='/api/operational-invoices/42') return route.fulfill({json:invoice});
+    if (path==='/api/operational-invoices/42') return role==='courier' && !invoiceAllowed
+      ? route.fulfill({status:404,json:{error:{code:'not_found',message:'Operational invoice not found.'}}})
+      : route.fulfill({json:invoice});
     if (path==='/api/operational-invoices/42/payments') {
       const payload=request.postDataJSON();
       assert.equal(payload.reference,'STAGING-TERMINAL');
@@ -83,8 +86,10 @@ try {
   for (const [name,value] of Object.entries(fields)) await page.getByLabel(name,{exact:true}).fill(value);
   await page.getByLabel('Delivery courier (test)').selectOption('mali');
   await page.getByLabel('Payment on delivery').selectOption('card');
-  await page.getByLabel('Use this delivery address').check();
   await page.getByLabel('Checkout currency').selectOption('EUR');
+  await page.getByLabel('Municipality').selectOption('Prishtin\u00eb');
+  await page.getByLabel('House number').fill('7');
+  await page.getByLabel('Use this delivery address').check();
   await page.getByRole('button',{name:'Review EUR total'}).click();
   await page.getByRole('region',{name:'EUR quote'}).getByText(/12\.30/).waitFor();
   assert.equal(created,0);
@@ -95,7 +100,21 @@ try {
   assert.equal(checkout.currency,'EUR');
   assert.equal(checkout.items[0].unit_price,'10.00');
   assert.equal(checkout.expected_delivery_fee,'2.30');
+  assert.equal(checkout.address_details.house_number,'7');
   role='courier';
+  await page.goto(base+'/courier');
+  await page.getByRole('heading',{name:'Delivery #42'}).waitFor();
+  await page.getByRole('link',{name:'View invoice'}).click();
+  await page.getByRole('article',{name:'Billing document'}).getByRole('cell',{name:/Staging item/}).waitFor();
+  await page.evaluate(()=>{window.print=()=>{window.invoicePrintCount=(window.invoicePrintCount || 0)+1;window.invoicePrintAuthorized=!!document.querySelector('.invoice-sheet.print-authorized')}});
+  await page.getByRole('button',{name:'Print invoice'}).click();
+  await page.waitForFunction(()=>window.invoicePrintAuthorized===true);
+  invoiceAllowed=false;
+  await page.getByRole('button',{name:'Print invoice'}).click();
+  await page.getByRole('alert').waitFor();
+  assert.equal(await page.getByRole('article',{name:'Billing document'}).count(),0);
+  assert.equal(await page.evaluate(()=>window.invoicePrintCount),1);
+  invoiceAllowed=true;
   await page.goto(base+'/courier');
   await page.getByRole('heading',{name:'Delivery #42'}).waitFor();
   await page.getByLabel('Update status').selectOption('failed');

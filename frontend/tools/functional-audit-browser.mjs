@@ -40,7 +40,7 @@ try {
     const get = (path) => context.request.get(origin + path);
     const post = (path, data) => context.request.post(origin + path, { headers: { Origin: origin }, data });
     async function login(slug, title) {
-      await page.goto(origin + '/login/' + slug);
+      await page.goto(origin + '/login/' + slug, { waitUntil: 'domcontentloaded' });
       await heading(page, title + ' sign in').waitFor();
       await page.getByLabel('Email address').fill(name + '@example.invalid');
       await page.getByLabel('Password', { exact: true }).fill(password);
@@ -193,7 +193,19 @@ try {
   await courier.login('courier','Courier');
   for (const [path,title] of [['/courier','My deliveries'],['/courier/messages','Messages'],['/courier/notifications','Notifications']])
     await courier.visit(path,title);
-  assert.equal((await courier.get('/api/operational-invoices')).status(),403);
+  assert.equal((await courier.get('/api/operational-invoices')).status(),200);
+  assert.equal((await courier.get('/api/operational-invoices/'+order)).status(),404);
+  const assignee = await workspace('courier2', true);
+  await assignee.login('courier','Courier');
+  await assignee.page.goto(origin+'/operational-invoices/'+order,{waitUntil:'domcontentloaded'});
+  await assignee.page.getByRole('article',{name:'Billing document'}).waitFor();
+  const [courierPdf]=await Promise.all([assignee.page.waitForEvent('download'),
+    assignee.page.getByRole('button',{name:'Download PDF'}).click()]);
+  assert.ok((await readFile(await courierPdf.path())).subarray(0,5).equals(Buffer.from('%PDF-')));
+  await assignee.page.evaluate(()=>{window.print=()=>{window.invoicePrintAuthorized=!!document.querySelector('.invoice-sheet.print-authorized')}});
+  await assignee.page.getByRole('button',{name:'Print invoice'}).click();
+  await assignee.page.waitForFunction(()=>window.invoicePrintAuthorized===true);
+  evidence.push({role:'courier2',check:'assigned invoice, real PDF and reauthorized print'});
 
   const logistics = await workspace('logistics',true);
   await logistics.login('logistics-manager','Logistics Manager');

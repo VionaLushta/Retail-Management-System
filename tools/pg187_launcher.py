@@ -150,7 +150,7 @@ class VerifiedLab:
         clean = {key:value for key,value in os.environ.items() if not key.startswith('PG')}
         with patch.dict(os.environ,clean,clear=True):
             db = psycopg.connect(host=c.host,hostaddr=c.host,port=c.port,dbname='postgres',user=c.owner,
-                password=self.password,passfile=str(c.data_directory.parent/'unused-passfile'),service='',
+                password=self.password,passfile=str(c.data_directory.parent/'unused-passfile'),
                 sslmode='disable',gssencmode='disable',connect_timeout=5,autocommit=True,row_factory=dict_row,
                 options='-c default_transaction_read_only=on -c statement_timeout=10000 -c lock_timeout=3000 -c transaction_timeout=30000')
         try:
@@ -158,7 +158,7 @@ class VerifiedLab:
             row = db.execute("""SELECT current_database() AS db,current_user AS role,session_user AS login,
                 current_setting('server_version_num') AS version,current_setting('data_directory') AS directory,
                 current_setting('cluster_name') AS cluster,current_setting('transaction_read_only') AS readonly,
-                inet_server_addr()::text AS address,inet_server_port() AS port,
+                host(inet_server_addr()) AS address,inet_server_port() AS port,
                 (SELECT system_identifier::text FROM pg_control_system()) AS system_id""").fetchone()
             lab.require(row is not None and row['db'] == 'postgres' and row['role'] == c.owner
                 and row['login'] == c.owner and row['version'] == '180007'

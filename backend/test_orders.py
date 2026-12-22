@@ -52,6 +52,47 @@ class OrderTests(TestCase):
             save_order(self.db, 12, self.payload.model_copy(update={'payment_method': 'cash'}))
         self.assertEqual(failure.exception.status_code, 409)
 
+    def test_eur_address_snapshot_and_retry_preserve_original_payload(self):
+        payload = CheckoutRequest.model_validate({
+            **self.payload.model_dump(), 'city': 'Prishtinë', 'country': 'Kosovo',
+            'currency': 'EUR', 'expected_delivery_fee': '2.30',
+            'address_details': {'municipality': 'Prishtinë', 'house_number': '7'},
+        })
+        initial = payload.model_dump_json()
+        stored = {}
+
+        def execute(query, params):
+            if 'SELECT order_id' in query:
+                return Mock(fetchone=lambda: stored or None)
+            self.assertEqual(params[3], '1 Test Street, House 7')
+            self.assertEqual(params[7], '+38344123456')
+            self.assertEqual(params[-2].obj['house_number'], '7')
+            stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
+            return Mock(fetchone=lambda: stored)
+
+        self.db.execute.side_effect = execute
+        products = [dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50'))]
+        with patch('backend.eur_checkout.quote', return_value=(products, Decimal('2.30'))) as quote:
+            receipt, _ = save_order(self.db, 12, payload)
+            self.assertEqual(receipt.total, Decimal('9.80'))
+            self.assertEqual(receipt.currency, 'EUR')
+            self.assertEqual(payload.model_dump_json(), initial)
+            self.assertEqual(save_order(self.db, 12, payload), (receipt, None))
+            quote.assert_called_once()
+
+    def test_eur_requires_matching_valid_structured_address(self):
+        from .eur_checkout import normalize_delivery
+        values = {**self.payload.model_dump(), 'city': 'Prishtinë', 'country': 'Kosovo',
+                  'currency': 'EUR', 'expected_delivery_fee': '2.30'}
+        for details in (None, {'municipality': 'Prizren', 'house_number': '7'}):
+            payload = CheckoutRequest.model_validate({**values, 'address_details': details})
+            with self.assertRaises(HTTPException) as error:
+                normalize_delivery(payload)
+            self.assertEqual(error.exception.status_code, 422)
+        with self.assertRaises(ValueError):
+            CheckoutRequest.model_validate({**values, 'address_details':
+                {'municipality': 'Prishtinë', 'house_number': None}})
+
     def test_price_change_prevents_insert(self):
         self.db.execute.side_effect = [
             Mock(fetchone=lambda: None),

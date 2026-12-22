@@ -8,6 +8,7 @@ import { useResource } from '../hooks/useResource';
 import { Badge, Empty, PageHeading, Pagination, ProductArt, ResourceState } from '../components/UI';
 import { money, cartTotal, cartCompatiblePrice, productCanBeOrdered, orderQuantityLimit } from '../services/policy';
 import { provenance, productName } from '../services/product-images';
+import municipalities from '../services/kosovo-municipalities.json';
 import { applyQuote, checkoutFingerprint, forgetCheckout, pendingCheckout, rememberCheckout } from '../services/checkout';
 export function StoreHome() {
   return <><section className="store-hero"><div><div className="eyebrow">THE EVERYDAY, RECONSIDERED</div><h1>Little things.<br/><em>Lasting impressions.</em></h1><p>Discover a considered collection of simple objects for the way you live, work and give.</p><Link className="button primary" to="/store/catalog">Explore the collection <ArrowRight size={18}/></Link></div><img className="store-hero-photo" src="/images/store-aisle.jpg" alt=""/></section><section className="store-promise"><span><Package size={20}/> Thoughtfully presented</span><span><ShieldCheck size={20}/> Transparent catalog experience</span><span><ShoppingBag size={20}/> Your bag, in your browser memory</span></section><Catalog featured/></>;
@@ -261,6 +262,7 @@ function CustomerCheckout({ inline }) {
   const [addressConfirmed, setAddressConfirmed] = useState(false);
   const [checkoutCurrency,setCheckoutCurrency]=useState(() => pendingCheckout(user.user_id)?.currency || 'GBP');
   const [eurReview,setEurReview]=useState(null);
+  const [houseNumber,setHouseNumber]=useState('');
   const bagKey=JSON.stringify(cart.map(row=>[row.product.product_id,row.quantity]));
   const [location, setLocation] = useState('');
   const [locationMessage, setLocationMessage] = useState('');
@@ -271,9 +273,9 @@ function CustomerCheckout({ inline }) {
   const [pending, setPending] = useState(() => pendingCheckout(user.user_id));
   const inFlight = useRef(false);
   const addressParts = Object.values(addressFieldsValue).map(value => value.trim());
-  const addressLabel = addressParts.filter(Boolean).join(', ');
+  const addressLabel = [...addressParts, ...(checkoutCurrency==='EUR' && houseNumber.trim() ? ['House '+houseNumber.trim()] : [])].filter(Boolean).join(', ');
   const mapUrl = googleMapsSearch(location || addressLabel);
-  const addressComplete = addressParts.every(Boolean);
+  const addressComplete = addressParts.every(Boolean) && (checkoutCurrency!=='EUR' || Boolean(houseNumber.trim()));
   const needsLivePrices = cart.some(row => row.preview);
   const hasInactiveItems = cart.some(row => !row.preview && row.product.is_active === false);
 
@@ -306,7 +308,11 @@ function CustomerCheckout({ inline }) {
 
   function useLastDeliveryAddress() {
     const { address, city, postal_code, country, phone: savedPhone } = lastOrder;
-    setAddressFieldsValue({ address, city, postal_code, country });
+    const savedHouse = lastOrder.delivery_address_details?.house_number || '';
+    const suffix = ', House '+savedHouse;
+    const street = savedHouse && address.endsWith(suffix) && checkoutCurrency==='EUR' ? address.slice(0,-suffix.length) : address;
+    setAddressFieldsValue({ address:street, city, postal_code, country: checkoutCurrency==='EUR' ? 'Kosovo' : country });
+    setHouseNumber(savedHouse);
     setPhone(savedPhone);
     setLocation('');
     setLocationMessage('');
@@ -385,6 +391,7 @@ function CustomerCheckout({ inline }) {
         }
         payload.items=eurReview.quote.items.map(({product_id,quantity,unit_price})=>({product_id,quantity,unit_price}));
         payload.currency='EUR';
+        payload.address_details={municipality:details.city,house_number:houseNumber.trim()};
         payload.expected_delivery_fee=eurReview.quote.delivery_fee;
       }
       const fingerprint = await checkoutFingerprint(payload);
@@ -468,7 +475,8 @@ function CustomerCheckout({ inline }) {
         <section className="panel">
           {inline && priceCheck}
           <label>Checkout currency<select value={checkoutCurrency} disabled={busy || Boolean(pending)}
-            onChange={event=>{setCheckoutCurrency(event.target.value);setEurReview(null);}}>
+            onChange={event=>{const currency=event.target.value;setCheckoutCurrency(currency);setEurReview(null);
+              setAddressConfirmed(false); if(currency==='EUR')setAddressFieldsValue(current=>({...current,country:'Kosovo'}));}}>
             <option value="GBP">GBP</option><option value="EUR">EUR ? Kosovo</option>
           </select></label>
           {checkoutCurrency==='EUR' && eurReview?.key===bagKey && <section className="notice" aria-label="EUR quote">
@@ -490,10 +498,13 @@ function CustomerCheckout({ inline }) {
               <label>Phone number<input name="phone" type="tel" autoComplete="shipping tel" value={phone} onChange={event => setPhone(event.target.value)} minLength={6} maxLength={31} pattern="\+?[0-9][0-9 .\(\)\-]{5,29}" required/></label>
               <label>Street address<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
               <div className="form-grid">
-                <label>City<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>
+                 {checkoutCurrency==='EUR' ? <label>Municipality<select name="city" value={addressFieldsValue.city} required onChange={updateAddress}>
+                  <option value="">Choose a municipality</option>{municipalities.map(name=><option key={name}>{name}</option>)}
+                </select></label> : <label>City<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>}
                 <label>Postal code<input name="postal_code" autoComplete="shipping postal-code" value={addressFieldsValue.postal_code} maxLength={200} required onChange={updateAddress}/></label>
               </div>
-              <label>Country<input name="country" autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
+              <label>Country<input name="country" readOnly={checkoutCurrency==='EUR'} autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
+              {checkoutCurrency==='EUR' && <label>House number<input value={houseNumber} maxLength={40} required onChange={event=>{setHouseNumber(event.target.value);setAddressConfirmed(false);}}/></label>}
               <div className="notice checkout-address">
                 <button type="button" className="button secondary" disabled={locating} onClick={useCurrentLocation}>Use my current location</button>
                 {locationMessage && <p role="status">{locationMessage}</p>}

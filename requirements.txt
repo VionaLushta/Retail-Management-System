@@ -6,3 +6,5 @@ pydantic==2.14.1
 uvicorn==0.54.0
 argon2-cffi==25.1.0
 reportlab==4.5.1
+pillow==13.0.0
+charset-normalizer==3.5.3
