@@ -88,9 +88,16 @@ class FixtureDB:
             raise AssertionError('Fixture accepts SELECT and explicitly enabled mutations only')
         if "FROM PG_ATTRIBUTE" in command and "ATTNAME='CURRENCY'" in command:
             return Rows([{"present":False}])
+        if "FROM PG_ATTRIBUTE" in command and "PUBLIC.PRODUCTS" in command:
+            return Rows([{'attname': 'stock_quantity'}] if self.writable_catalog else [])
         if command.startswith("SELECT SET_CONFIG("):
             return self.connection.execute('SELECT 1')
         query = query.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
+        # Translate the stock-only catalog projection used by this fixture.
+        from .routes import PRODUCT_MUTATION_FIELDS
+        pairs = ', '.join(f"'{name}', {'stock_quantity' if name=='stock_quantity' else 'NULL'}"
+                          for name in PRODUCT_MUTATION_FIELDS)
+        query = query.replace(f'jsonb_build_object({pairs})', 'to_jsonb(products)')
         from .pricing import EFFECTIVE_PRICE, PROMOTION_PROJECTION, REGULAR_PRICE
         query = query.replace(EFFECTIVE_PRICE, 'unit_price')
         query = query.replace(PROMOTION_PROJECTION, 'unit_price AS regular_price, NULL AS sale_ends_at')

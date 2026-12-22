@@ -50,6 +50,20 @@ class ProductManagementTests(TestCase):
         self.client = self.enterContext(TestClient(app, base_url='http://127.0.0.1',
                                                   client=('127.0.0.1', 50000)))
 
+    def test_mutation_projection_does_not_require_whole_row_select(self):
+        from .routes import PRODUCT_MUTATION_FIELDS, product_mutation_columns
+        db = Mock()
+        db.execute.return_value.fetchall.return_value = [
+            {'attname': name} for name in PRODUCT_MUTATION_FIELDS]
+        projection = product_mutation_columns(db)
+        self.assertNotIn('to_jsonb(products)', projection)
+        self.assertNotIn('created_at', projection)
+        self.assertNotIn('stock_updated_at', projection)
+        self.assertIn("'stock_quantity', stock_quantity", projection)
+        self.assertIn("'catalog_metadata', catalog_metadata", projection)
+        db.execute.return_value.fetchall.return_value = [{'attname': 'stock_quantity'}]
+        self.assertIn("'catalog_metadata', NULL", product_mutation_columns(db))
+
     def test_create_detail_edit_duplicate_and_revision(self):
         response = self.client.post('/api/products', json=self.payload)
         self.assertEqual(response.status_code, 201)
