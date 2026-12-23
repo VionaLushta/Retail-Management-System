@@ -1193,3 +1193,43 @@ The next six-route run added a successful combined category and selling-price fi
 The latest report has 1,145 unique controls, 17 PASS, 23 PARTIAL, 1,105 UNTESTED, zero FAIL and zero BLOCKED. The strict coverage is 1.48%. The growth in partial coverage reflects new evidence for previously untested controls. The 873 original identifiers remain in the JSON report.
 
 Resume with Batch 1 control SA-F-9682bafe3d72b684249a, Open Logistics on /admin. Assert that activating the dashboard link loads /logistics-manager, receives the logistics overview response, and displays the shipment and intake summary backed by that response. Then finish the four fulfillment card destinations and remaining dashboard controls. The next outstanding Batch 2 control is SA-F-797dfed9c07302d097da, Low stock only on /app/inventory. Verify its on and off requests, compare totals and rendered rows with an independent PostgreSQL query, and combine it with stock sorting. Batch 3 still needs customer edit, user account changes, and combined role/status and authorization cases. Batches 4 through 9 have no new comprehensive verification in this checkpoint.
+
+## Product Movement and migration 022 regression
+
+Product Movement & Tracking is **functionally verified for the tested scenarios**. The existing authenticated lifecycle scenario covers the order, customer, SKU and courier links, warehouse reservation, pickup, failed delivery, rescheduling, successful delivery and confirmed warehouse return. The Super Admin framework separately executes the movement search, filters, reset, page-two navigation, exports and product ledger reload. Those workflow results do not imply full control-level coverage.
+
+The full Super Admin framework run audited 60 routes. The generated reports record 1,176 unique controls, with 20 PASS, 23 PARTIAL, 1,133 UNTESTED and zero FAIL or BLOCKED. Strict coverage is 1.70%. The original 873 identifiers are retained. Newly exercised controls include the Inventory low-stock toggle and sort options, plus the Finance GBP/EUR selector. Sort order across several products remains partial.
+
+Both migration profiles applied 022 in disposable PostgreSQL. The generated manifests use normalized LF checksums. Independent SQL reconciled stock, dated order counts, shipment status counts, and native-currency Finance and live BI totals in both profiles. Finance includes cancellations in recorded totals, and live BI excludes them from order value. The backend regression reported 433 passes and two conditional skips, and the separate opt-in labs passed ten checks. The frontend suite passed 59 tests and the production build succeeded.
+
+The final PR #2 browser regression passed 70 checks across six authenticated workspaces. The standalone frontend browser suite and the PostgreSQL-backed Communication Center browser suite also passed. Next audit priority is the remaining movement filter combinations and multi-product inventory sort order.
+
+## Follow-up execution — 2026-12-21
+
+The latest run supersedes the earlier coverage totals above. The existing Playwright framework ran against a fresh disposable PostgreSQL cluster with migrations 001–022 and an authenticated Super Admin session. It visited 57 routes, recorded 425 API responses and 295 browser action events, and verified the registered route workflows. No active database was used.
+
+Coverage in the generated JSON and HTML is now:
+
+- 1,188 unique functional controls discovered: 49 PASS, 0 FAIL, 0 PARTIAL, 1,139 UNTESTED and 0 BLOCKED (4.12% verified).
+- 1,527 legacy inventory entries: 54 PASS, 0 FAIL, 0 PARTIAL, 1,473 UNTESTED and 0 BLOCKED.
+- All 23 controls that were PARTIAL in the prior JSON report now have passing evidence, including the four fulfillment queue cards, product filter application/reset, order CSV/XLSX exports, expanded filters, inventory adjustment validation/persistence, search/filter/forecast/recommendation controls.
+- The original 873 control IDs remain in the report. New dynamic controls are also included.
+
+The latest backend run passed 436 tests with two conditional skips. Migration and integration checks covered multi-product quantity reservation and exact-once cancellation restore, concurrent stock reservation, courier reassignment, payment/refund ledger reconciliation, partial return with restock only after warehouse receipt, inventory movement totals, and Finance/Live BI values against independent SQL. The frontend suite passed 59/59 tests, and the production build succeeded. Its output still includes a Vite warning that `OperationalOrders.jsx` is both dynamically and statically imported.
+
+One response defect was fixed: an order detail containing a newer `regular_eur` product snapshot field returned HTTP 500 because the checkout item model rejected the extra field. The response model now ignores catalog-only snapshot fields and accepts absent historical SKU snapshots without fabricating a value. A regression test and updated OpenAPI snapshot cover that contract; authenticated order 4 then returned 200. The Windows launcher test cleanup was also corrected so it terminates and reaps only its own test process.
+
+The machine-readable report records the current accounting meanings without changing them: Finance's recorded order count/value includes cancelled orders and reports cancellations separately; operational invoice paid/refunded/net-collected/outstanding values come from payment events; Live BI order values exclude cancelled orders and report cancellation separately; currencies stay native and separate; historical GBP BI remains separate from live operational data. It does not claim realized revenue/profit for Finance.
+
+The order lifecycle integration evidence explicitly documents that per-item partial delivery is not supported. The API rejects that state rather than fabricating it. Partial returns are supported and verified at order-line quantity, with stock restored only when warehouse receipt is confirmed. Multiple simultaneous couriers can be assigned/reassigned; this does not imply multiple couriers handling one shipment.
+
+**The audit is still incomplete.** The requested 1,133 remaining controls were not all executed; the latest discovery inventory has 1,139 unique controls UNTESTED because additional conditional controls were recorded. The exact continuation checkpoint is `SA-F-fc7c1d99a6d3e9c89780` — `/app/orders`, “Skip to content” — followed by the remaining controls in `SUPER_ADMIN_FUNCTIONAL_COVERAGE.json`. Routes being visited or controls being visible do not count as functional verification.
+
+
+## Business-critical workflow follow-up — 2026-12-21
+
+The existing multi-role Playwright scenario was extended to submit an order through the actual customer checkout form in the disposable PostgreSQL lab. Edge confirmed the receipt and reopened the order detail; an independent SQL assertion confirmed a persisted GBP order, one item and an inventory reservation. The later return check now compares stock against the post-checkout baseline rather than a fixed fixture quantity.
+
+The focused isolated run passed 73 route/control checks across six authenticated workspaces, with zero uncaught browser errors. Its shared order scenario verified status synchronization across Super Admin, Customer and Courier views, persistence after refresh/re-login, role denials, duplicate payment handling, return receipt, and inventory movement consistency. This is workflow evidence and does not mark the remaining controls passed. Detailed results, limitations and code recommendations are in `BUSINESS_WORKFLOW_READINESS.md`.
+
+Latest evidence: `local-artifacts/functional-audit/browser-evidence.json`; screenshots: `customer-checkout-live-isolated.png`, `lifecycle-super-admin.png`, `lifecycle-courier.png` and `lifecycle-customer.png` in that ignored artifact directory. Active database and remote repositories were not used.

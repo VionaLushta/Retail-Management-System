@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 
+process.env.VITE_DATA_MODE = 'live';
+
 const apiPort = Number(process.env.RETAIL_COMMS_API_PORT);
 const port = Number(process.env.RETAIL_COMMS_FRONT_PORT);
 const password = process.env.RETAIL_COMMS_PASSWORD;

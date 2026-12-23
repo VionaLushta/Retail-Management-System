@@ -6,7 +6,7 @@ import secrets
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from backend import accounts, auth, communication, customer_experience, finance, inventory_operations, logistics, operations, order_lifecycle, orders, product_pricing, routes, session_store
+from backend import accounts, auth, communication, customer_experience, finance, inventory_operations, logistics, operations, order_lifecycle, orders, product_movements, product_pricing, routes, session_store
 from backend.database import get_connection
 from backend import main
 from backend.main import app
@@ -29,7 +29,31 @@ def verify(connect, root):
             WHERE u.email='buyer@example.invalid' AND o.status='delivered'
             ORDER BY o.order_id LIMIT 1""").fetchone()
         assert order
+        # Validate the exact persisted record used for the authorized order
+        # detail page; this catches legacy JSON snapshots before browser checks.
+        detail_columns=orders.DETAIL_COLUMNS + orders.order_currency_columns(db)
+        persisted_detail=db.execute('SELECT '+detail_columns+
+            ' FROM customer_orders WHERE order_id=%s',(order['order_id'],)).fetchone()
+        orders.OrderDetail.model_validate(persisted_detail)
+        # The order-detail route is also audited directly at legacy ID 4; check
+        # that record when present to distinguish stale fixture failures.
+        legacy_detail=db.execute('SELECT '+detail_columns+
+            ' FROM customer_orders WHERE order_id=4').fetchone()
+        if legacy_detail:
+            try:
+                orders.OrderDetail.model_validate(legacy_detail)
+            except Exception as exc:
+                issues=getattr(exc,'errors',lambda:[])()
+                safe=[{'loc':item.get('loc'),'type':item.get('type')} for item in issues]
+                print('Order detail ID 4 schema issues:',safe,flush=True)
+                raise
         db.execute("UPDATE products SET stock_quantity=100 WHERE stock_code='BI-QA'")
+        if os.getenv('RETAIL_LIFECYCLE_ONLY')=='1':
+            db.execute("""INSERT INTO customers(source_customer_id,first_name,last_name,user_id)
+                SELECT 'LIFECYCLE-BROWSER',first_name,last_name,user_id FROM users
+                WHERE email='buyer@example.invalid' AND NOT EXISTS (
+                    SELECT 1 FROM customers c WHERE c.user_id=users.user_id)""")
+
         if super_admin_audit:
             db.execute("""UPDATE products SET catalog_metadata = coalesce(catalog_metadata,'{}'::jsonb)
                 || jsonb_build_object('category','QA Lifecycle Category') WHERE stock_code='BI-QA'""")
@@ -84,7 +108,7 @@ def verify(connect, root):
         stack.enter_context(patch.object(auth,'get_connection',reader))
         stack.enter_context(patch.object(main,'read_only_connection',reader))
         for module in (accounts, communication, customer_experience, finance, inventory_operations, logistics, operations, order_lifecycle, orders,
-                       product_pricing, routes, session_store):
+                       product_movements, product_pricing, routes, session_store):
             if hasattr(module, 'account_connection'):
                 stack.enter_context(patch.object(module,'account_connection',writer))
         stack.enter_context(patch.object(accounts,'notify_reset_link',side_effect=capture_reset))
@@ -140,13 +164,38 @@ def verify(connect, root):
             print('PASS: independent PostgreSQL query confirmed one unlinked customer after duplicate rejection',flush=True)
         return
     with connect() as db:
+        browser_evidence=json.loads((root/'local-artifacts'/'functional-audit'/'browser-evidence.json').read_text(encoding='utf-8'))
+        checkout=next((item for item in browser_evidence.get('evidence',[])
+                       if item.get('check')=='live isolated UI checkout submitted and order detail reloaded from PostgreSQL'),None)
+        assert checkout and checkout.get('order_id'), 'Customer checkout browser evidence is missing.'
+        persisted_checkout=db.execute('''SELECT o.status,o.currency,o.stock_reserved,o.items,
+                p.stock_quantity,p.inventory_order_reserved
+            FROM customer_orders o
+            JOIN products p ON p.product_id=(o.items->0->>'product_id')::bigint
+            WHERE o.order_id=%s AND o.user_id=(SELECT user_id FROM users WHERE email='buyer@example.invalid')''',
+            (checkout['order_id'],)).fetchone()
+        assert persisted_checkout and persisted_checkout['status']=='pending',persisted_checkout
+        assert persisted_checkout['currency']=='GBP' and persisted_checkout['stock_reserved'],persisted_checkout
+        assert persisted_checkout['items'][0]['quantity']==1,persisted_checkout
+        assert persisted_checkout['inventory_order_reserved']>0,persisted_checkout
+        post_checkout_inventory={
+            'stock_quantity':persisted_checkout['stock_quantity'],
+            'inventory_order_reserved':persisted_checkout['inventory_order_reserved'],
+        }
+        print('PASS: browser checkout persisted one GBP order and its inventory reservation in isolated PostgreSQL',flush=True)
         user=db.execute("SELECT first_name FROM users WHERE email='buyer@example.invalid'").fetchone()
         if os.getenv('RETAIL_LIFECYCLE_ONLY')!='1':
             assert user['first_name']=='Audit buyer',user
-        order=db.execute('''SELECT o.status,o.status_history,s.history
+        order=db.execute('''SELECT o.order_id,o.status,o.status_history,s.history,s.status AS shipment_status
             FROM customer_orders o JOIN logistics_shipments s USING(order_id)
             WHERE o.address='Lifecycle fixture street' ORDER BY order_id DESC LIMIT 1''').fetchone()
         assert order['status']=='delivered'
+        assert order['shipment_status']=='returned'
+        stock = db.execute("SELECT stock_quantity,inventory_order_reserved FROM products WHERE stock_code='BI-QA'").fetchone()
+        assert stock==post_checkout_inventory,(stock,post_checkout_inventory)
+        receipt = db.execute('SELECT count(*) AS records,sum(quantity) AS units FROM order_returns WHERE order_id=%s AND restock',(order['order_id'],)).fetchone()
+        assert receipt=={'records':1,'units':1},receipt
+        print('PASS: PostgreSQL confirmed one warehouse receipt and the original available stock balance',flush=True)
         assert all(event['actor_id'] for event in order['status_history'])
         transitions=[event for event in order['history'] if event.get('previous_status')]
         assert any(event['status']=='rescheduled' and event['previous_status']=='failed' and event['notes']

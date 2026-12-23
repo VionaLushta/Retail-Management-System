@@ -55,7 +55,7 @@ try {
     async function visit(path, title) {
       await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
       await heading(page, title).waitFor();
-      assert.equal(new URL(page.url()).pathname, path);
+      assert.equal(new URL(page.url()).pathname, new URL(path,origin).pathname);
       const main = page.locator('main');
       await main.waitFor();
       const controls = await main.locator('a[href],button,input,select,textarea,summary').evaluateAll(nodes =>
@@ -74,11 +74,29 @@ try {
 
   async function verifyLifecycle(admin,buyer,courier,product) {
     // Create a real order through the customer API and keep all three browser contexts independent.
+    const movements='/api/inventory-movements?product_id='+product.product_id;
+    const movementData=async (query='')=>{
+      const response=await admin.get(movements+query);
+      assert.equal(response.status(),200);
+      return response.json();
+    };
+    const baseline=(await movementData()).balance;
+    assert.equal((await buyer.get(movements)).status(),403);
+    assert.equal((await courier.get(movements)).status(),403);
     const fresh=await buyer.post('/api/my/orders',{request_id:randomUUID(),address:'Lifecycle fixture street',
       city:'Prishtinë',postal_code:'10000',country:'Kosovo',phone:'+383 44 123456',payment_method:'cash',
       items:[{product_id:product.product_id,quantity:1,unit_price:String(product.current_price)}]});
     assert.equal(fresh.status(),201,await fresh.text());
     const lifecycle=(await fresh.json()).order_id;
+    const target='&search='+lifecycle;
+    const snapshot=async (stage,available,reserved,quantity=1)=>{
+      const result=await movementData(target);
+      assert.deepEqual(result.balance,{available,reserved});
+      const lines=result.items.filter(row=>row.order_id===String(lifecycle));
+      assert.equal(lines.filter(row=>row.status===stage).reduce((total,row)=>total+row.quantity,0),quantity,stage);
+      assert.equal(lines.reduce((total,row)=>total+row.quantity,0),1);
+    };
+    await snapshot('reserved',baseline.available-1,baseline.reserved+1);
     const orderPath='/api/orders/'+lifecycle+'/lifecycle';
     await buyer.visit('/store/orders/'+lifecycle,'Order #'+lifecycle);
     await buyer.page.getByText('Current shipment status: pending',{exact:true}).waitFor();
@@ -96,17 +114,81 @@ try {
     const identity=await (await courier.get('/api/auth/me')).json();
     const assignment=await admin.change('PUT','/api/staff/deliveries/'+lifecycle+'/courier',{user_id:Number(identity.user_id)});
     assert.equal(assignment.status(),200,await assignment.text());
+    await snapshot('ready',baseline.available-1,baseline.reserved);
+    await admin.visit('/app/inventory','Inventory');
+    await admin.page.getByRole('link',{name:'Product Movement & Tracking'}).click();
+    await admin.page.getByLabel('Search movements').fill(String(lifecycle));
+    await admin.page.getByRole('button',{name:'Apply movement filters'}).click();
+    const searchMovement=async()=>{
+      await admin.page.getByLabel('Search movements').fill(String(lifecycle));
+      await admin.page.getByRole('button',{name:'Apply movement filters'}).click();
+    };
+    const row=admin.page.getByRole('row').filter({has:admin.page.getByRole('link',{name:'#'+lifecycle,exact:true})});
+    await row.waitFor();
+    const orderLink=row.getByRole('link',{name:'#'+lifecycle,exact:true});
+    const links=await row.getByRole('link').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('href')));
+    assert.ok(links.includes('/app/orders/'+lifecycle));
+    assert.ok(links.includes('/app/orders/'+lifecycle+'#order-courier'));
+    assert.ok(links.some(href=>href.includes('/app/customers/') || href.endsWith('#order-customer')));
+    const buyerAccount=await (await buyer.get('/api/auth/me')).json();
+    const buyerName=[buyerAccount.first_name,buyerAccount.last_name].filter(Boolean).join(' ');
+    const customerLink=row.getByRole('link',{name:buyerName,exact:true});
+    await customerLink.click();
+    if (links.some(href=>href.includes('/app/customers/'))) {
+      await admin.page.getByRole('heading',{name:buyerName,exact:true}).waitFor();
+    } else {
+      await admin.page.locator('#order-customer').filter({hasText:buyerName}).waitFor();
+    }
+    await admin.page.goBack();
+    await searchMovement();
+    await row.getByRole('link',{name:'BI-QA',exact:true}).click();
+    await admin.page.getByRole('heading',{name:'Product movement history',exact:true}).waitFor();
+    await admin.page.getByRole('link',{name:'Product details',exact:true}).click();
+    await admin.page.getByRole('heading',{name:'Staging fixture',exact:true}).waitFor();
+    await admin.page.goBack();
+    await admin.page.goBack();
+    await searchMovement();
+    await row.locator('a[href$="#order-courier"]').click();
+    await admin.page.locator('#order-courier').waitFor();
+    await admin.page.goBack();
+    await searchMovement();
+    await orderLink.click();
+    await admin.page.getByRole('heading',{name:'Order #'+lifecycle,exact:true}).waitFor();
+    await admin.visit('/logistics-manager/shipments?order='+lifecycle,'All Shipments');
+    const shipmentRows=await (await admin.get('/api/logistics/shipments?search='+lifecycle)).json();
+    assert.ok(shipmentRows.some(row=>String(row.order_id)===String(lifecycle) && row.status==='ready'));
     await courier.visit('/courier','My deliveries');
     await courier.page.getByRole('heading',{name:'Delivery #'+lifecycle}).waitFor();
     await admin.visit('/app/orders','Orders');
     await admin.page.getByRole('link',{name:'Order #'+lifecycle}).waitFor();
     const delivery='/api/courier/deliveries/'+lifecycle;
+    const deliveryCard=courier.page.locator('section.panel').filter({
+      has:courier.page.getByRole('heading',{name:'Delivery #'+lifecycle,exact:true}),
+    });
+    async function updateDelivery(status,fields) {
+      await deliveryCard.getByLabel('Update status').selectOption(status);
+      if (fields.notes) await deliveryCard.getByLabel(/Failure reason|Reschedule reason/).fill(fields.notes);
+      if (fields.scheduled_for) {
+        const time=new Date(fields.scheduled_for);
+        const local=new Date(time.getTime()-time.getTimezoneOffset()*60000);
+        await deliveryCard.getByLabel('New delivery time').fill(local.toISOString().slice(0,16));
+      }
+      if (fields.collection==='collected') await deliveryCard.getByLabel('Cash received in full').check();
+      const response=courier.page.waitForResponse(reply=>new URL(reply.url()).pathname===delivery &&
+        reply.request().method()==='PATCH');
+      await deliveryCard.getByRole('button',{name:'Update delivery'}).click();
+      return response;
+    }
+
     for (const [status,fields] of [
       ['accepted',{}],['picked_up',{}],['in_transit',{}],['failed',{notes:'Private isolated failure note'}],
       ['rescheduled',{notes:'Private isolated reschedule note',scheduled_for:new Date(Date.now()+86400000).toISOString()}],
     ]) {
-      const changed=await courier.change('PATCH',delivery,{status,...fields});
-      assert.equal(changed.status(),200,await changed.text());
+      const changed=await updateDelivery(status,fields);
+      assert.equal(changed.status(),200);
+      await buyer.page.getByText('Current shipment status: '+status.replaceAll('_',' '),{exact:true}).waitFor();
+      await courier.page.getByRole('heading',{name:'Delivery #'+lifecycle}).locator('..').locator('p').filter({hasText:new RegExp('^'+status.replaceAll('_','[ _]'))}).waitFor();
+      await snapshot(({accepted:'ready',picked_up:'handed_over',in_transit:'handed_over'})[status] || status,baseline.available-1,baseline.reserved);
     }
     await buyer.page.getByText('Current shipment status: rescheduled',{exact:true}).waitFor();
     await admin.page.getByRole('row').filter({hasText:'Order #'+lifecycle}).getByText('rescheduled',{exact:true}).waitFor();
@@ -123,8 +205,11 @@ try {
     await courier.page.screenshot({path:join(output,'lifecycle-courier.png'),fullPage:true});
     await buyer.page.screenshot({path:join(output,'lifecycle-customer.png'),fullPage:true});
     for (const [status,fields] of [['out_for_delivery',{}],['delivered',{collection:'collected'}]]) {
-      const changed=await courier.change('PATCH',delivery,{status,...fields});
-      assert.equal(changed.status(),200,await changed.text());
+      const changed=await updateDelivery(status,fields);
+      assert.equal(changed.status(),200);
+      await buyer.page.getByText('Current shipment status: '+status.replaceAll('_',' '),{exact:true}).waitFor();
+      await snapshot(status,baseline.available-1,baseline.reserved);
+
     }
     await buyer.page.getByText('Current shipment status: delivered',{exact:true}).waitFor();
     await admin.page.getByRole('row').filter({hasText:'Order #'+lifecycle}).getByText('delivered',{exact:true}).waitFor();
@@ -150,12 +235,23 @@ try {
     }
     const refund=await admin.post(paymentEndpoint,{request_id:randomUUID(),kind:'refund',amount:'1.00',reference:'lifecycle-browser-refund'});
     assert.equal(refund.status(),200,await refund.text());
+    const transportReturn=await admin.change('PATCH',shipment,{status:'returned',notes:'Awaiting warehouse receipt'});
+    assert.equal(transportReturn.status(),200);
+    await snapshot('awaiting_receipt',baseline.available-1,baseline.reserved);
+    await buyer.visit('/store/orders/'+lifecycle,'Order #'+lifecycle);
+    await buyer.page.getByText('Current shipment status: returned',{exact:true}).waitFor();
+    await courier.visit('/courier?order='+lifecycle,'Delivery for order #'+lifecycle);
+    await courier.page.getByRole('heading',{name:'Delivery #'+lifecycle}).locator('..').locator('p').filter({hasText:/^returned/}).waitFor();
     const returned=await admin.post('/api/staff/orders/'+lifecycle+'/returns',
       {request_id:randomUUID(),product_id:Number(product.product_id),quantity:1,restock:true});
     assert.equal(returned.status(),200,await returned.text());
     const updated=await (await buyer.get(orderPath)).json();
     assert.equal(updated.payment_status,'partially_refunded');
     assert.equal(updated.returns.length,1);
+    await buyer.page.getByRole('heading',{name:'Returns',exact:true}).waitFor();
+    await snapshot('restocked',baseline.available,baseline.reserved);
+    assert.equal((await (await courier.get('/api/courier/deliveries?order_id='+lifecycle)).json()).items[0].status,'returned');
+
 
     evidence.push({role:'staff, courier, buyer',check:'same order synchronized without reload, private notes protected, persisted after three sign-ins'});
 
@@ -256,6 +352,29 @@ try {
   await buyer.page.getByText('Staging fixture',{exact:true}).waitFor();
   await buyer.page.reload();
   await buyer.page.getByText('Staging fixture',{exact:true}).waitFor();
+  await buyer.visit('/store/checkout','Checkout');
+  for (const [name,value] of Object.entries({
+    'First name':'Audit', 'Last name':'Buyer', 'Phone number':'+38344123456',
+    'Street address':'Isolated checkout street', City:'Prishtine',
+    'Postal code':'10000', Country:'Kosovo',
+  })) await buyer.page.getByLabel(name,{exact:true}).fill(value);
+  await buyer.page.getByLabel('Delivery courier (test)').selectOption('mali');
+  await buyer.page.getByLabel('Payment on delivery').selectOption('cash');
+  await buyer.page.getByLabel('Use this delivery address').check();
+  const [checkoutResponse] = await Promise.all([
+    buyer.page.waitForResponse(response => response.url().endsWith('/api/my/orders') &&
+      response.request().method() === 'POST' && response.status() === 201),
+    buyer.page.getByRole('button',{name:'Place order'}).click(),
+  ]);
+  const checkoutReceipt = await checkoutResponse.json();
+  assert.ok(checkoutReceipt.order_id);
+  await buyer.page.getByRole('heading',{name:'Order placed'}).waitFor();
+  assert.match(await buyer.page.getByRole('status').innerText(),new RegExp('Order #'+checkoutReceipt.order_id));
+  await buyer.visit('/store/orders/'+checkoutReceipt.order_id,'Order #'+checkoutReceipt.order_id);
+  await buyer.page.getByText('Current shipment status: pending',{exact:true}).waitFor();
+  evidence.push({role:'buyer',check:'live isolated UI checkout submitted and order detail reloaded from PostgreSQL',
+    order_id:checkoutReceipt.order_id});
+  await buyer.page.screenshot({path:join(output,'customer-checkout-live-isolated.png'),fullPage:true});
   await buyer.visit('/store/account','My Account');
   await buyer.page.getByLabel('First name').fill('Audit buyer');
   await buyer.page.getByRole('button',{name:'Save profile'}).click();
