@@ -109,7 +109,7 @@ function DemoExpenses() {
   const [modal, setModal] = useState(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  if (!demo || user.role !== 'expense_demo') return <Empty title="Expense workspace unavailable">No approved expense model or endpoint exists.</Empty>;
+  if (!demo || !['expense_demo','super_admin'].includes(user.role)) return <Empty title="Expense workspace unavailable">No approved expense model or endpoint exists.</Empty>;
   function open(kind,row = null) { setError(''); setModal({kind,row}); }
   function save(event) {
     event.preventDefault();

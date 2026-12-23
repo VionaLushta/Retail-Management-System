@@ -76,13 +76,13 @@ export function LifecycleOrders({staff}) {
   return <section className={staff ? 'lifecycle lifecycle-admin' : 'store-section lifecycle'}>
     <PageHeading title={staff?'Orders':'My orders'}
       description={staff?'Order management and delivery history':'Your purchases, payments and delivery updates'}
-      action={staff && <details className="lifecycle-export">
+      action={staff && <div className="button-group"><Link className="button secondary" to="/logistics-manager/shipments">Shipments</Link><details className="lifecycle-export">
         <summary className="button secondary">Export orders</summary>
         <div className="panel">
           <button type="button" disabled={exporting} onClick={()=>download('csv')}>Export CSV</button>
           <button type="button" disabled={exporting} onClick={()=>download('xlsx')}>Export Excel</button>
         </div>
-      </details>}/>
+      </details></div>}/>
     {staff && <form className="panel lifecycle-controls" onSubmit={event=>{
       event.preventDefault(); filter(Object.fromEntries(new FormData(event.currentTarget)));
     }} onReset={()=>{setPage(1);setFilters({stage:'',sort:'newest'});}}>
@@ -145,8 +145,14 @@ export function LifecycleDetails({id,staff}) {
   const [result,reload]=useLifecycle(signal=>api.orderLifecycle(id,signal),!demo && !!api.orderLifecycle,[api,id]);
   const [actionError,setActionError]=useState('');
   const [busy,setBusy]=useState(false);
-  if (demo || !api.orderLifecycle) return null;
   const data=result?.data;
+  useEffect(() => {
+    const anchor = window.location.hash.slice(1);
+    if (data && ['order-customer','order-courier'].includes(anchor)) {
+      document.getElementById(anchor)?.scrollIntoView?.({block:'center'});
+    }
+  },[data?.order_id]);
+  if (demo || !api.orderLifecycle) return null;
   async function update(event) {
     event.preventDefault();
     const form=new FormData(event.currentTarget);
@@ -160,10 +166,10 @@ export function LifecycleDetails({id,staff}) {
     {!result && <p role="status">Loading history…</p>}
     {result?.error && <p role="alert">{result.error} <button onClick={reload}>Retry</button></p>}
     {data && <>
-      {staff && <p>{data.customer_name} · {data.email} · Customer #{data.user_id}</p>}
+      {staff && <p id="order-customer">{data.customer_name} · {data.email} · Customer #{data.user_id}</p>}
       <p>Payment: {lifecycleLabel(data.payment_status)}{Number(data.refunded)>0 && ' · Refunded '+money(data.refunded,data.currency)}</p>
       {data.invoice_no && <p><Link to={'/operational-invoices/'+id}>Invoice {data.invoice_no}, payment history and PDF</Link></p>}
-      {(data.assigned_courier || data.courier_company) && <p>Courier: {data.assigned_courier || data.courier_company}</p>}
+      {(data.assigned_courier || data.courier_company) && <p id="order-courier">Courier: {data.assigned_courier || data.courier_company}</p>}
       {!staff && <p><Link to={'/store/account/support?order='+id}>Contact support about this order</Link></p>}
       {!staff && data.shipment_history.some(entry=>['failed','rescheduled','returned'].includes(entry.status)) &&
         <details><summary>Delivery attempts and schedule changes</summary><ul>

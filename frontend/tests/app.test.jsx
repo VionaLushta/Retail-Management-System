@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { createApi, ApiError } from '../src/services/api';
 import { allowed, cartTotal, pence, money, cartCompatiblePrice } from '../src/services/policy';
 import { createDemoApi, demoUser, products } from '../src/demo/fixtures';
-import { AppProvider } from '../src/contexts/AppContext';
+import { AppProvider, startsInDemo } from '../src/contexts/AppContext';
 import AppRoutes from '../src/routes/AppRoutes';
 import { localProxy } from '../vite.config';
 import { imageFor, provenance } from '../src/services/product-images';
@@ -273,8 +273,27 @@ test('demo cart quantities calculate correctly and checkout cannot submit',async
   fireEvent.click(screen.getByRole('button',{name:'Increase WHITE HANGING HEART T-LIGHT HOLDER'}));
   assert.ok(screen.getAllByText('£5.10').length>=1);
   fireEvent.click(screen.getByRole('link',{name:'Review checkout'}));
-  assert.equal(screen.getByRole('button',{name:'Place order — unavailable'}).disabled,true);
-  assert.equal(screen.getByLabelText('Email').matches(':disabled'),true);
+  assert.equal(screen.getByRole('button',{name:/^Place order/}).disabled,true);
+  assert.equal(screen.getByLabelText('Email').autocomplete,'off');
+  assert.equal(screen.getByLabelText('Email').value,'');
+  const preview={
+    'First name':'Demo','Last name':'Customer','Email':'preview@example.test',
+    'Delivery address':'1 Preview Street',City:'Preview City','Postal code':'10000',
+  };
+  for(const [label,value] of Object.entries(preview)) fireEvent.change(screen.getByLabelText(label),{target:{value}});
+  fireEvent.click(screen.getByRole('button',{name:'Review delivery details'}));
+  assert.ok(await screen.findByRole('heading',{name:'Order review preview'}));
+  assert.ok(screen.getByText('preview@example.test'));
+  assert.equal(screen.getByRole('button',{name:/^Place order/}).disabled,true);
+  fireEvent.click(screen.getByRole('button',{name:'Back to edit details'}));
+  fireEvent.change(screen.getByLabelText('Email'),{target:{value:'not-an-email'}});
+  fireEvent.click(screen.getByRole('button',{name:'Review delivery details'}));
+  assert.ok(screen.getByRole('heading',{name:'Delivery details preview'}));
+  fireEvent.change(screen.getByLabelText('Email'),{target:{value:preview.Email}});
+  fireEvent.click(screen.getByRole('button',{name:'Review delivery details'}));
+  fireEvent.click(screen.getByRole('link',{name:'Continue to live customer checkout'}));
+  assert.ok(await screen.findByRole('heading',{name:'Customer sign in'}));
+  assert.ok(screen.getByRole('button',{name:/Continue to live sign-in/}));
 });
 test('catalog quick add enforces availability and the current stock limit', async () => {
   const available={product_id:3,stock_code:'TEST-A',description:'Synthetic active product',
@@ -551,11 +570,41 @@ test('login error clears password and keeps sign-in usable',async()=>{
   fireEvent.click(await screen.findByRole('button',{name:'Sign in securely'}));
   assert.ok(await screen.findByRole('alert'));assert.equal(screen.getByLabelText('Password').value,'');
 });
+test('Super Admin demo displays the operational menu without showing live records',async()=>{
+  mount('/app/orders');
+  assert.ok(await screen.findByRole('heading',{name:'Orders',exact:true}));
+  assert.ok(screen.getByRole('table',{name:'Orders demo sample'}));
+  assert.ok(screen.getByRole('button',{name:'Open live Orders'}));
+  for (const name of ['Orders','Inventory','AI & Business Intelligence','Expenses','Logistics','Communication Center']) {
+    assert.ok(screen.getByRole('navigation',{name:'Workspace navigation'}).querySelector('[aria-label="'+name+'"]'));
+  }
+  assert.equal(screen.queryByRole('button',{name:'Export CSV'}),null);
+});
+
+test('demo build settings respect explicit login and a live choice after reload',()=>{
+  assert.equal(startsInDemo('demo','/admin'),true);
+  assert.equal(startsInDemo('demo','/login/super-admin'),false);
+  window.sessionStorage.setItem('retail-workspace-mode','live');
+  assert.equal(startsInDemo('demo','/app/orders'),false);
+});
+test('an existing Super Admin session returns from demo to the requested live page',async()=>{
+  let inventoryRequests = 0;
+  mount('/app/inventory',true,()=>({
+    me:async()=>demoUser('super_admin'),
+    list:async(resource)=>{assert.equal(resource,'inventory');inventoryRequests++;return {items:[],total:0};},
+  }));
+  assert.ok(await screen.findByRole('table',{name:'Inventory demo sample'}));
+  assert.equal(inventoryRequests,0);
+  fireEvent.click(screen.getByRole('button',{name:'Open live Inventory'}));
+  await screen.findByRole('heading',{name:'Inventory',exact:true});
+  await waitFor(()=>assert.ok(inventoryRequests>0));
+  assert.equal(screen.queryByRole('table',{name:'Inventory demo sample'}),null);
+});
 test('product creation is available to live Super Admin only',async()=>{
   mount('/app/products');
   await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');
   assert.equal(screen.queryByRole('button',{name:'Create product'}),null);
-  assert.equal(screen.queryByRole('link',{name:'Inventory'}),null);
+  assert.ok(screen.getByRole('link',{name:'Inventory'}));
   cleanup();
   mount('/app/products',false,()=>({
     me:async()=>demoUser('super_admin'), list:async()=>({items:[],total:0}),

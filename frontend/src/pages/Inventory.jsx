@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
@@ -73,7 +73,7 @@ export default function Inventory() {
   }
 
   return <>
-    <PageHeading title="Inventory" description="Set available quantities and review active products with five units or fewer."/>
+    <PageHeading action={<Link className="button secondary" to="/app/inventory/movements">Product Movement &amp; Tracking</Link>} title="Inventory" description="Set available quantities and review active products with five units or fewer."/>
     {feedback && <p className={feedback.error ? 'field-error' : 'notice'}
       role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
     <section className="panel records-panel">
@@ -109,7 +109,7 @@ export default function Inventory() {
           <table aria-label="Inventory stock">
             <thead><tr><th scope="col">Product</th><th scope="col">Stock</th><th scope="col">Adjust quantity</th></tr></thead>
             <tbody>{state.data.items.map(product => <tr key={product.product_id}>
-              <td><strong>{productName(product)}</strong><br/>{product.stock_code}</td>
+              <td><strong>{productName(product)}</strong><br/>{product.stock_code}<br/><Link className="text-link" to={'/app/inventory/movements?product_id='+product.product_id}>Movement history</Link></td>
               <td>{product.stock_quantity == null ? 'Tracking unavailable' : <>
                 {product.stock_quantity} {product.stock_quantity <= 5 && product.is_active && <Badge>Low stock</Badge>}
               </>}</td>

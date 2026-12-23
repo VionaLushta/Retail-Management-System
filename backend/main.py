@@ -24,6 +24,7 @@ from .communication import router as communication_router
 from .product_pricing import router as pricing_router
 from .operations import router as operations_router
 from .customer_experience import router as experience_router
+from . import product_movements  # Register movement routes on the lifecycle router.
 from .order_lifecycle import router as lifecycle_router
 from .bi_routes import router as bi_router
 from .database import DatabaseAccessError, check_database_readiness, read_only_connection

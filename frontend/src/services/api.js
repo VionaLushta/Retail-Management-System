@@ -170,6 +170,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
       return request('/inventory/' + id + '/operations', { method: 'POST', body });
     },
+    productMovements(filters, signal) {
+      const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== '' && value != null));
+      return request('/inventory-movements?' + query, {signal, download:Boolean(filters.export)});
+    },
     inventoryHistory(id, page = 1, signal) {
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
       return request('/inventory/' + id + '/history?' + new URLSearchParams({ page }), { signal });

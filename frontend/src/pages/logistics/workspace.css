@@ -66,7 +66,7 @@
 .lg-popover :is(a,button):hover { background: var(--lg-mint); }
 .lg-menu,.lg-overlay { display: none; }
 .lg-main { padding: clamp(14px, 2.4vw, 34px); }
-.lg-workspace-return { padding: 14px clamp(14px, 2.4vw, 34px) 0; }
+.lg-workspace-return { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px clamp(14px, 2.4vw, 34px) 0; }
 .lg-stack { display: grid; gap: 18px; min-width: 0; }
 .lg-page-head,.lg-panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
 .lg-page-head { margin-bottom: 2px; align-items: center; }

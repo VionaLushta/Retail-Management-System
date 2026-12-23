@@ -1,7 +1,7 @@
 import React, { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes, Link, useLocation, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
-import { allowed, roles } from '../services/policy';
+import { allowed, roles, superAdminReturn } from '../services/policy';
 import AdminLayout from '../layouts/AdminLayout';
 import RecordsLayout from '../layouts/RecordsLayout';
 import StoreLayout from '../layouts/StoreLayout';
@@ -10,11 +10,12 @@ import AccountForm from '../pages/AccountForms';
 import ChangeAccountRole from '../pages/ChangeAccountRole';
 import { StoreHome, Wishlist, Catalog, StoreProduct, Cart, Checkout, Account, Orders, OrderDetails, StaffOrders, Invoices } from '../pages/StorePages';
 import { OrderHistory, OrderDetails as ReceiptDetails } from '../pages/OrderHistory';
-import { Empty } from '../components/UI';
+import { Empty, PageHeading } from '../components/UI';
 import CommunicationCenter, { NotificationCenter } from '../components/Communication';
 import { NotificationSettings } from '../pages/CustomerExperience';
 
 const Expenses = lazy(() => import('../pages/Expenses'));
+const ProductMovements = lazy(() => import('../pages/ProductMovements'));
 const Inventory = lazy(() => import('../pages/Inventory'));
 const BusinessIntelligence = lazy(() => import('../pages/BusinessIntelligence'));
 const AccountSecurity = lazy(() => import('../pages/AccountSecurity'));
@@ -37,6 +38,8 @@ export function RequireSession({ store = false, administrator = false, liveOnly 
   const location = useLocation();
   if (loading) return <main className="loading" role="status">Checking your session…</main>;
   if (administrator) return user?.role === 'super_admin' ? children : <Navigate to="/login/super-admin" replace/>;
+  const staffReturn = !store && superAdminReturn(location.pathname);
+  if (!user && staffReturn) return <Navigate to="/login/super-admin" state={{staffReturn}} replace/>;
   if (!user) return <Navigate to={store ? "/login/customer" : "/login"} state={{ checkout: location.pathname === "/store/checkout" }} replace/>;
   const permitted = store ? user.role === 'customer' : roles[user.role]?.pages.length > 0;
   if (!permitted || (liveOnly && demo)) return <Navigate to="/unauthorized" replace/>;
@@ -46,6 +49,56 @@ export function Access({ page, liveOnly = false, children }) {
   const { user, demo } = useApp();
   return !(liveOnly && demo) && allowed(user?.role, page, demo) ? children : <Navigate to="/unauthorized" replace/>;
 }
+const operationalModules = {
+  orders: ['Orders', ['Order', 'Stage', 'Delivery note'], [
+    ['DEMO-101', 'Delivered', 'Handed to the customer'],
+    ['DEMO-102', 'Out for delivery', 'Assigned to the sample courier'],
+    ['DEMO-103', 'Failed delivery', 'Customer unavailable'],
+  ]],
+  inventory: ['Inventory', ['Product', 'Available', 'Last stock event'], [
+    ['Sample ceramic mug', '18', 'Replenished by 12 units'],
+    ['Sample cotton tote', '3', 'Reserved for a sample order'],
+  ]],
+  intelligence: ['AI & Business Intelligence', ['Analysis', 'Illustrative output'], [
+    ['Sales forecasting', '7-day example: 24 units'],
+    ['Customer segmentation', 'RFM example: high-value customer'],
+    ['Market basket', 'Example pair: ceramic mug and cotton tote'],
+  ]],
+  logistics: ['Logistics', ['Order', 'Assignment', 'Shipment stage'], [
+    ['DEMO-101', 'Sample courier', 'Delivered'],
+    ['DEMO-102', 'Sample courier', 'Out for delivery'],
+    ['DEMO-103', 'Sample courier', 'Failed delivery'],
+  ]],
+};
+
+function OperationalAccess({ page, children }) {
+  const { user, demo, exitDemo } = useApp();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  if (!allowed(user?.role, page, demo)) return <Navigate to="/unauthorized" replace/>;
+  if (!demo) return children;
+  const [title, columns, rows] = operationalModules[page];
+  return <>
+    <PageHeading title={title} description="Synthetic demonstration. Live records and changes require an authorized account."
+      action={<button className="button primary" onClick={() => {
+        exitDemo();
+        navigate('/login/super-admin', { state: { staffReturn: pathname } });
+      }}>Open live {title}</button>}/>
+    <section className="panel table-scroll">
+      <table aria-label={title + ' demo sample'}>
+        <thead><tr>{columns.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <tbody>{rows.map(row => <tr key={row[0]}>{row.map((value, index) =>
+          <td key={columns[index]}>{value}</td>)}</tr>)}</tbody>
+      </table>
+    </section>
+  </>;
+}
+
+function MovementRoute() {
+  const { search } = useLocation();
+  return <OperationalAccess page="inventory"><ProductMovements key={search}/></OperationalAccess>;
+}
+
 function AccountHome({ entry = false }) {
   const { user,loading } = useApp();
   if (loading) return <p role="status" className="loading">Checking your session…</p>;
@@ -100,10 +153,12 @@ export default function AppRoutes() {
       <Route path="products/:id/preview" element={<Access page="products" liveOnly><StoreProduct preview/></Access>}/>
       {['products','customers','invoices'].map(resource => <Route key={resource} path={`${resource}/:id?`}
         element={<Access page={resource}><RecordRoute key={resource} resource={resource}/></Access>}/>)}
-      <Route path="intelligence" element={<Access page="intelligence" liveOnly><BusinessIntelligence/></Access>}/>
-      <Route path="inventory" element={<Access page="inventory" liveOnly><Inventory/></Access>}/>
-      <Route path="orders" element={<Access page="orders" liveOnly><StaffOrders/></Access>}/>
-      <Route path="orders/:id" element={<Access page="orders" liveOnly><OrderDetails staff/></Access>}/>
+      <Route path="intelligence" element={<OperationalAccess page="intelligence"><BusinessIntelligence/></OperationalAccess>}/>
+      <Route path="inventory/movements" element={<MovementRoute/>}/>
+      <Route path="inventory" element={<OperationalAccess page="inventory"><Inventory/></OperationalAccess>}/>
+      <Route path="orders" element={<OperationalAccess page="orders"><StaffOrders/></OperationalAccess>}/>
+      <Route path="logistics" element={<OperationalAccess page="logistics"><Navigate to="/logistics-manager" replace/></OperationalAccess>}/>
+      <Route path="orders/:id" element={<OperationalAccess page="orders"><OrderDetails staff/></OperationalAccess>}/>
 <Route path="reports" element={<Access page="reports"><Reports/></Access>}/><Route path="expenses" element={<Access page="expenses"><Expenses/></Access>}/>
     </Route>
     <Route path="/store" element={<StorefrontAccess/>}>

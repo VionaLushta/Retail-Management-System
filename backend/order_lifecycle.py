@@ -103,12 +103,20 @@ def staff_lifecycle(stage: Stage | None = None, search: Annotated[str,Query(max_
 def export_rows(rows, format):
     columns=('order_id','customer_name','email','status','shipment_status','total','currency','payment_method',
              'payment_status','assigned_courier','address','city','postal_code','country','created_at','invoice_no','items')
+    def item_cell(row, field):
+        if field == 'items':
+            return ', '.join(f"{item['quantity']} × {item.get('description') or item.get('stock_code','')}" for item in row['items'])
+        return row[field]
+
+    return export_table(rows,format,columns,'orders','Operational orders',item_cell)
+
+
+def export_table(rows, format, columns, filename, sheet_name, cell=lambda row, field: row[field]):
     def safe(value):
         value='' if value is None else str(value)
         return "'" + value if value.lstrip().startswith(('=','+','-','@')) or value.startswith(('\t','\r','\n')) else value
     def cells(row):
-        return [safe(', '.join(f"{item['quantity']} × {item.get('description') or item.get('stock_code','')}"
-                               for item in row['items']) if field=='items' else row[field]) for field in columns]
+        return [safe(cell(row,field)) for field in columns]
     if format=='csv':
         out=StringIO()
         writer=csv.writer(out)
@@ -118,14 +126,14 @@ def export_rows(rows, format):
     else:
         from openpyxl import Workbook
         book=Workbook(write_only=True)
-        sheet=book.create_sheet('Operational orders')
+        sheet=book.create_sheet(sheet_name)
         sheet.append(columns)
         for row in rows:
             sheet.append(cells(row))
         out=BytesIO()
         book.save(out)
         content,media=out.getvalue(),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    return Response(content,media_type=media,headers={'Content-Disposition':f'attachment; filename="orders.{format}"'})
+    return Response(content,media_type=media,headers={'Content-Disposition':f'attachment; filename="{filename}.{format}"'})
 
 
 @router.get('/my/order-lifecycle')
