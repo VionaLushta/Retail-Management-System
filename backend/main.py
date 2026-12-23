@@ -55,7 +55,12 @@ async def lifespan(application):
     try:
         if neon:
             try:
-                neon_runtime.activate()
+                expected_profile = ('retail-api' if production
+                                    else neon_runtime.DEVELOPMENT_PROFILE)
+                selected_profile = os.getenv('NEON_RUNTIME_PROFILE', expected_profile)
+                if selected_profile != expected_profile:
+                    raise RuntimeError('Local runtime must use the isolated development branch.')
+                neon_runtime.activate(selected_profile)
                 with contextmanager(read_only_connection)() as reader:
                     if production:
                         check_database_readiness(reader)
@@ -176,7 +181,7 @@ async def database_configuration_error(request: Request, exc: ConfigurationError
     # Never interpolate the exception or configuration values into logs/responses.
     logger.warning('Database configuration unavailable. Local profile: check root .env '
                    '(PGDATABASE, API_PGUSER, API_PGPASSWORD). '
-                   'Neon profile: use backend.neon_local with the existing protected runtime artifact. '
+                   'Neon profile: use backend.neon_development_local with the branch-pinned runtime artifact. '
                    'backend/.env is for SMTP and the optional account writer.')
     return error(503, 'database_unavailable', 'Database temporarily unavailable.')
 

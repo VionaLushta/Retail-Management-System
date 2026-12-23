@@ -15,6 +15,9 @@ import subprocess
 import tempfile
 
 ENDPOINT_SHA256 = '991f7dff6ee17f8e5723d1ec0fc088770fe41a32eb7f791b80bfbfb0f9f146f9'
+DEVELOPMENT_ENDPOINT_SHA256 = '1eb8a22a74e3cb6aeb2f13646d29d28f92edfa63c44e44fc5cc69c228e683306'
+DEVELOPMENT_BRANCH_ID = 'br-wild-bread-ba82ry1g'
+DEVELOPMENT_PROFILE = 'retail-development'
 CA_SHA256 = '22b557a27055b33606b6559f37703928d3e4ad79f110b407d04986e1843543d1'
 ROLE = 'retail_api_readonly'
 TABLES = frozenset({'users','customers','products','invoices','invoice_items'})
@@ -23,6 +26,7 @@ ORDER_HISTORY_COLUMNS = {'order_id', 'user_id', 'request_id', 'items', 'total', 
 EXPENSE_READ_COLUMNS = {'expense_id', 'category', 'description', 'amount', 'expense_date', 'cancelled_at'}
 _required = False
 _cached = None
+_active_profile = 'retail-api'
 logger = logging.getLogger(__name__)
 
 
@@ -51,28 +55,44 @@ def required():
     return _required
 
 
-def paths():
+def active_profile():
+    """Return the profile selected for this process without loading credentials."""
+    return _active_profile
+
+
+def paths(profile=None):
     require(os.name == 'nt' and bool(os.environ.get('APPDATA')))
+    selected = profile or _active_profile
+    directories = {
+        'retail-api': 'retail-api-runtime',
+        DEVELOPMENT_PROFILE: 'retail-development-runtime',
+    }
+    require(selected in directories)
     base = Path(os.environ['APPDATA'])/'postgresql'
     require(base.is_absolute() and base.resolve() == base)
-    return base/'retail-api-runtime/runtime.json', base/'neon-isrg-root-x1.pem'
+    return base/directories[selected]/'runtime.json', base/'neon-isrg-root-x1.pem'
 
 
 def ordinary(path):
     require(not path.is_symlink() and not (getattr(path.lstat(),'st_file_attributes',0) & 0x400))
 
 
-def verify_acl():
+def verify_acl(profile=None):
     # Separate stderr prevents Windows CLIXML progress from corrupting JSON.
+    selected = profile or _active_profile
+    directories = {'retail-api': 'retail-api-runtime', DEVELOPMENT_PROFILE: 'retail-development-runtime'}
+    require(selected in directories)
+    directory = directories[selected]
     script = r"""$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';
 $sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;
-$allowed=@($sid,'S-1-5-18');$p=Join-Path $env:APPDATA 'postgresql/retail-api-runtime';
+$allowed=@($sid,'S-1-5-18');$p=Join-Path $env:APPDATA 'postgresql/PROFILE_DIRECTORY';
 $ok=$true;foreach($path in @($p,(Join-Path $p 'runtime.json'))){
 $a=Get-Acl -LiteralPath $path;$rules=@($a.Access);
 $ok=$ok -and ($allowed -contains $a.GetOwner([System.Security.Principal.SecurityIdentifier]).Value) -and ($rules.Count -gt 0);
 if($path -eq $p){$ok=$ok -and $a.AreAccessRulesProtected};
 foreach($r in $rules){$ok=$ok -and ($r.AccessControlType.ToString() -eq 'Allow') -and ($allowed -contains $r.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value)}};
 @{valid=$ok}|ConvertTo-Json -Compress"""
+    script = script.replace('PROFILE_DIRECTORY', directory)
     executable = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
     # Wait for the direct process, never for pipe EOF held by a descendant.
     with tempfile.TemporaryFile() as output:
@@ -118,11 +138,14 @@ def decrypt(encoded):
         free(outgoing.pbData)
 
 
-def validate_connection(kwargs):
-    _, ca = paths()
+def validate_connection(kwargs, profile=None):
+    selected = profile or _active_profile
+    pins = {'retail-api': ENDPOINT_SHA256, DEVELOPMENT_PROFILE: DEVELOPMENT_ENDPOINT_SHA256}
+    require(selected in pins)
+    _, ca = paths(selected)
     require(set(kwargs) == {'host','port','dbname','user','password','sslmode','sslrootcert'})
     require(type(kwargs['host']) is str and '-pooler' not in kwargs['host']
-            and hashlib.sha256(kwargs['host'].encode()).hexdigest() == ENDPOINT_SHA256, 'endpoint_pin')
+            and hashlib.sha256(kwargs['host'].encode()).hexdigest() == pins[selected], 'endpoint_pin')
     require(type(kwargs['port']) is int and kwargs['port'] == 5432
             and kwargs['dbname'] == 'neondb' and kwargs['user'] == ROLE
             and kwargs['sslmode'] == 'verify-full', 'port_database_role_tls_configuration')
@@ -133,17 +156,18 @@ def validate_connection(kwargs):
             and hashlib.sha256(ca.read_bytes()).hexdigest() == CA_SHA256, 'ca_path_or_hash')
 
 
-def load_runtime_config():
+def load_runtime_config(profile=None):
     global _cached
+    selected = profile or _active_profile
     stage = 'runtime_paths'
     try:
         if _cached is None:
-            profile, _ = paths()
+            profile_path, _ = paths(selected)
             stage = 'profile_file'
-            ordinary(profile.parent);ordinary(profile)
-            require(profile.resolve() == profile and profile.stat().st_size <= 65536)
+            ordinary(profile_path.parent);ordinary(profile_path)
+            require(profile_path.resolve() == profile_path and profile_path.stat().st_size <= 65536)
             stage = 'profile_ntfs_acl'
-            verify_acl()
+            verify_acl(selected)
             def unique(pairs):
                 result = {}
                 for key,value in pairs:
@@ -151,7 +175,7 @@ def load_runtime_config():
                     result[key] = value
                 return result
             stage = 'profile_json'
-            data = json.loads(profile.read_text(encoding='utf-8-sig'),object_pairs_hook=unique)
+            data = json.loads(profile_path.read_text(encoding='utf-8-sig'),object_pairs_hook=unique)
             stage = 'profile_envelope'
             require(set(data) == {'format','password_protection','environment','NEON_API_PGPASSWORD_DPAPI'}
                 and data['format'] == 'retail-runtime-dpapi-v1'
@@ -168,27 +192,34 @@ def load_runtime_config():
                 user=env['NEON_API_PGUSER'],password=password,
                 sslmode=env['NEON_PGSSLMODE'],sslrootcert=env['NEON_PGSSLROOTCERT'])
             stage = 'target_role_tls_ca_validation'
-            validate_connection(candidate)
+            validate_connection(candidate, selected)
             _cached = candidate
         # Recheck host/role/TLS and actual CA bytes before every connection.
         stage = 'cached_target_role_tls_ca_validation'
-        validate_connection(_cached)
+        validate_connection(_cached, selected)
         return dict(_cached)
     except Exception as exc:
         report_failure(stage, exc)
         raise NeonRuntimeError() from None
 
 
-def activate():
-    global _required
+def activate(profile='retail-api'):
+    global _required, _cached, _active_profile
     # Latch BEFORE loading: failure must never allow local fallback in this process.
     _required = True
+    if profile not in ('retail-api', DEVELOPMENT_PROFILE):
+        report_failure('profile_selection', NeonRuntimeError())
+        raise NeonRuntimeError()
+    if profile != _active_profile:
+        _cached = None
+    _active_profile = profile
     return load_runtime_config()
 
 
 def clear_credentials():
-    global _cached
+    global _cached, _active_profile
     _cached = None  # Keep the Neon-only latch; Python strings cannot guarantee zeroization.
+    _active_profile = 'retail-api'
 
 
 def verify_session(db, kwargs):
@@ -198,6 +229,10 @@ def verify_session(db, kwargs):
         stage = 'session_database_role_readonly'
         identity = db.execute("SELECT current_database() AS db,current_user AS role,session_user AS login,current_setting('transaction_read_only') AS readonly").fetchone()
         require(identity == dict(db='neondb',role=ROLE,login=ROLE,readonly='on'))
+        if _active_profile == DEVELOPMENT_PROFILE:
+            stage = 'development_branch_identity'
+            branch = db.execute("SELECT current_setting('neon.branch_id',true) AS branch").fetchone()
+            require(branch and branch['branch'] == DEVELOPMENT_BRANCH_ID, 'development_branch_identity')
         stage = 'role_attributes'
         flags = db.execute('SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolinherit FROM pg_roles WHERE rolname=current_user').fetchone()
         require(flags and flags['rolcanlogin'] is True and not any(value for key,value in flags.items() if key != 'rolcanlogin'))

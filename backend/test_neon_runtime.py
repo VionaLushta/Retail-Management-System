@@ -17,7 +17,7 @@ from unittest.mock import MagicMock, Mock, patch
 import psycopg
 from fastapi.testclient import TestClient
 from . import neon_runtime as secure
-from . import neon_local
+from . import neon_local, neon_development_local
 from . import database, config, main
 
 HOST='ep-synthetic.us-east-2.aws.neon.tech'
@@ -47,10 +47,15 @@ class ProfileTests(unittest.TestCase):
         self.driver=self.enterContext(patch.object(psycopg,'connect',side_effect=AssertionError('Live DB forbidden')))
         self.enterContext(patch.object(secure,'_cached',None))
         self.enterContext(patch.object(secure,'_required',False))
+        self.enterContext(patch.object(secure,'_active_profile','retail-api'))
+        self.endpoint_pin = secure.ENDPOINT_SHA256
+        self.development_pin = secure.DEVELOPMENT_ENDPOINT_SHA256
         root=Path(self.enterContext(tempfile.TemporaryDirectory(prefix='neon-profile-offline-'))).resolve()
+        self.path_builder = secure.paths
         self.profile=root/'runtime.json';self.ca=root/'ca.pem';self.ca.write_bytes(b'SYNTHETIC_CA')
         self.enterContext(patch.object(secure,'paths',return_value=(self.profile,self.ca)))
         self.enterContext(patch.object(secure,'ENDPOINT_SHA256',hashlib.sha256(HOST.encode()).hexdigest()))
+        self.enterContext(patch.object(secure,'DEVELOPMENT_ENDPOINT_SHA256',hashlib.sha256(HOST.encode()).hexdigest()))
         self.enterContext(patch.object(secure,'CA_SHA256',hashlib.sha256(self.ca.read_bytes()).hexdigest()))
         self.acl=self.enterContext(patch.object(secure,'verify_acl'))
         self.decrypt=self.enterContext(patch.object(secure,'decrypt',return_value=SECRET))
@@ -104,11 +109,12 @@ class ProfileTests(unittest.TestCase):
     def test_normal_configuration_and_latched_launcher_cannot_fall_back(self):
         with patch.dict(os.environ,{'DB_ENV':'neon_development'},clear=True):
             self.assertEqual(config.database_config().kwargs['user'],'retail_api_readonly')
-        secure.activate()
+            self.assertEqual(secure.active_profile(),secure.DEVELOPMENT_PROFILE)
+        secure.activate(secure.DEVELOPMENT_PROFILE)
         with patch.dict(os.environ,{'DB_ENV':'local','PGDATABASE':'retail_management_db'},clear=True):
             self.assertEqual(config.database_config().profile,'neon_development')
         secure.clear_credentials();self.profile.unlink()
-        with patch.dict(os.environ,{'DB_ENV':'local'},clear=True), self.assertRaises(secure.NeonRuntimeError):
+        with patch.dict(os.environ,{'DB_ENV':'local'},clear=True), self.assertRaises(config.ConfigurationError):
             config.database_config()
 
     def test_plaintext_and_target_overrides_cannot_bypass_profile(self):
@@ -134,6 +140,18 @@ class ProfileTests(unittest.TestCase):
         actual={n.targets[0].id:ast.literal_eval(n.value) for n in source.body if isinstance(n,ast.Assign)
                 and isinstance(n.targets[0],ast.Name) and n.targets[0].id in pins}
         self.assertEqual(actual,pins)
+
+    def test_development_runtime_has_a_separate_profile_path_and_branch_pin(self):
+        self.assertEqual(secure.DEVELOPMENT_BRANCH_ID, 'br-wild-bread-ba82ry1g')
+        self.assertNotEqual(self.development_pin, self.endpoint_pin)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='neon-dev-profile-path-'))).resolve()
+        with patch.dict(os.environ, {'APPDATA': str(root)}, clear=True):
+            dev_profile, dev_ca = self.path_builder(secure.DEVELOPMENT_PROFILE)
+            default_profile, default_ca = self.path_builder('retail-api')
+        self.assertEqual(dev_profile.parent.name, 'retail-development-runtime')
+        self.assertEqual(default_profile.parent.name, 'retail-api-runtime')
+        self.assertEqual(dev_ca, default_ca)
+        self.assertNotEqual(dev_profile, default_profile)
 
 
 class ACLHelperTests(unittest.TestCase):
@@ -164,6 +182,7 @@ class ACLHelperTests(unittest.TestCase):
 class SessionTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(secure,'_required',False))
+        self.enterContext(patch.object(secure,'_active_profile','retail-api'))
         self.db=Mock();self.db.pgconn.ssl_in_use=True;self.db.info.host=HOST;self.db.info.port=5432
         self.identity=dict(db='neondb',role=secure.ROLE,login=secure.ROLE,readonly='on')
         self.flags=dict(rolcanlogin=True,rolsuper=False,rolcreatedb=False,rolcreaterole=False,
@@ -182,10 +201,21 @@ class SessionTests(unittest.TestCase):
         elif 'SELECT n.nspname,c.relname' in query:cursor.fetchall.return_value=self.access
         elif 'SELECT attname FROM pg_attribute' in query:
             cursor.fetchall.return_value = [{'attname': column} for column in self.order_columns]
+        elif 'current_setting(\'neon.branch_id\',true)' in query:
+            cursor.fetchone.return_value={'branch':secure.DEVELOPMENT_BRANCH_ID}
         else:cursor.fetchone.return_value=self.forbidden
         return cursor
 
     def test_successful_read_only_session(self):secure.verify_session(self.db,self.kwargs)
+
+    def test_development_profile_requires_exact_branch_identity(self):
+        with patch.object(secure,'_active_profile',secure.DEVELOPMENT_PROFILE):
+            secure.verify_session(self.db,self.kwargs)
+            self.db.execute.side_effect = lambda query, params=None: (
+                Mock(fetchone=Mock(return_value={'branch':'br-unapproved'}))
+                if 'current_setting(\'neon.branch_id\',true)' in query else self.execute(query, params))
+            with self.assertRaises(secure.NeonRuntimeError):
+                secure.verify_session(self.db,self.kwargs)
 
     def test_optional_order_status_grant_does_not_allow_customer_contact_columns(self):
         self.access.append(dict(nspname='public', relname='customer_orders',
@@ -253,9 +283,37 @@ class StartupTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ,{'APP_ENV':'test','DB_ENV':'local'},clear=True))
 
     def test_dedicated_startup_is_loopback_single_process_and_clears_secrets(self):
-        with patch.object(secure,'activate') as activate,patch('uvicorn.run') as run,patch.object(secure,'clear_credentials') as clear:
+        from . import account_database
+        @contextmanager
+        def writer():
+            yield Mock()
+        with patch.object(secure,'activate') as activate,patch('uvicorn.run') as run, \
+             patch.object(account_database,'account_connection',writer), \
+             patch.object(secure,'clear_credentials') as clear:
             self.assertEqual(neon_local.main([]),0)
-        activate.assert_called_once();clear.assert_called_once()
+        activate.assert_called_once_with(secure.DEVELOPMENT_PROFILE);clear.assert_called_once()
+        self.assertEqual(run.call_args.kwargs,dict(host='127.0.0.1',port=8000,proxy_headers=False,
+            access_log=False,workers=1,reload=False))
+
+    def test_development_launcher_selects_the_branch_pinned_runtime_and_writer_preflight(self):
+        from . import account_database
+        account_calls = []
+        @contextmanager
+        def writer():
+            account_calls.append(True)
+            yield Mock()
+        selected_profile = []
+        def run_server(*args, **kwargs):
+            selected_profile.append(os.environ.get('NEON_RUNTIME_PROFILE'))
+        with patch.object(secure,'activate') as activate, \
+             patch.object(secure,'clear_credentials') as clear, \
+             patch.object(account_database,'account_connection',writer), \
+             patch('uvicorn.run',side_effect=run_server) as run:
+            self.assertEqual(neon_development_local.main([]),0)
+        activate.assert_called_once_with(secure.DEVELOPMENT_PROFILE)
+        clear.assert_called_once()
+        self.assertEqual(account_calls, [True])
+        self.assertEqual(selected_profile, [secure.DEVELOPMENT_PROFILE])
         self.assertEqual(run.call_args.kwargs,dict(host='127.0.0.1',port=8000,proxy_headers=False,
             access_log=False,workers=1,reload=False))
 
@@ -284,9 +342,22 @@ class StartupTests(unittest.TestCase):
                 with TestClient(main.app):pass
             self.assertNotIn(SECRET,str(error.exception));clear.assert_called_once()
 
+    def test_local_app_rejects_production_runtime_profile_before_connecting(self):
+        with patch.dict(os.environ,{'APP_ENV':'development','DB_ENV':'neon_development',
+                                    'NEON_RUNTIME_PROFILE':'retail-api'}), \
+             patch.object(secure,'activate') as activate:
+            with self.assertRaises(RuntimeError):
+                with TestClient(main.app):pass
+        activate.assert_not_called()
+
     def test_server_failure_or_cancellation_clears_cached_credentials(self):
+        from . import account_database
+        @contextmanager
+        def writer():
+            yield Mock()
         for error,code in ((RuntimeError(SECRET),1),(KeyboardInterrupt(),0)):
             with patch.object(secure,'activate'),patch('uvicorn.run',side_effect=error), \
+                 patch.object(account_database,'account_connection',writer), \
                  patch.object(secure,'clear_credentials') as clear,redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(neon_local.main([]),code)
             clear.assert_called_once();self.assertNotIn(SECRET,output.getvalue())
@@ -322,7 +393,7 @@ class StartupTests(unittest.TestCase):
         source=source[:begin]+'    $listeners = @()'+source[end:]
         source=source.replace('$project = Split-Path -Parent $PSScriptRoot',
             "$project = '"+str(root).replace("'","''")+"'")
-        invocation='& $python -B -m backend.neon_local'
+        invocation='& $python -B -m backend.neon_development_local'
         self.assertEqual(source.count(invocation),1)
         source=source.replace(invocation,
             "& $python -B -c 'import time; time.sleep(1); print(12345)'")
@@ -334,7 +405,7 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(result.returncode,0)
         self.assertGreaterEqual(time.monotonic()-started,1)
         self.assertIn('12345',result.stdout)
-        self.assertIn('NEON_LOCAL_PROCESS_EXITED: exit_code=0',result.stdout)
+        self.assertIn('NEON_DEVELOPMENT_PROCESS_EXITED: exit_code=0',result.stdout)
 
 
 if __name__ == '__main__':unittest.main()
