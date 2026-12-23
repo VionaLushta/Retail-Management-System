@@ -117,8 +117,13 @@ class OrderSummary(BaseModel):
 
 
 class PurchasedItem(OrderItem):
-    stock_code: str
-    description: str | None
+    # A purchased product snapshot can include newer catalog pricing fields
+    # (for example regular_eur) that are not checkout line fields.
+    model_config = ConfigDict(extra='ignore')
+    # Older persisted orders may predate the catalog snapshot fields. Keep
+    # their order details readable without inventing SKU metadata.
+    stock_code: str | None = None
+    description: str | None = None
 
 
 class OrderDetail(OrderSummary):

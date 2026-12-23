@@ -7,9 +7,9 @@ from unittest.mock import Mock, patch
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from . import auth, orders, order_email
+from . import auth, orders, order_email, order_lifecycle
 from .main import app
-from .orders import CheckoutRequest, save_order
+from .orders import CheckoutRequest, OrderDetail, save_order
 
 
 class OrderTests(TestCase):
@@ -22,6 +22,27 @@ class OrderTests(TestCase):
             delivery=dict(first_name='Test', last_name='Recipient', courier='ylli'),
         )
         self.db = Mock()
+
+    def test_detail_response_accepts_legacy_item_without_catalog_snapshot_fields(self):
+        detail = dict(order_id=9, user_id=12, total='7.50', status='pending',
+                      created_at=datetime.now(timezone.utc), payment_method='card',
+                      address=None, city=None, postal_code=None, country=None, phone=None,
+                      items=[dict(product_id=2, quantity=3, unit_price='2.50', regular_eur='12.50')],
+                      recipient_first_name=None, recipient_last_name=None, courier=None,
+                      delivery_latitude=None, delivery_longitude=None)
+        response = OrderDetail.model_validate(detail)
+        self.assertEqual(response.items[0].quantity, 3)
+        self.assertIsNone(response.items[0].stock_code)
+        self.assertIsNone(response.items[0].description)
+
+    def test_order_export_preserves_product_quantity_separator(self):
+        row = dict(order_id='9',customer_name='Test Buyer',email='buyer@example.test',status='pending',
+                   shipment_status=None,total='5.00',currency='EUR',payment_method='card',payment_status='outstanding',
+                   assigned_courier=None,address='1 Test Street',city='Test City',postal_code='10000',country='Kosovo',
+                   created_at='2026-12-23T00:00:00Z',invoice_no=None,
+                   items=[{'quantity':2,'description':'Test mug','stock_code':'MUG-1'}])
+        exported = order_lifecycle.export_rows([row], 'csv').body.decode()
+        self.assertIn('2 × Test mug', exported)
 
     def test_saves_catalog_prices_and_replays_original_receipt(self):
         stored = {}

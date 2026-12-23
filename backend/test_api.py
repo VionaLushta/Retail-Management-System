@@ -326,10 +326,10 @@ runpy.run_module('backend.main', run_name='__main__')
                 self.assertEqual(json.load(response)['info']['title'], 'Retail Management System')
 
         finally:
-            if os.name == 'nt':
-                subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            else:
-                proc.terminate()
+            # Terminate the exact subprocess started above first. taskkill /T
+            # can return before its parent handle is reaped on Windows CI.
+            if proc.poll() is None:
+                proc.kill()
             proc.wait(timeout=10)
 
 
