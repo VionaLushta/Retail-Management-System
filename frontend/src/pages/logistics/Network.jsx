@@ -86,7 +86,7 @@ export function Network({ data, section, busy, mutate, query, setQuery }) {
 }
 
 function MapCredit() {
-  return <p className="lg-map-credit">Boundary data ? OpenStreetMap contributors and Wambacher ? <a href="https://www.geoboundaries.org/api/current/gbOpen/XKX/ADM2/" target="_blank" rel="noreferrer">geoBoundaries</a> ? <a href="https://creativecommons.org/licenses/by-sa/2.0/" target="_blank" rel="noreferrer">CC BY-SA 2.0</a></p>;
+  return <p className="lg-map-credit">Boundary data · OpenStreetMap contributors and Wambacher · <a href="https://www.geoboundaries.org/api/current/gbOpen/XKX/ADM2/" target="_blank" rel="noreferrer">geoBoundaries</a> · <a href="https://creativecommons.org/licenses/by-sa/2.0/" target="_blank" rel="noreferrer">CC BY-SA 2.0</a></p>;
 }
 
 const project = row => [(Number(row.delivery_longitude) - 19.98) * 249, (43.31 - Number(row.delivery_latitude)) * 340];

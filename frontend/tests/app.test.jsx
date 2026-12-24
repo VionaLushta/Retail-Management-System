@@ -92,6 +92,23 @@ test('inventory refreshes low-stock results after a manual correction and remoun
   assert.equal(restored.value, '6');
 });
 
+test('stock history next page loads the next adjustments', async () => {
+  const pages = [];
+  mount('/app/inventory', false, () => ({
+    me: async () => demoUser('super_admin'),
+    list: async () => ({total:1, items:[{product_id:1, stock_code:'QA', description:'Test', stock_quantity:5, inventory_version:1}]}),
+    inventoryHistory: async (id, page) => {
+      pages.push(page);
+      return {page, total:21, items:[]};
+    },
+  }));
+  fireEvent.click(await screen.findByRole('button', {name:'Stock history'}));
+  const history = await screen.findByRole('region', {name:'Stock history'});
+  fireEvent.click(history.querySelector('[aria-label="Next page"]'));
+  await screen.findByText(/Page 2 of 2/);
+  assert.deepEqual(pages, [1, 2]);
+});
+
 test('signed-out users see when the live database is unavailable', async () => {
   mount('/login', false, () => ({
     me: async () => { throw new ApiError(401); },

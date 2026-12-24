@@ -86,11 +86,11 @@ function PricingFields({ data, api, id, onSaved }) {
     {error && <p role="alert" className="field-error">{error}</p>}
     <details><summary>Price history</summary>{history.length ? <ul>{history.map(entry => <li key={entry.id}>
       <strong>{entry.reason}</strong><br/>
-      <small>{entry.actor_id ? 'Staff #' + entry.actor_id : 'Database'} ? {new Date(entry.changed_at).toLocaleString()}</small>
+      <small>{entry.actor_id ? 'Staff #' + entry.actor_id : 'Database'} · {new Date(entry.changed_at).toLocaleString()}</small>
       <details><summary>Changed fields</summary><dl>{Object.entries(entry.current)
         .filter(([key, value]) => JSON.stringify(entry.previous[key]) !== JSON.stringify(value))
         .map(([key,value]) => <div key={key}><dt>{key.replaceAll('_',' ')}</dt>
-          <dd>{JSON.stringify(entry.previous[key] ?? null)} ? {JSON.stringify(value)}</dd></div>)}</dl></details>
+          <dd>{JSON.stringify(entry.previous[key] ?? null)} → {JSON.stringify(value)}</dd></div>)}</dl></details>
       {entry.previous.unit_price != null && <button type="button" className="text-link" onClick={() => setRegular(String(entry.previous.unit_price))}>Use previous regular price</button>}
     </li>)}</ul> : <p>No pricing changes recorded yet.</p>}</details>
   </>;

@@ -133,11 +133,11 @@ export default function Inventory() {
       availability={product.stock_quantity > 0 ? 'Available' : 'Out of stock'} busy={saving}
       feedback={feedback} onClose={() => { setSelected(null); state.retry(); }} onSave={applyOperation}/>}
     {history && <section className="panel" aria-label="Stock history">
-      <h2>Stock history ? {history.item.stock_code}</h2>
+      <h2>Stock history · {history.item.stock_code}</h2>
       {history.items.length ? <ul>{history.items.map(entry => <li key={entry.adjustment_id}>
-        {operationLabel(entry.operation)} ? {entry.previous_quantity} ? {entry.new_quantity} ? {new Date(entry.changed_at).toLocaleString()}
+        {operationLabel(entry.operation)} · {entry.previous_quantity} → {entry.new_quantity} · {new Date(entry.changed_at).toLocaleString()}
       </li>)}</ul> : <p>No changes recorded.</p>}
-      <Pagination page={history.page} total={history.total} size={20} onChange={value => showHistory(history.item,value)}/>
+      <Pagination page={history.page} total={history.total} size={20} onPage={value => showHistory(history.item,value)}/>
       <button className="text-link" onClick={() => setHistory(null)}>Close history</button>
     </section>}
   </>;

@@ -89,7 +89,7 @@ export function CustomerHistory({ id }) {
       <p className="muted">Recorded value includes all order statuses and does not indicate payment.</p>
       <h3>Orders</h3>
       {data.orders.items.length ? <ul>{data.orders.items.map(order => <li key={order.order_id}>
-        #{order.order_id} ? {new Date(order.created_at).toLocaleDateString()} ? {money(order.total,order.currency)}
+        #{order.order_id} · {new Date(order.created_at).toLocaleDateString()} · {money(order.total,order.currency)}
       </li>)}</ul> : <p>No recorded orders.</p>}
       <Pagination page={orderPage} total={data.orders.total} onPage={setOrderPage}/>
       <h3>Invoices</h3>

@@ -44,7 +44,7 @@ export default function LiveFinance({ filters = false }) {
       </div>
       <p className="notice">Order values use the selected currency and include cancellations. Expenses are shown separately in GBP. Realized revenue and profit are unavailable in this report.</p>
       <div className="chart-grid">
-        <FinanceChart title={'Order value by period ? ' + (data.currency || 'GBP')} currency={false} rows={data.orders} field="order_value" group={data.group}/>
+        <FinanceChart title={'Order value by period · ' + (data.currency || 'GBP')} currency={false} rows={data.orders} field="order_value" group={data.group}/>
         <FinanceChart title="Orders by period" rows={data.orders} field="order_count" group={data.group} currency={false}/>
         {filters && <FinanceChart title={data.expense_total === null ? 'Recorded expenses' : `Recorded expenses · ${money(data.expense_total)}`}
           rows={data.expenses} field="amount" group={data.group}/>}
