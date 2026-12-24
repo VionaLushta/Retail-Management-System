@@ -11,7 +11,7 @@ import { localProxy } from '../vite.config';
 import { imageFor, provenance } from '../src/services/product-images';
 import { ProductArt } from '../src/components/UI';
 import { existsSync } from 'node:fs';
-const { render, screen, fireEvent, waitFor, cleanup, act } = await import('@testing-library/react');
+const { render, screen, within, fireEvent, waitFor, cleanup, act } = await import('@testing-library/react');
 afterEach(() => { cleanup(); window.sessionStorage.clear(); });
 const forbiddenApi = () => ({ me:async()=>{throw new Error('Network forbidden in demo');} });
 function mount(path='/app/overview', demo=true, apiFactory=forbiddenApi) {
@@ -593,7 +593,7 @@ test('Super Admin demo displays the operational menu without showing live record
   assert.ok(screen.getByRole('table',{name:'Orders demo sample'}));
   assert.ok(screen.getByRole('button',{name:'Open live Orders'}));
   for (const name of ['Orders','Inventory','AI & Business Intelligence','Expenses','Logistics','Communication Center']) {
-    assert.ok(screen.getByRole('navigation',{name:'Workspace navigation'}).querySelector('[aria-label="'+name+'"]'));
+    assert.ok(within(screen.getByRole('navigation',{name:'Workspace navigation'})).getByRole('link',{name,exact:true}));
   }
   assert.equal(screen.queryByRole('button',{name:'Export CSV'}),null);
 });
