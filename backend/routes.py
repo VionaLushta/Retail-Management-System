@@ -29,6 +29,7 @@ def validate_query(request: Request):
         '/api/customers': {'country', 'sort', 'direction'},
         '/api/auth/accounts': {'sort', 'direction', 'status', 'role'},
         '/api/finance/report': {'start', 'end', 'group', 'currency'},
+        '/api/finance/performance': {'start', 'end', 'group', 'currency', 'format'},
         '/api/finance/expenses': {'status'},
         '/api/invoices': {'year', 'sort', 'direction'},
     }.get(request.url.path, ()))

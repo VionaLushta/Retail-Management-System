@@ -446,3 +446,21 @@ and the [OpenAPI snapshot](openapi.json) for request schemas and status codes.
 | PUT or DELETE /api/courier/deliveries/{order_id}/location | Assigned courier; publishing requires an active shipment and explicit boolean consent |
 | PUT /api/logistics/shipments/{order_id}/estimate | Super Admin or Logistics Manager |
 | /api/communication/* | Authenticated, with participant checks and same-origin enforcement |
+
+## Financial performance analytics
+
+`GET /api/finance/performance` requires `reports:read` (Super Admin or Supervisor).
+Optional query parameters are `start`, `end` (inclusive ISO dates in UTC),
+`group` (day, month, year), `currency` (GBP or EUR), and `format` (json, csv, xlsx).
+JSON returns summary and period buckets with exact decimal strings, including
+order value, gross issued invoices, collected payments, refunds, net collections,
+current outstanding balance of the selected invoice cohort, order/cancellation
+counts, weighted cancellation percentage and expenses. Expenses are returned
+only when the caller has `expenses:read` and selects GBP. Null indicates an
+unavailable expense total or a cancellation rate with no orders.
+CSV and XLSX apply the same authorization and filters and include definitions.
+The query reads operational invoices and confirmed payment events in a single
+read-only transaction using the existing restricted operational account. Legacy
+historical invoices and payments remain in their existing reporting modules.
+See [financial performance verification](FINANCIAL_PERFORMANCE.md) for definitions
+and the isolated rehearsal.

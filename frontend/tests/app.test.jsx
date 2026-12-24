@@ -856,3 +856,41 @@ test('missing initial session and rejected sign-in do not announce expiration', 
   });
   assert.equal(expired, 0);
 });
+
+test('financial performance switches currency, displays ledger KPIs and exports applied filters', async () => {
+  const calls = [];
+  const exports = [];
+  const totals = {order_value:'100.00',invoiced_amount:'80.00',collected_payments:'50.00',
+    outstanding_balance:'30.00',refunds:'10.00',net_collections:'40.00',order_count:2,
+    cancelled_order_count:1,cancellation_rate:'50.00',expenses:null};
+  mount('/app/reports',false,() => ({
+    me: async () => demoUser('supervisor'),
+    list: async (resource, filters) => {
+      if (resource === 'finance/report') return {start:'2024-01-01',end:'2024-01-31',group:'month',
+        order_count:0,order_value:'0',cancelled_order_count:0,cancelled_order_value:'0',
+        customer_count:0,product_count:0,orders:[],top_products:[],expenses:null,expense_total:null};
+      assert.equal(resource,'finance/performance');
+      calls.push(filters);
+      return {start:filters.start || '2024-01-01',end:filters.end || '2024-01-31',
+        group:filters.group,currency:filters.currency,summary:totals,
+        rows:[{period:'2024-01-01',...totals}],notes:'Confirmed ledger payments and refunds.'};
+    },
+    financialExport: async (format, filters) => { exports.push({format,filters}); throw new Error('Synthetic download blocked'); }
+  }));
+  await screen.findByText('Recorded order value');
+  fireEvent.click(screen.getByRole('button',{name:'Financial performance'}));
+  await screen.findByText('Financial performance by period');
+  fireEvent.change(screen.getByLabelText('Currency'),{target:{value:'EUR'}});
+  fireEvent.change(screen.getByLabelText('Group by'),{target:{value:'year'}});
+  fireEvent.click(screen.getByRole('button',{name:'Apply filters'}));
+  await screen.findByText(/2024-01-01 through 2024-01-31.*EUR/);
+  assert.equal(calls.at(-1).currency,'EUR');
+  assert.equal(calls.at(-1).group,'year');
+  assert.ok(screen.getAllByText(money(40,'EUR')).length >= 1);
+  assert.ok(screen.getAllByText('Unavailable').length >= 1);
+  fireEvent.click(screen.getByRole('button',{name:'CSV'}));
+  await screen.findByText('Synthetic download blocked');
+  assert.deepEqual(exports[0],{format:'csv',filters:{start:'2024-01-01',end:'2024-01-31',group:'year',currency:'EUR'}});
+  fireEvent.click(screen.getByRole('button',{name:'Order reports'}));
+  await screen.findByText('Recorded order value');
+});

@@ -10,7 +10,7 @@ from backend.main import app
 from tools.verify_communication import run_authenticated_browser
 
 
-def verify(connect, root):
+def verify(connect, root, *, financial=False):
     password = secrets.token_urlsafe(24)
     digest = auth.hash_password(password)
     with connect() as db:
@@ -73,6 +73,7 @@ def verify(connect, root):
         print('PASS: one-use reset, old-password denial and new-password login in a disposable database',flush=True)
         run_authenticated_browser(root,output,password,'functional-audit-browser.mjs',settings={
             'RETAIL_PERSISTENT_SESSIONS':'true','RETAIL_AUDIT_ORDER':str(order['order_id']),
+            'RETAIL_FINANCIAL_TEST':str(financial).lower(),
         })
     with connect() as db:
         user=db.execute("SELECT first_name FROM users WHERE email='buyer@example.invalid'").fetchone()

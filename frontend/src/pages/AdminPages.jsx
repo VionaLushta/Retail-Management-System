@@ -9,6 +9,7 @@ import { provenance } from '../services/product-images';
 import { products, customers, invoices, expenses } from '../demo/fixtures';
 import TeamAccountDialog, { teamRoles } from './TeamAccountDialog';
 import LiveFinance from './LiveFinance';
+import FinancialPerformance from './FinancialPerformance';
 import { AdminExtras } from '../components/StoreExtras';
 import OperationsOverview from '../components/OperationsOverview';
 import ProductDialog from './ProductDialog';
@@ -43,7 +44,14 @@ function BestSellers() {
 }
 export function Reports() {
   const { demo, user } = useApp();
-  return <><PageHeading eyebrow="THE BIGGER PICTURE" title="Reports & analytics" description="Understand the story behind your numbers."/>{demo ? <><div className="notice">DEMO DATA · Baseline synthetic fixtures only. These are not live financial reports or edited expense-session totals.</div><DemoReports expense={user.role === 'expense_demo'}/>{user.role !== 'expense_demo' && <div className="chart-grid"><BestSellers/><section className="panel"><h2>Customer analytics</h2>{customers.map(row => <div key={row.customer_id} className="rank-row"><div><strong>{names(row)}</strong><small>{row.country}</small></div><span>{invoices.filter(i => i.customer.customer_id === row.customer_id).length} demo invoices</span></div>)}</section></div>}<p className="muted">Limitations: a small synthetic sample, one currency and six fixture months; no forecasting, causal inference or production performance claims.</p></> : <LiveFinance filters/>}</>;
+  const [report, setReport] = useState('orders');
+  return <><PageHeading eyebrow="THE BIGGER PICTURE" title="Reports & analytics" description="Understand the story behind your numbers."/>{demo ? <><div className="notice">DEMO DATA · Baseline synthetic fixtures only. These are not live financial reports or edited expense-session totals.</div><DemoReports expense={user.role === 'expense_demo'}/>{user.role !== 'expense_demo' && <div className="chart-grid"><BestSellers/><section className="panel"><h2>Customer analytics</h2>{customers.map(row => <div key={row.customer_id} className="rank-row"><div><strong>{names(row)}</strong><small>{row.country}</small></div><span>{invoices.filter(i => i.customer.customer_id === row.customer_id).length} demo invoices</span></div>)}</section></div>}<p className="muted">Limitations: a small synthetic sample, one currency and six fixture months; no forecasting, causal inference or production performance claims.</p></> : <>
+      <div className="button-group" role="group" aria-label="Report view">
+        <button className="button secondary" aria-pressed={report === 'orders'} onClick={() => setReport('orders')}>Order reports</button>
+        <button className="button secondary" aria-pressed={report === 'financial'} onClick={() => setReport('financial')}>Financial performance</button>
+      </div>
+      {report === 'financial' ? <FinancialPerformance/> : <LiveFinance filters/>}
+    </>}</>;
 }
 export function TeamAccounts() {
   const { accountApi, user, demo } = useApp();

@@ -4847,6 +4847,158 @@
         }
       }
     },
+    "/api/finance/performance": {
+      "get": {
+        "tags": [
+          "finance"
+        ],
+        "summary": "Performance",
+        "operationId": "performance_api_finance_performance_get",
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "day",
+                "month",
+                "year"
+              ],
+              "type": "string",
+              "default": "month",
+              "title": "Group"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "GBP",
+                "EUR"
+              ],
+              "type": "string",
+              "default": "GBP",
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "csv",
+                "xlsx"
+              ],
+              "type": "string",
+              "default": "json",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinancialReport"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
     "/api/finance/expenses": {
       "get": {
         "tags": [
@@ -10427,6 +10579,218 @@
           "reference"
         ],
         "title": "FinancialEvent"
+      },
+      "FinancialMetrics": {
+        "properties": {
+          "order_count": {
+            "type": "integer",
+            "title": "Order Count"
+          },
+          "cancelled_order_count": {
+            "type": "integer",
+            "title": "Cancelled Order Count"
+          },
+          "order_value": {
+            "type": "string",
+            "title": "Order Value"
+          },
+          "invoiced_amount": {
+            "type": "string",
+            "title": "Invoiced Amount"
+          },
+          "collected_payments": {
+            "type": "string",
+            "title": "Collected Payments"
+          },
+          "outstanding_balance": {
+            "type": "string",
+            "title": "Outstanding Balance"
+          },
+          "refunds": {
+            "type": "string",
+            "title": "Refunds"
+          },
+          "net_collections": {
+            "type": "string",
+            "title": "Net Collections"
+          },
+          "cancellation_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancellation Rate"
+          },
+          "expenses": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expenses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_count",
+          "cancelled_order_count",
+          "order_value",
+          "invoiced_amount",
+          "collected_payments",
+          "outstanding_balance",
+          "refunds",
+          "net_collections",
+          "cancellation_rate",
+          "expenses"
+        ],
+        "title": "FinancialMetrics"
+      },
+      "FinancialPeriod": {
+        "properties": {
+          "order_count": {
+            "type": "integer",
+            "title": "Order Count"
+          },
+          "cancelled_order_count": {
+            "type": "integer",
+            "title": "Cancelled Order Count"
+          },
+          "order_value": {
+            "type": "string",
+            "title": "Order Value"
+          },
+          "invoiced_amount": {
+            "type": "string",
+            "title": "Invoiced Amount"
+          },
+          "collected_payments": {
+            "type": "string",
+            "title": "Collected Payments"
+          },
+          "outstanding_balance": {
+            "type": "string",
+            "title": "Outstanding Balance"
+          },
+          "refunds": {
+            "type": "string",
+            "title": "Refunds"
+          },
+          "net_collections": {
+            "type": "string",
+            "title": "Net Collections"
+          },
+          "cancellation_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancellation Rate"
+          },
+          "expenses": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expenses"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "title": "Period"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_count",
+          "cancelled_order_count",
+          "order_value",
+          "invoiced_amount",
+          "collected_payments",
+          "outstanding_balance",
+          "refunds",
+          "net_collections",
+          "cancellation_rate",
+          "expenses",
+          "period"
+        ],
+        "title": "FinancialPeriod"
+      },
+      "FinancialReport": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End"
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "year"
+            ],
+            "title": "Group"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ],
+            "title": "Currency"
+          },
+          "expense_currency": {
+            "type": "string",
+            "const": "GBP",
+            "title": "Expense Currency"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/FinancialMetrics"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/FinancialPeriod"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "group",
+          "currency",
+          "expense_currency",
+          "summary",
+          "rows",
+          "notes"
+        ],
+        "title": "FinancialReport"
       },
       "HistoricalOrderItem": {
         "properties": {

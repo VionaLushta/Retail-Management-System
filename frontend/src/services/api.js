@@ -54,6 +54,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       if (!['forecast', 'segments', 'recommendations', 'basket', 'inventory', 'abc', 'anomalies', 'reports', 'performance'].includes(module)) throw new ApiError(404);
       return request('/bi/' + module + '?' + new URLSearchParams(filters), { signal });
     },
+    financialExport(format, filters) {
+      if (!['csv', 'xlsx'].includes(format)) throw new ApiError(404);
+      return request('/finance/performance?' + new URLSearchParams({...filters, format}), { download: true });
+    },
     intelligenceExport(format, filters) {
       if (!['csv', 'xlsx', 'pdf'].includes(format)) throw new ApiError(404);
       return request('/bi/reports/export/' + format + '?' + new URLSearchParams(filters), { download: true });
@@ -184,10 +188,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     lookupAccount: email => request('/auth/accounts/lookup', { method: 'POST', body: { email } }),
     list(resource, { page = 1, search = '', availableOnly = false, lowStock = false,
       catalogStatus, category, minPrice, maxPrice, country, year, orderStatus, status, role, start, end, group, currency, sort, direction, signal } = {}) {
-      if (resource === 'finance/report') {
+      if (['finance/report','finance/performance'].includes(resource)) {
         const dates = new URLSearchParams();
         for (const [key, value] of Object.entries({start, end, group, currency})) if (value) dates.set(key, value);
-        return request(`/finance/report?${dates}`, { signal });
+        return request(`/${resource}?${dates}`, { signal });
       }
       if (!['products','catalog/products','public/products','customers','invoices','my/invoices','my/orders','staff/orders','users','finance/expenses','inventory'].includes(resource)) throw new ApiError(404);
       const params = new URLSearchParams({ page: String(page), page_size: '12' });

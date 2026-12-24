@@ -31,7 +31,7 @@ PR_FILES = ('007_product_inventory.sql','008_inventory_adjustment_history.sql',
             '009_inventory_operations.sql','010_store_operations.sql')
 
 
-def run(bin_dir, output, profile, load_orders=0, *, browser=False, full_suite=False):
+def run(bin_dir, output, profile, load_orders=0, *, browser=False, full_suite=False, financial=False):
     with (patch.object(auth,'notify_account_event'),
           patch('smtplib.SMTP',side_effect=AssertionError('External SMTP forbidden in disposable rehearsal')),
           patch('smtplib.SMTP_SSL',side_effect=AssertionError('External SMTP forbidden in disposable rehearsal')),
@@ -115,13 +115,19 @@ def run(bin_dir, output, profile, load_orders=0, *, browser=False, full_suite=Fa
                         pg('psql',*args,'-d','neondb','-v','ON_ERROR_STOP=1','-f',path)
                     print('Applied',name,flush=True)
                 exercise(connect,profile,output)
+                if financial:
+                    from tools.verify_financial_performance import verify
+                    verify(connect)
                 if profile=='main':
                     verify_skipped_cases(connect,pg,args,data,port,secret)
                     if full_suite:
                         verify_full_suite(connect,port,secret)
                 if browser:
                     from tools.verify_functional_browser import verify
-                    verify(connect, ROOT)
+                    verify(connect, ROOT, financial=financial)
+                if financial:
+                    from tools.verify_financial_performance import measure
+                    measure(connect)
                 if load_orders:
                     measure_load(connect,load_orders)
                     # Use the same explicit class of rights as the DBA script,
@@ -651,6 +657,7 @@ if __name__=='__main__':
     parser.add_argument('--profile',choices=('main','pr2','rms'),required=True)
     parser.add_argument('--load-orders',type=int,choices=(0,50000),default=0)
     parser.add_argument('--browser',action='store_true',help='Exercise the UI using real isolated database sessions')
+    parser.add_argument('--financial',action='store_true',help='Verify operational financial performance in the disposable lab')
     parser.add_argument('--full-suite',action='store_true',help='Run the complete read-only backend suite in the main lab')
     args=parser.parse_args()
     if args.full_suite and args.profile!='main':
@@ -658,7 +665,7 @@ if __name__=='__main__':
     output=(ROOT/'local-artifacts/bi-phase3').resolve()
     output.mkdir(parents=True,exist_ok=True)
     try:
-        run(args.postgres_bin.resolve(),output,args.profile,args.load_orders,browser=args.browser,full_suite=args.full_suite)
+        run(args.postgres_bin.resolve(),output,args.profile,args.load_orders,browser=args.browser,full_suite=args.full_suite,financial=args.financial)
     except subprocess.CalledProcessError as exc:
         print(exc.stderr)
         raise
