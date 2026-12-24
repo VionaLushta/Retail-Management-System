@@ -73,7 +73,7 @@ export default function FinancialPerformance() {
         </div>
       </div>
       {error && <p role="alert">{error}</p>}
-      <div className="stats-grid">
+      <div className="stats-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 190px), 1fr))", overflowWrap: "anywhere" }}>
         {metrics.map(([key, title, note, icon]) => <Stat key={key} title={title}
           value={metricValue(key, data.summary[key], data.currency)} icon={icon} note={note}/>)}
       </div>

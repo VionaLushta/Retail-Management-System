@@ -47,9 +47,9 @@ export function Reports() {
   const { demo, user } = useApp();
   const [report, setReport] = useState('orders');
   return <><PageHeading eyebrow="THE BIGGER PICTURE" title="Reports & analytics" description="Understand the story behind your numbers."/>{demo ? <><div className="notice">DEMO DATA · Baseline synthetic fixtures only. These are not live financial reports or edited expense-session totals.</div><DemoReports expense={user.role === 'expense_demo'}/>{user.role !== 'expense_demo' && <div className="chart-grid"><BestSellers/><section className="panel"><h2>Customer analytics</h2>{customers.map(row => <div key={row.customer_id} className="rank-row"><div><strong>{names(row)}</strong><small>{row.country}</small></div><span>{invoices.filter(i => i.customer.customer_id === row.customer_id).length} demo invoices</span></div>)}</section></div>}<p className="muted">Limitations: a small synthetic sample, one currency and six fixture months; no forecasting, causal inference or production performance claims.</p></> : <>
-      <div className="button-group" role="group" aria-label="Report view">
-        <button className="button secondary" aria-pressed={report === 'orders'} onClick={() => setReport('orders')}>Order reports</button>
-        <button className="button secondary" aria-pressed={report === 'financial'} onClick={() => setReport('financial')}>Financial performance</button>
+      <div className="button-group" style={{ flexWrap: "wrap", marginBottom: 16 }} role="group" aria-label="Report view">
+        <button className={report === "orders" ? "button primary" : "button secondary"} aria-pressed={report === 'orders'} onClick={() => setReport('orders')}>Order reports</button>
+        <button className={report === "financial" ? "button primary" : "button secondary"} aria-pressed={report === 'financial'} onClick={() => setReport('financial')}>Financial performance</button>
       </div>
       {report === 'financial' ? <FinancialPerformance/> : <LiveFinance filters/>}
     </>}</>;

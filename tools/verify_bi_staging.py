@@ -600,8 +600,12 @@ def exercise(connect,profile,output):
                     status(eur_id,'confirmed')
                     # Use the existing company in this disposable fixture and exercise
                     # the assignment API for an independent EUR billing document.
-                    with connect() as db:
-                        db.execute("INSERT INTO public.logistics_shipments(order_id,courier_id,tracking_code,history) VALUES (%s,%s,%s,'[]'::jsonb)",(eur_id,courier_id,uuid4()))
+                    current=actors['logistics_manager']
+                    with patch.object(logistics,'account_connection',writer):
+                        shipment=f'/api/logistics/shipments/{eur_id}'
+                        registered=client.post(shipment,json={'courier_id':courier_id})
+                        assert registered.status_code==201,registered.text
+                        dispatch(('ready',))
                     eur_invoice=f'/api/operational-invoices/{eur_id}'
                     assignment=f'/api/staff/deliveries/{eur_id}/courier'
                     for courier in (first_courier,assigned):
@@ -613,9 +617,12 @@ def exercise(connect,profile,output):
                     current=first_courier
                     assert client.get(eur_invoice).status_code==404
                     assert client.get(eur_invoice+'/pdf').status_code==404
+                    current=assigned
+                    with patch.object(logistics,'account_connection',writer):
+                        for step in ('picked_up','in_transit','out_for_delivery','delivered'):
+                            transition=client.patch(f'/api/courier/deliveries/{eur_id}',json={'status':step})
+                            assert transition.status_code==200,transition.text
                     current=actors['super_admin']
-                    for step in ('processing','shipped','delivered'):
-                        status(eur_id,step)
                     card={'request_id':str(uuid4()),'kind':'payment','amount':'14.80','reference':'staging-terminal'}
                     assert client.post(eur_invoice+'/payments',json=card).json()['payment_status']=='paid'
                     with patch.object(logistics,'account_connection',writer):

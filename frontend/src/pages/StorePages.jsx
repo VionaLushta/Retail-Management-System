@@ -41,7 +41,7 @@ export function CatalogPrice({ product, showEnd = false }) {
   const final = Number(product.current_price);
   if (regular <= final || !Number.isFinite(regular)) return <strong>{money(product.current_price)}</strong>;
   return <span className="catalog-sale"><del>{money(product.regular_price)}</del> <strong>{money(product.current_price)}</strong>
-    <Badge tone="green">Sale ? {Math.round((regular-final)/regular*100)}% off</Badge>
+    <Badge tone="green">Sale · {Math.round((regular-final)/regular*100)}% off</Badge>
     {showEnd && product.sale_ends_at && <small>Ends {new Date(product.sale_ends_at).toLocaleString()}</small>}
   </span>;
 }
@@ -496,11 +496,11 @@ function CustomerCheckout({ inline }) {
           <label>Checkout currency<select value={checkoutCurrency} disabled={busy || Boolean(pending)}
             onChange={event=>{const currency=event.target.value;setCheckoutCurrency(currency);setEurReview(null);setDiscount(null);
               setAddressConfirmed(false); if(currency==='EUR')setAddressFieldsValue(current=>({...current,country:'Kosovo'}));}}>
-            <option value="GBP">GBP</option><option value="EUR">EUR ? Kosovo</option>
+            <option value="GBP">GBP</option><option value="EUR">EUR · Kosovo</option>
           </select></label>
           {checkoutCurrency==='EUR' && eurReview?.key===bagKey && <section className="notice" aria-label="EUR quote">
-            {eurReview.quote.items.map(item=><p key={item.product_id}>{productName(cart.find(row=>row.product.product_id===item.product_id).product)}: {item.quantity} ? {money(item.unit_price,'EUR')}
-              {Number(item.regular_eur)>Number(item.unit_price) && <> ? regular {money(item.regular_eur,'EUR')}</>}</p>)}
+            {eurReview.quote.items.map(item=><p key={item.product_id}>{productName(cart.find(row=>row.product.product_id===item.product_id).product)}: {item.quantity} × {money(item.unit_price,'EUR')}
+              {Number(item.regular_eur)>Number(item.unit_price) && <> · regular {money(item.regular_eur,'EUR')}</>}</p>)}
             <p>Delivery {money(eurReview.quote.delivery_fee,'EUR')}</p>
             <strong>{discount ? 'Before coupon' : 'Total'} {money(eurReview.quote.total,'EUR')}</strong>
           </section>}
