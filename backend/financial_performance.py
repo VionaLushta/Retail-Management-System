@@ -116,7 +116,41 @@ class FinancialPeriod(FinancialMetrics):
     period: date
 
 
+# Check each order once, using the entire payment history for its invoice.
+QUALITY_SQL = """
+SELECT count(*) FILTER (WHERE i.order_id IS NULL AND
+           o.status IN ('confirmed','processing','shipped','delivered')) AS missing_invoices,
+       count(*) FILTER (WHERE i.total <> o.total OR
+           i.total <> lines.subtotal + i.delivery_fee) AS total_mismatches,
+       count(*) FILTER (WHERE payments.paid > i.total) AS overpayments,
+       count(*) FILTER (WHERE payments.refunded > coalesce(payments.paid, 0)) AS excess_refunds,
+       count(*) FILTER (WHERE i.currency <> o.currency) AS currency_mismatches
+FROM public.customer_orders o
+LEFT JOIN public.operational_invoices i USING(order_id)
+LEFT JOIN LATERAL (
+    SELECT coalesce(sum(item.quantity * item.unit_price), 0) AS subtotal
+    FROM jsonb_to_recordset(i.items) AS item(quantity integer, unit_price numeric)
+) lines ON true
+LEFT JOIN LATERAL (
+    SELECT sum(amount) FILTER (WHERE kind='payment') AS paid,
+           sum(amount) FILTER (WHERE kind='refund') AS refunded
+    FROM public.operational_payment_events WHERE order_id=i.order_id
+) payments ON true
+WHERE o.currency=%s AND o.created_at >= %s::date::timestamp AT TIME ZONE 'UTC'
+  AND o.created_at < (%s::date+1)::timestamp AT TIME ZONE 'UTC'
+"""
+
+
+class QualityChecks(BaseModel):
+    missing_invoices: int
+    total_mismatches: int
+    overpayments: int
+    excess_refunds: int
+    currency_mismatches: int
+
+
 class FinancialReport(BaseModel):
+    quality: QualityChecks
     start: date
     end: date
     group: Literal['day','month','year']

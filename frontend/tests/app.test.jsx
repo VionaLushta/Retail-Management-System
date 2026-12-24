@@ -873,6 +873,7 @@ test('financial performance switches currency, displays ledger KPIs and exports 
       calls.push(filters);
       return {start:filters.start || '2024-01-01',end:filters.end || '2024-01-31',
         group:filters.group,currency:filters.currency,summary:totals,
+        quality:{missing_invoices:1,total_mismatches:0,overpayments:0,excess_refunds:0,currency_mismatches:0},
         rows:[{period:'2024-01-01',...totals}],notes:'Confirmed ledger payments and refunds.'};
     },
     financialExport: async (format, filters) => { exports.push({format,filters}); throw new Error('Synthetic download blocked'); }
@@ -880,6 +881,7 @@ test('financial performance switches currency, displays ledger KPIs and exports 
   await screen.findByText('Recorded order value');
   fireEvent.click(screen.getByRole('button',{name:'Financial performance'}));
   await screen.findByText('Financial performance by period');
+  assert.ok(screen.getByText('Confirmed orders without an invoice: 1'));
   fireEvent.change(screen.getByLabelText('Currency'),{target:{value:'EUR'}});
   fireEvent.change(screen.getByLabelText('Group by'),{target:{value:'year'}});
   fireEvent.click(screen.getByRole('button',{name:'Apply filters'}));

@@ -158,6 +158,10 @@ def performance(start: date | None = None, end: date | None = None,
             db.execute('SET TRANSACTION READ ONLY')
             report = financial_performance.read_performance(db, first, last, group, currency,
                 expense_access=auth.has_permission(user['role'], 'expenses:read'))
+            if format == 'json':
+                report['quality'] = db.execute(
+                    financial_performance.QUALITY_SQL, (currency, first, last)
+                ).fetchone()
     except (UndefinedTable, UndefinedColumn, InsufficientPrivilege) as exc:
         raise HTTPException(503, 'Financial performance reporting is unavailable.') from exc
     if format == 'json':

@@ -83,6 +83,7 @@ def verify(connect):
             assert response.status_code==200, response.text
             data = response.json()
             assert data['summary']==expected,data
+            assert not any(data['quality'].values()), data['quality']
             assert len(data['rows'])=={'day':3,'month':2,'year':1}[group]
             if group=='day':
                 assert data['rows'][0]['order_value']=='100.00'
@@ -97,6 +98,20 @@ def verify(connect):
         assert csv.status_code==200 and 'Total,GBP,165.00,140.00,105.00,50.00,50.00,55.00' in csv.text
         xlsx = client.get(path,params=dict(filters,format='xlsx'))
         assert xlsx.status_code==200 and load_workbook(BytesIO(xlsx.content)).active['H2'].value==55
+        with connect() as db:
+            db.execute("UPDATE operational_invoices SET total=45,currency='EUR' WHERE order_id=%s",(first,))
+            db.execute("UPDATE operational_invoices SET delivery_fee=1 WHERE order_id=%s",(cancelled,))
+            db.execute("UPDATE customer_orders SET status='confirmed' WHERE status='pending' AND total=25")
+            db.execute("DELETE FROM operational_invoices WHERE order_id IN (SELECT order_id FROM customer_orders WHERE total=25)")
+            event_date = '2024-03-01 00:00+00'
+            db.execute("""INSERT INTO operational_payment_events(request_id,order_id,kind,amount,method,
+                reference,actor_id,recorded_at) VALUES (gen_random_uuid(),%s,'refund',41,'card','QA-over',%s,%s)""",
+                (first,admin,event_date))
+        checks = client.get(path,params=filters).json()['quality']
+        assert checks == dict(missing_invoices=1,total_mismatches=2,overpayments=1,
+                              excess_refunds=1,currency_mismatches=1), checks
+        assert not any(client.get(path,params=dict(filters,currency='EUR')).json()['quality'].values())
+        print('PASS financial quality checks',flush=True)
         actor['role']='supervisor'
         assert client.get(path,params=filters).json()['summary']['expenses'] is None
         for role in ('payment_admin','customer','courier','logistics_manager'):

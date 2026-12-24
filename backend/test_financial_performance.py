@@ -64,11 +64,16 @@ class FinancialPerformanceTests(TestCase):
         with patch.object(finance, 'account_connection', connection):
             for format in ('json','csv','xlsx'):
                 self.db.execute.return_value.fetchall.return_value = [self.fixture(expenses=None)]
+                self.db.execute.return_value.fetchone.return_value = dict(
+                    missing_invoices=1, total_mismatches=0, overpayments=0,
+                    excess_refunds=0, currency_mismatches=0)
+                self.db.execute.reset_mock()
                 response = self.client.get(self.path, params=dict(params,format=format))
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(self.db.execute.call_args_list[-2].args[0], 'SET TRANSACTION READ ONLY')
-                self.assertFalse(self.db.execute.call_args.args[1]['expenses'])
+                self.assertEqual(self.db.execute.call_args_list[0].args[0], 'SET TRANSACTION READ ONLY')
+                self.assertFalse(self.db.execute.call_args_list[1].args[1]['expenses'])
                 if format == 'json':
+                    self.assertEqual(response.json()['quality']['missing_invoices'], 1)
                     self.assertIsNone(response.json()['summary']['expenses'])
                     self.assertEqual(response.json()['summary']['net_collections'], '7.10')
                 elif format == 'csv':

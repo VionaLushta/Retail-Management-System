@@ -45,6 +45,30 @@ the current committed state. CSV has a rectangular header and a labelled Total
 row; analysis consumers should select the period rows for reaggregation. The Excel
 workbook includes a Definitions sheet.
 
+## Financial checks
+
+The JSON report includes five counts below the KPIs. Each count covers orders
+created in the selected UTC dates and currency. A single order can appear in
+multiple checks. CSV and Excel contain the performance metrics.
+
+- Missing invoice for confirmed, processing, shipped or delivered orders.
+- Invoice total differs from the order total or from the sum of stored line
+  prices times quantities plus delivery. Stored prices already include discounts.
+- Total payments exceed the invoice total.
+- Refunds exceed payments.
+- Invoice and order currencies differ. Payment events inherit invoice currency.
+
+The SQL uses a left join to keep orders with missing invoices. Two lateral
+aggregations calculate one line subtotal and one payment summary per invoice.
+The checks use the full payment history, including events after the selected dates.
+The report only reads data and counts exceptions for review.
+
+The isolated PostgreSQL test returned five zero counts for valid data. After
+introducing synthetic discrepancies, it found one missing invoice, two total
+mismatches, one overpayment, one excess refund and one currency mismatch.
+The EUR order checks stayed at zero. The 50,000-order benchmark below measures
+the original KPI query separately.
+
 ## Verification
 
 Synthetic January 31 to February 2 fixture:

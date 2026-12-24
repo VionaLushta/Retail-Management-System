@@ -10732,6 +10732,9 @@
       },
       "FinancialReport": {
         "properties": {
+          "quality": {
+            "$ref": "#/components/schemas/QualityChecks"
+          },
           "start": {
             "type": "string",
             "format": "date",
@@ -10781,6 +10784,7 @@
         },
         "type": "object",
         "required": [
+          "quality",
           "start",
           "end",
           "group",
@@ -12685,6 +12689,39 @@
           "description"
         ],
         "title": "PurchasedItem"
+      },
+      "QualityChecks": {
+        "properties": {
+          "missing_invoices": {
+            "type": "integer",
+            "title": "Missing Invoices"
+          },
+          "total_mismatches": {
+            "type": "integer",
+            "title": "Total Mismatches"
+          },
+          "overpayments": {
+            "type": "integer",
+            "title": "Overpayments"
+          },
+          "excess_refunds": {
+            "type": "integer",
+            "title": "Excess Refunds"
+          },
+          "currency_mismatches": {
+            "type": "integer",
+            "title": "Currency Mismatches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "missing_invoices",
+          "total_mismatches",
+          "overpayments",
+          "excess_refunds",
+          "currency_mismatches"
+        ],
+        "title": "QualityChecks"
       },
       "QuoteItem": {
         "properties": {

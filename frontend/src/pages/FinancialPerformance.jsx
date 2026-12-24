@@ -78,6 +78,17 @@ export default function FinancialPerformance() {
           value={metricValue(key, data.summary[key], data.currency)} icon={icon} note={note}/>)}
       </div>
       <p className="notice">{data.notes}</p>
+      <section className="panel">
+        <h2>Financial checks</h2>
+        <p className="muted">Orders placed in this period ({data.currency}). Each check counts affected orders using their full payment history.</p>
+        <ul>
+          <li>Confirmed orders without an invoice: {data.quality.missing_invoices}</li>
+          <li>Invoice total mismatches: {data.quality.total_mismatches}</li>
+          <li>Payments above the invoice total: {data.quality.overpayments}</li>
+          <li>Refunds above payments: {data.quality.excess_refunds}</li>
+          <li>Order and invoice currency mismatches: {data.quality.currency_mismatches}</li>
+        </ul>
+      </section>
       <div className="chart-grid">
         {metrics.filter(([key]) => ['order_value','invoiced_amount','collected_payments','refunds'].includes(key))
           .map(([key,title]) => <Bars key={key} title={title + ' · ' + data.currency}
