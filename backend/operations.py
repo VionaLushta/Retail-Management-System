@@ -18,7 +18,7 @@ from .orders import CUSTOMER, OrderID, QuoteRequest
 
 router=APIRouter(prefix='/api',tags=['operational retail'])
 ADMIN=Depends(auth.require_roles('super_admin'))
-BILLING=Depends(auth.require_roles('super_admin','payment_admin','customer'))
+BILLING=Depends(auth.require_roles('super_admin','supervisor','payment_admin','customer','courier'))
 COURIER=Depends(auth.require_roles('courier'))
 MUTATION=Depends(auth.same_origin)
 ID=Annotated[int,Field(strict=True,gt=0,le=9223372036854775807)]
@@ -121,8 +121,9 @@ def deliveries(before: Annotated[int | None, Query(gt=0,le=9223372036854775807)]
               WHERE e.order_id=o.order_id AND e.kind='payment' AND e.method='cash'),0) AS cash_reconciled,
             (SELECT coalesce(jsonb_agg(jsonb_build_object('amount',e.amount::text,'recorded_at',e.recorded_at)
                 ORDER BY e.recorded_at,e.request_id),'[]'::jsonb) FROM public.operational_payment_events e
-              WHERE e.order_id=o.order_id AND e.kind='payment' AND e.method='cash') AS cash_history
+              WHERE e.order_id=o.order_id AND e.kind='payment' AND e.method='cash') AS cash_history,i.invoice_no
             FROM public.logistics_shipments s JOIN public.customer_orders o USING(order_id)
+            LEFT JOIN public.operational_invoices i USING(order_id)
             WHERE s.assigned_user_id=%s AND (%s::bigint IS NULL OR o.order_id<%s)
               AND (%s::bigint IS NULL OR o.order_id=%s)
               AND (%s::text[] IS NULL OR (s.status=ANY(%s) AND o.status<>'cancelled'))
@@ -137,8 +138,14 @@ def update_delivery(order_id: OrderID,payload: ShipmentUpdate, user=Depends(auth
     return move_shipment(order_id,payload,user,assigned=True,tasks=tasks)
 
 
+def invoice_scope(user):
+    owner = user['user_id'] if user['role'] == 'customer' else None
+    assignee = user['user_id'] if user['role'] == 'courier' else None
+    return owner, assignee
+
+
 def invoice_data(db, order_id, user, *, include_private=False):
-    owner=user['user_id'] if user['role']=='customer' else None
+    owner, assignee = invoice_scope(user)
     try:
         billing = 'NULL::jsonb' if user['role']=='payment_admin' else 'i.billing'
         row=db.execute(f"""SELECT i.order_id,i.invoice_no,i.issued_at,i.currency,i.total,i.delivery_fee,
@@ -146,7 +153,9 @@ def invoice_data(db, order_id, user, *, include_private=False):
             s.collection_status AS courier_collection,s.collected_at
             FROM public.operational_invoices i JOIN public.customer_orders o USING(order_id)
             LEFT JOIN public.logistics_shipments s USING(order_id)
-            WHERE i.order_id=%s AND (%s::bigint IS NULL OR o.user_id=%s)""",(order_id,owner,owner)).fetchone()
+            WHERE i.order_id=%s AND (%s::bigint IS NULL OR o.user_id=%s)
+              AND (%s::bigint IS NULL OR s.assigned_user_id=%s)""",
+            (order_id,owner,owner,assignee,assignee)).fetchone()
     except UndefinedTable as exc:
         raise HTTPException(503,'Operational invoicing is unavailable.') from exc
     if not row:
@@ -159,7 +168,9 @@ def invoice_data(db, order_id, user, *, include_private=False):
     status=('void' if row['order_status']=='cancelled' else 'refunded' if paid and refunds==paid
             else 'partially_refunded' if refunds else 'paid' if outstanding==0
             else 'partial' if paid else 'outstanding')
-    if not include_private:
+    if user['role'] == 'courier':
+        history=[]
+    elif not include_private:
         history=[{key:value for key,value in event.items() if key not in ('actor_id','reference')}
                  for event in history]
     return {**row,'payments':history,'paid':paid,'refunded':refunds,'net_collected':paid-refunds,
@@ -168,16 +179,18 @@ def invoice_data(db, order_id, user, *, include_private=False):
 
 @router.get('/operational-invoices',dependencies=[BILLING])
 def invoice_list(before: Annotated[int | None, Query(gt=0,le=9223372036854775807)]=None,user=Depends(auth.get_current_user)):
-    owner=user['user_id'] if user['role']=='customer' else None
+    owner, assignee = invoice_scope(user)
     with account_connection() as db:
         try:
             rows=db.execute("""
                 SELECT i.order_id::text,i.invoice_no,i.currency,i.total,i.issued_at,o.status
                 FROM public.operational_invoices i JOIN public.customer_orders o USING(order_id)
+                LEFT JOIN public.logistics_shipments s USING(order_id)
                 WHERE (%s::bigint IS NULL OR o.user_id=%s)
+                  AND (%s::bigint IS NULL OR s.assigned_user_id=%s)
                   AND (%s::bigint IS NULL OR o.order_id<%s)
                 ORDER BY o.order_id DESC LIMIT 51
-            """,(owner,owner,before,before)).fetchall()
+            """,(owner,owner,assignee,assignee,before,before)).fetchall()
         except UndefinedTable as exc:
             raise HTTPException(503,'Operational invoicing is unavailable.') from exc
     return {'items':rows[:50],'next':rows[49]['order_id'] if len(rows)>50 else None}
@@ -206,16 +219,20 @@ def post_payment(order_id: OrderID,payload: FinancialEvent,actor=Depends(auth.ge
 
 def render_invoice(data):
     from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer
 
     output=BytesIO()
-    document=SimpleDocTemplate(output,title=f"Retail Studio invoice {data['invoice_no']}")
+    document=SimpleDocTemplate(output,pagesize=A4,leftMargin=15*mm,rightMargin=15*mm,
+        topMargin=15*mm,bottomMargin=15*mm,title=f"Retail Studio invoice {data['invoice_no']}")
     styles=getSampleStyleSheet()
     currency=data['currency']
     render_money=lambda value: f'{currency} {Decimal(value):,.2f}'
     contents=[Paragraph('Retail Studio',styles['Title']),
-              Paragraph(f"Invoice {data['invoice_no']}",styles['Heading1']),
+              Paragraph(f"Invoice {escape(data['invoice_no'])}",styles['Heading1']),
+              Paragraph(f"Order #{data['order_id']}",styles['Normal']),
               Paragraph(f"Issued {data['issued_at']:%Y-%m-%d} UTC",styles['Normal'])]
     if data['billing']:
         contents.extend(Paragraph(escape(str(value)),styles['Normal'])
@@ -232,10 +249,14 @@ def render_invoice(data):
         ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.whitesmoke,colors.white]),('ALIGN',(1,1),(-1,-1),'RIGHT'),
         ('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)]))
     contents.append(Spacer(1,12))
+    contents.append(Paragraph('Order status: '+escape(data['order_status'].replace('_',' ')),styles['Normal']))
+    contents.append(Paragraph('Payment status: '+escape(data['payment_status'].replace('_',' ')),styles['Normal']))
     for label,key in [('Paid','paid'),('Refunded','refunded'),('Outstanding','outstanding')]:
         contents.append(Paragraph(f'{label} {render_money(data[key])}',styles['Normal']))
     if data['payment_status']=='void':
         contents.append(Paragraph('Void — order cancelled',styles['Heading2']))
+    contents.append(Spacer(1,12))
+    contents.append(Paragraph('Non-fiscal billing document.',styles['Normal']))
     document.build(contents)
     return output.getvalue()
 
@@ -245,4 +266,4 @@ def invoice_pdf(order_id: OrderID,user=Depends(auth.get_current_user)):
     with account_connection() as db:
         data=invoice_data(db,order_id,user)
     return Response(render_invoice(data),media_type='application/pdf',
-                    headers={'Content-Disposition':f'attachment; filename="{data["invoice_no"]}.pdf"'})
+                    headers={'Content-Disposition':f'attachment; filename="{data["invoice_no"]}.pdf"', 'Cache-Control':'no-store'})

@@ -2294,6 +2294,484 @@
         }
       }
     },
+    "/api/public/ratings/{product}": {
+      "get": {
+        "summary": "Ratings",
+        "operationId": "ratings_api_public_ratings__product__get",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "exclusiveMinimum": 0,
+              "title": "Product"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
+    "/api/my/ratings/{product}": {
+      "post": {
+        "summary": "Rate",
+        "operationId": "rate_api_my_ratings__product__post",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "exclusiveMinimum": 0,
+              "title": "Product"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rating"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
+    "/api/staff/extras": {
+      "get": {
+        "summary": "Extras",
+        "operationId": "extras_api_staff_extras_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/staff/coupons": {
+      "post": {
+        "summary": "Save Coupon",
+        "operationId": "save_coupon_api_staff_coupons_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Coupon"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/my/coupons/{code}": {
+      "get": {
+        "summary": "Quote",
+        "operationId": "quote_api_my_coupons__code__get",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{3,20}$",
+              "title": "Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
+    "/api/staff/delivered-sales/{currency}/{extension}": {
+      "get": {
+        "summary": "Sales Report",
+        "operationId": "sales_report_api_staff_delivered_sales__currency___extension__get",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "GBP",
+                "EUR"
+              ],
+              "type": "string",
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "extension",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "pdf",
+                "xlsx"
+              ],
+              "type": "string",
+              "title": "Extension"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
+    "/api/my/carrier-options": {
+      "get": {
+        "summary": "Carrier Options",
+        "operationId": "carrier_options_api_my_carrier_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/public/products": {
       "get": {
         "summary": "Public Products",
@@ -4322,6 +4800,158 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FinanceReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        }
+      }
+    },
+    "/api/finance/performance": {
+      "get": {
+        "tags": [
+          "finance"
+        ],
+        "summary": "Performance",
+        "operationId": "performance_api_finance_performance_get",
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "day",
+                "month",
+                "year"
+              ],
+              "type": "string",
+              "default": "month",
+              "title": "Group"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "GBP",
+                "EUR"
+              ],
+              "type": "string",
+              "default": "GBP",
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "csv",
+                "xlsx"
+              ],
+              "type": "string",
+              "default": "json",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinancialReport"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -9501,6 +10131,16 @@
             "minItems": 1,
             "title": "Items"
           },
+          "discount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Discount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "delivery": {
             "anyOf": [
               {
@@ -9515,6 +10155,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/DeliveryLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "address_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KosovoAddressDetails"
               },
               {
                 "type": "null"
@@ -9591,6 +10241,32 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ConversationPreference"
+      },
+      "Coupon": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{3,20}$",
+            "title": "Code"
+          },
+          "percent": {
+            "type": "integer",
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Percent"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "percent",
+          "active"
+        ],
+        "title": "Coupon"
       },
       "CourierInput": {
         "properties": {
@@ -10165,7 +10841,11 @@
             "enum": [
               "lumi",
               "mali",
-              "ylli"
+              "ylli",
+              "dhl",
+              "posta_ks",
+              "eds",
+              "albanian_courier"
             ],
             "title": "Courier"
           }
@@ -10201,6 +10881,27 @@
           "longitude"
         ],
         "title": "DeliveryLocation"
+      },
+      "Discount": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{3,20}$",
+            "title": "Code"
+          },
+          "percent": {
+            "type": "integer",
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Percent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "percent"
+        ],
+        "title": "Discount"
       },
       "EmailRequest": {
         "properties": {
@@ -10552,6 +11253,222 @@
           "reference"
         ],
         "title": "FinancialEvent"
+      },
+      "FinancialMetrics": {
+        "properties": {
+          "order_count": {
+            "type": "integer",
+            "title": "Order Count"
+          },
+          "cancelled_order_count": {
+            "type": "integer",
+            "title": "Cancelled Order Count"
+          },
+          "order_value": {
+            "type": "string",
+            "title": "Order Value"
+          },
+          "invoiced_amount": {
+            "type": "string",
+            "title": "Invoiced Amount"
+          },
+          "collected_payments": {
+            "type": "string",
+            "title": "Collected Payments"
+          },
+          "outstanding_balance": {
+            "type": "string",
+            "title": "Outstanding Balance"
+          },
+          "refunds": {
+            "type": "string",
+            "title": "Refunds"
+          },
+          "net_collections": {
+            "type": "string",
+            "title": "Net Collections"
+          },
+          "cancellation_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancellation Rate"
+          },
+          "expenses": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expenses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_count",
+          "cancelled_order_count",
+          "order_value",
+          "invoiced_amount",
+          "collected_payments",
+          "outstanding_balance",
+          "refunds",
+          "net_collections",
+          "cancellation_rate",
+          "expenses"
+        ],
+        "title": "FinancialMetrics"
+      },
+      "FinancialPeriod": {
+        "properties": {
+          "order_count": {
+            "type": "integer",
+            "title": "Order Count"
+          },
+          "cancelled_order_count": {
+            "type": "integer",
+            "title": "Cancelled Order Count"
+          },
+          "order_value": {
+            "type": "string",
+            "title": "Order Value"
+          },
+          "invoiced_amount": {
+            "type": "string",
+            "title": "Invoiced Amount"
+          },
+          "collected_payments": {
+            "type": "string",
+            "title": "Collected Payments"
+          },
+          "outstanding_balance": {
+            "type": "string",
+            "title": "Outstanding Balance"
+          },
+          "refunds": {
+            "type": "string",
+            "title": "Refunds"
+          },
+          "net_collections": {
+            "type": "string",
+            "title": "Net Collections"
+          },
+          "cancellation_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancellation Rate"
+          },
+          "expenses": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expenses"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "title": "Period"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_count",
+          "cancelled_order_count",
+          "order_value",
+          "invoiced_amount",
+          "collected_payments",
+          "outstanding_balance",
+          "refunds",
+          "net_collections",
+          "cancellation_rate",
+          "expenses",
+          "period"
+        ],
+        "title": "FinancialPeriod"
+      },
+      "FinancialReport": {
+        "properties": {
+          "quality": {
+            "$ref": "#/components/schemas/QualityChecks"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End"
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "year"
+            ],
+            "title": "Group"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ],
+            "title": "Currency"
+          },
+          "expense_currency": {
+            "type": "string",
+            "const": "GBP",
+            "title": "Expense Currency"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/FinancialMetrics"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/FinancialPeriod"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "quality",
+          "start",
+          "end",
+          "group",
+          "currency",
+          "expense_currency",
+          "summary",
+          "rows",
+          "notes"
+        ],
+        "title": "FinancialReport"
       },
       "HistoricalOrderItem": {
         "properties": {
@@ -11018,6 +11935,57 @@
         ],
         "title": "InvoiceItem"
       },
+      "KosovoAddressDetails": {
+        "properties": {
+          "municipality": {
+            "type": "string",
+            "title": "Municipality"
+          },
+          "neighborhood": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Neighborhood",
+            "default": ""
+          },
+          "house_number": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "House Number"
+          },
+          "entrance": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Entrance",
+            "default": ""
+          },
+          "floor": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Floor",
+            "default": ""
+          },
+          "apartment": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Apartment",
+            "default": ""
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Instructions",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "municipality",
+          "house_number"
+        ],
+        "title": "KosovoAddressDetails"
+      },
       "Location": {
         "properties": {
           "latitude": {
@@ -11267,6 +12235,17 @@
             "title": "Currency",
             "default": "GBP"
           },
+          "tracking_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracking Id"
+          },
           "payment_method": {
             "type": "string",
             "enum": [
@@ -11366,7 +12345,11 @@
                 "enum": [
                   "lumi",
                   "mali",
-                  "ylli"
+                  "ylli",
+                  "dhl",
+                  "posta_ks",
+                  "eds",
+                  "albanian_courier"
                 ]
               },
               {
@@ -11396,6 +12379,18 @@
               }
             ],
             "title": "Delivery Longitude"
+          },
+          "delivery_address_details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Address Details"
           }
         },
         "type": "object",
@@ -11485,7 +12480,11 @@
                 "enum": [
                   "lumi",
                   "mali",
-                  "ylli"
+                  "ylli",
+                  "dhl",
+                  "posta_ks",
+                  "eds",
+                  "albanian_courier"
                 ]
               },
               {
@@ -12317,6 +13316,27 @@
             "type": "string",
             "title": "Unit Price"
           },
+          "regular_eur": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Eur"
+          },
+          "discount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Discount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stock_code": {
             "anyOf": [
               {
@@ -12347,6 +13367,39 @@
           "unit_price"
         ],
         "title": "PurchasedItem"
+      },
+      "QualityChecks": {
+        "properties": {
+          "missing_invoices": {
+            "type": "integer",
+            "title": "Missing Invoices"
+          },
+          "total_mismatches": {
+            "type": "integer",
+            "title": "Total Mismatches"
+          },
+          "overpayments": {
+            "type": "integer",
+            "title": "Overpayments"
+          },
+          "excess_refunds": {
+            "type": "integer",
+            "title": "Excess Refunds"
+          },
+          "currency_mismatches": {
+            "type": "integer",
+            "title": "Currency Mismatches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "missing_invoices",
+          "total_mismatches",
+          "overpayments",
+          "excess_refunds",
+          "currency_mismatches"
+        ],
+        "title": "QualityChecks"
       },
       "QuoteItem": {
         "properties": {
@@ -12396,6 +13449,21 @@
           "items"
         ],
         "title": "QuoteRequest"
+      },
+      "Rating": {
+        "properties": {
+          "stars": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Stars"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stars"
+        ],
+        "title": "Rating"
       },
       "ReadNotifications": {
         "properties": {

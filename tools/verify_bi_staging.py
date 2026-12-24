@@ -32,8 +32,11 @@ PR_FILES = ('007_product_inventory.sql','008_inventory_adjustment_history.sql',
             '009_inventory_operations.sql','010_store_operations.sql')
 
 
-def run(bin_dir, output, profile, load_orders=0, *, browser=False, full_suite=False):
-    with tempfile.TemporaryDirectory(prefix='cluster-',dir=output) as directory:
+def run(bin_dir, output, profile, load_orders=0, *, browser=False, full_suite=False, financial=False):
+    with (patch.object(auth,'notify_account_event'),
+          patch('smtplib.SMTP',side_effect=AssertionError('External SMTP forbidden in disposable rehearsal')),
+          patch('smtplib.SMTP_SSL',side_effect=AssertionError('External SMTP forbidden in disposable rehearsal')),
+          tempfile.TemporaryDirectory(prefix='cluster-',dir=output) as directory):
         lab = Path(directory)
         data = lab/'data'
         secret = secrets.token_hex(32)
@@ -113,13 +116,19 @@ def run(bin_dir, output, profile, load_orders=0, *, browser=False, full_suite=Fa
                         pg('psql',*args,'-d','neondb','-v','ON_ERROR_STOP=1','-f',path)
                     print('Applied',name,flush=True)
                 exercise(connect,profile,output)
+                if financial:
+                    from tools.verify_financial_performance import verify
+                    verify(connect)
                 if profile=='main':
                     verify_skipped_cases(connect,pg,args,data,port,secret)
                     if full_suite:
                         verify_full_suite(connect,port,secret)
                 if browser:
                     from tools.verify_functional_browser import verify
-                    verify(connect, ROOT)
+                    verify(connect, ROOT, financial=financial)
+                if financial:
+                    from tools.verify_financial_performance import measure
+                    measure(connect)
                 if load_orders:
                     measure_load(connect,load_orders)
                     # Use the same explicit class of rights as the DBA script,
@@ -432,10 +441,16 @@ def exercise(connect,profile,output):
                     quote=client.post('/api/my/eur-quote',json={'items':[{'product_id':product,'quantity':1,'unit_price':'10.00'}]})
                     assert quote.status_code==200,quote.text
                     assert quote.json()['total']=='14.80'
-                    eur=client.post('/api/my/orders',json={'request_id':str(uuid4()),'address':'1 Test Street',
+                    eur_payload={'request_id':str(uuid4()),'address':'1 Test Street',
                       'city':'Prishtin\xeb','postal_code':'10000','country':'Kosovo','phone':'+383 44 123456',
                       'payment_method':'card','currency':'EUR','expected_delivery_fee':'2.30',
-                      'items':[{'product_id':product,'quantity':1,'unit_price':'12.50'}]})
+                      'address_details':{'municipality':'Prishtin\u00eb','house_number':'7'},
+                      'items':[{'product_id':product,'quantity':1,'unit_price':'12.50'}]}
+                    for details in (None,{'municipality':'Prishtin\u00eb','house_number':None},
+                                    {'municipality':'Prizren','house_number':'7'}):
+                        invalid={**eur_payload,'request_id':str(uuid4()),'address_details':details}
+                        assert client.post('/api/my/orders',json=invalid).status_code==422
+                    eur=client.post('/api/my/orders',json=eur_payload)
                     assert eur.status_code==201,eur.text
                     assert eur.json()['currency']=='EUR' and eur.json()['total']=='14.80'
                     with connect() as db:
@@ -489,6 +504,8 @@ def exercise(connect,profile,output):
                         current=first_courier
                         assert client.get(f'/api/orders/{first}/tracking').status_code==404
                         assert client.get('/api/courier/deliveries').json()['items']==[]
+                        assert client.get(f'/api/operational-invoices/{first}').status_code==404
+                        assert client.get(f'/api/operational-invoices/{first}/pdf').status_code==404
                         assert client.get(f'/api/courier/deliveries?order_id={first}').json()['items']==[]
                         assert client.patch(f'/api/courier/deliveries/{first}',json={'status':'picked_up'}).status_code==404
                         # Real Argon2 login and session authorization, using the disposable reader.
@@ -502,7 +519,10 @@ def exercise(connect,profile,output):
                                 linked = client.get(f'/api/courier/deliveries?order_id={first}')
                                 assert [item['order_id'] for item in linked.json()['items']]==[str(first)]
                                 assert client.get('/api/bi/reports?source=live').status_code==403
-                                assert client.get(f'/api/operational-invoices/{first}').status_code==403
+                                assert client.get(f'/api/operational-invoices/{first}').status_code==200
+                                assert client.get(f'/api/operational-invoices/{first}/pdf').content.startswith(b'%PDF-')
+                                assert client.get('/api/operational-invoices').json()['items'][0]['order_id']==str(first)
+                                assert client.post(f'/api/operational-invoices/{first}/payments',json={}).status_code==403
                                 endpoint=f'/api/courier/deliveries/{first}'
                                 for new_status in ('accepted','picked_up','in_transit'):
                                     assert client.patch(endpoint,json={'status':new_status}).status_code==200
@@ -578,15 +598,24 @@ def exercise(connect,profile,output):
                     assert pdf.content.startswith(b'%PDF-'),pdf.text
                     (output/f'{profile}-invoice.pdf').write_bytes(pdf.content)
                     status(eur_id,'confirmed')
-                    status(eur_id,'processing')
-                    assert client.patch(f'/api/staff/orders/{eur_id}/status',json={'status':'shipped'}).status_code==409
-                    with patch.object(logistics,'account_connection',writer):
-                        shipment=f'/api/logistics/shipments/{eur_id}'
-                        assert client.post(shipment,json={'courier_id':courier_id}).status_code==201
-                        for step in ('ready','picked_up','in_transit','out_for_delivery','delivered'):
-                            move=client.patch(shipment,json={'status':step})
-                            assert move.status_code==200,move.text
+                    # Use the existing company in this disposable fixture and exercise
+                    # the assignment API for an independent EUR billing document.
+                    with connect() as db:
+                        db.execute("INSERT INTO public.logistics_shipments(order_id,courier_id,tracking_code,history) VALUES (%s,%s,%s,'[]'::jsonb)",(eur_id,courier_id,uuid4()))
                     eur_invoice=f'/api/operational-invoices/{eur_id}'
+                    assignment=f'/api/staff/deliveries/{eur_id}/courier'
+                    for courier in (first_courier,assigned):
+                        current=actors['super_admin']
+                        assert client.put(assignment,json={'user_id':courier['user_id']}).status_code==200
+                        current=courier
+                        assert client.get(eur_invoice).json()['currency']=='EUR'
+                        assert client.get(eur_invoice+'/pdf').content.startswith(b'%PDF-')
+                    current=first_courier
+                    assert client.get(eur_invoice).status_code==404
+                    assert client.get(eur_invoice+'/pdf').status_code==404
+                    current=actors['super_admin']
+                    for step in ('processing','shipped','delivered'):
+                        status(eur_id,step)
                     card={'request_id':str(uuid4()),'kind':'payment','amount':'14.80','reference':'staging-terminal'}
                     assert client.post(eur_invoice+'/payments',json=card).json()['payment_status']=='paid'
                     with patch.object(logistics,'account_connection',writer):
@@ -599,11 +628,18 @@ def exercise(connect,profile,output):
 
                     current=actors['customer']
                     assert client.get(eur_invoice).json()['currency']=='EUR'
+                    assert client.get(eur_invoice+'/pdf').content.startswith(b'%PDF-')
                     assert client.post(eur_invoice+'/payments',json=card).status_code==403
                     current={'role':'customer','user_id':999999}
                     assert client.get(eur_invoice).status_code==404
+                    assert client.get(eur_invoice+'/pdf').status_code==404
+                    current={'role':'supervisor','user_id':999997}
+                    assert client.get(eur_invoice).status_code==200
+                    assert client.get(eur_invoice+'/pdf').content.startswith(b'%PDF-')
+                    assert client.post(eur_invoice+'/payments',json=card).status_code==403
                     current={'role':'payment_admin','user_id':999998}
                     assert client.get(eur_invoice).json()['billing'] is None
+                    assert client.get(eur_invoice+'/pdf').content.startswith(b'%PDF-')
                     assert client.post(eur_invoice+'/payments',json=card).status_code==403
                     current=actors['super_admin']
                 url = f'/api/bi/reports?source=live&start={today}&end={today}'
@@ -791,6 +827,7 @@ if __name__=='__main__':
     parser.add_argument('--profile',choices=('main','pr2','rms'),required=True)
     parser.add_argument('--load-orders',type=int,choices=(0,50000),default=0)
     parser.add_argument('--browser',action='store_true',help='Exercise the UI using real isolated database sessions')
+    parser.add_argument('--financial',action='store_true',help='Verify operational financial performance in the disposable lab')
     parser.add_argument('--full-suite',action='store_true',help='Run the complete read-only backend suite in the main lab')
     args=parser.parse_args()
     if args.full_suite and args.profile!='main':
@@ -798,7 +835,7 @@ if __name__=='__main__':
     output=(ROOT/'local-artifacts/bi-phase3').resolve()
     output.mkdir(parents=True,exist_ok=True)
     try:
-        run(args.postgres_bin.resolve(),output,args.profile,args.load_orders,browser=args.browser,full_suite=args.full_suite)
+        run(args.postgres_bin.resolve(),output,args.profile,args.load_orders,browser=args.browser,full_suite=args.full_suite,financial=args.financial)
     except subprocess.CalledProcessError as exc:
         print(exc.stderr)
         raise

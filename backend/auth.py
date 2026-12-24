@@ -117,6 +117,8 @@ def get_current_user(request: Request):
         if (not user or not user['is_active'] or user['role'] not in ROLES
                 or user.get('credential_version', 0) != session['credential_version']):
             raise HTTPException(401, 'Authentication required.')
+        if user['role'] == 'super_admin':
+            request.state.store_admin_id = user['user_id']
         return user
     with lock:
         session = sessions.get(key_for(token))
@@ -133,6 +135,8 @@ def get_current_user(request: Request):
             or user.get('credential_version', 0) != version):
         revoke(token)
         raise HTTPException(401, 'Authentication required.')
+    if user['role'] == 'super_admin':
+        request.state.store_admin_id = user['user_id']
     return user
 
 

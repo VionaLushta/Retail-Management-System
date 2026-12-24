@@ -29,6 +29,7 @@ def validate_query(request: Request):
         '/api/customers': {'country', 'sort', 'direction'},
         '/api/auth/accounts': {'sort', 'direction', 'status', 'role'},
         '/api/finance/report': {'start', 'end', 'group', 'currency'},
+        '/api/finance/performance': {'start', 'end', 'group', 'currency', 'format'},
         '/api/finance/expenses': {'status'},
         '/api/invoices': {'year', 'sort', 'direction'},
     }.get(request.url.path, ()))
@@ -62,16 +63,22 @@ PRODUCT_COLUMNS = 'product_id,stock_code,description,unit_price AS current_price
 STOCK_VALUE = "(to_jsonb(products)->>'stock_quantity')::bigint"
 STOCK_PRODUCT_COLUMNS = PRODUCT_COLUMNS + f', {STOCK_VALUE} AS stock_quantity'
 CATALOG_PRODUCT_COLUMNS = STOCK_PRODUCT_COLUMNS.replace('unit_price AS current_price', f'({EFFECTIVE_PRICE}) AS current_price') + ', ' + PROMOTION_PROJECTION + ", to_jsonb(products)->'catalog_metadata' AS catalog_metadata"
-# Whole-row references require access to columns outside the catalog writer's grant.
-def _catalog_writer_projection(projection):
-    fields = ('stock_quantity', 'promotion_kind', 'promotion_value',
-              'promotion_starts_at', 'promotion_ends_at')
-    for field in fields:
-        projection=projection.replace(f"to_jsonb(products)->>'{field}'",f'{field}::text')
-    return projection.replace("to_jsonb(products)->'catalog_metadata'",'catalog_metadata')
+PRODUCT_MUTATION_FIELDS = ('stock_quantity', 'catalog_metadata', 'promotion_kind',
+                           'promotion_value', 'promotion_starts_at', 'promotion_ends_at')
 
 
-PRODUCT_MUTATION_COLUMNS = _catalog_writer_projection(CATALOG_PRODUCT_COLUMNS) + ', catalog_revision::text AS catalog_revision'
+def product_mutation_columns(db):
+    # Whole-row conversion requires SELECT on every column, including fields
+    # deliberately excluded from the account writer. Use only catalog fields.
+    present = {row['attname'] for row in db.execute(
+        """SELECT attname FROM pg_attribute
+           WHERE attrelid='public.products'::regclass AND attname=ANY(%s)
+             AND NOT attisdropped AND has_column_privilege(current_user,attrelid,attnum,'SELECT')""",
+        (list(PRODUCT_MUTATION_FIELDS),)).fetchall()}
+    pairs = ', '.join(f"'{name}', {name if name in present else 'NULL'}"
+                      for name in PRODUCT_MUTATION_FIELDS)
+    projection = CATALOG_PRODUCT_COLUMNS.replace('to_jsonb(products)', f'jsonb_build_object({pairs})')
+    return projection + ', catalog_revision::text AS catalog_revision'
 CATALOG_AVAILABLE = ("is_active AND unit_price > 0 AND stock_code NOT IN ('D', 'POST')"
                      f" AND coalesce({STOCK_VALUE}, 1) > 0")
 CUSTOMER_COLUMNS = 'customer_id,source_customer_id AS original_customer_id,first_name,last_name,email,phone,country'
@@ -223,7 +230,7 @@ def create_product(payload: ProductInput, actor=Depends(auth.get_current_user)):
         with account_connection() as db:
             audit_context(db, actor['user_id'], 'Created product')
             return db.execute('INSERT INTO public.products (stock_code, description, unit_price)'
-                              ' VALUES (%s, %s, %s) RETURNING ' + PRODUCT_MUTATION_COLUMNS,
+                              ' VALUES (%s, %s, %s) RETURNING ' + product_mutation_columns(db),
                               (payload.stock_code, payload.description, payload.current_price)).fetchone()
     except UniqueViolation as exc:
         if exc.diag.constraint_name != 'products_stock_code_key':
@@ -237,7 +244,7 @@ def update_product_row(product_id, expected_revision, assignments, values, actor
         row = db.execute('UPDATE public.products SET ' + assignments +
                          ', catalog_revision=catalog_revision+1'
                          ' WHERE product_id=%s AND catalog_revision::text=%s RETURNING ' +
-                         PRODUCT_MUTATION_COLUMNS, (*values, product_id, expected_revision)).fetchone()
+                         product_mutation_columns(db), (*values, product_id, expected_revision)).fetchone()
         if row is not None:
             return row
         if db.execute('SELECT product_id FROM public.products WHERE product_id=%s',

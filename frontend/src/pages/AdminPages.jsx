@@ -9,6 +9,8 @@ import { provenance } from '../services/product-images';
 import { products, customers, invoices, expenses } from '../demo/fixtures';
 import TeamAccountDialog, { teamRoles } from './TeamAccountDialog';
 import LiveFinance from './LiveFinance';
+import FinancialPerformance from './FinancialPerformance';
+import { AdminExtras } from '../components/StoreExtras';
 import OperationsOverview from '../components/OperationsOverview';
 import ProductDialog from './ProductDialog';
 import { BulkPromotions, ProductActions, ProductSummary, PricingDialog, exportSelectedProducts } from './ProductPricing';
@@ -30,7 +32,7 @@ export function Overview() {
   const { demo, user } = useApp();
   const expense = user.role === 'expense_demo';
   return <><PageHeading eyebrow="YOUR WORKSPACE AT A GLANCE" title={expense ? 'Expense overview' : 'Business overview'} description={demo ? 'A little perspective on a growing business. Synthetic January–June 2026 fixtures.' : 'Recorded orders and business totals.'} action={<Badge tone="green">{demo ? 'Synthetic workspace' : 'Read-only access'}</Badge>}/>
-    {demo ? <><div className="stats-grid">{expense ? <><Stat title="Total expenses" value={money(sum(expenses, 'amount'))} icon={PoundSterling} note="All synthetic fixture periods"/><Stat title="June expenses" value={money(sum(expenses.filter(r => r.date.startsWith('2026-06')), 'amount'))} icon={Receipt} note="Synthetic June 2026"/><Stat title="Categories" value="3" icon={Package} note="Synthetic expense groups"/><Stat title="Expense records" value={expenses.length} icon={Receipt} note="Baseline demo fixtures"/></> : <><Stat title="Total revenue" value={money(sum(invoices, 'total'))} icon={PoundSterling} note="Synthetic invoices · GBP"/><Stat title="Total products" value={products.length} icon={Package} note="Complete Online Retail source catalog"/><Stat title="Total customers" value={customers.length} icon={Users} note="Synthetic profiles"/><Stat title="Total invoices" value={invoices.length} icon={Receipt} note="Synthetic sales records"/></>}</div><DemoReports expense={expense}/>{expense ? <section className="panel"><div className="panel-heading"><h2>Recent expenses</h2><Link to="/app/expenses">View expense workspace <ArrowUpRight size={15}/></Link></div>{expenses.slice(0, 3).map(row => <div className="rank-row" key={row.id}><span className="square-icon"><Receipt size={19}/></span><div><strong>{row.title}</strong><small>{row.category} · {row.date}</small></div><strong>{money(row.amount)}</strong></div>)}</section> : <div className="chart-grid"><RecentInvoices/><BestSellers/></div>}</> : <>{user.role === 'super_admin' && <OperationsOverview/>}<LiveFinance/></>}
+    {demo ? <><div className="stats-grid">{expense ? <><Stat title="Total expenses" value={money(sum(expenses, 'amount'))} icon={PoundSterling} note="All synthetic fixture periods"/><Stat title="June expenses" value={money(sum(expenses.filter(r => r.date.startsWith('2026-06')), 'amount'))} icon={Receipt} note="Synthetic June 2026"/><Stat title="Categories" value="3" icon={Package} note="Synthetic expense groups"/><Stat title="Expense records" value={expenses.length} icon={Receipt} note="Baseline demo fixtures"/></> : <><Stat title="Total revenue" value={money(sum(invoices, 'total'))} icon={PoundSterling} note="Synthetic invoices · GBP"/><Stat title="Total products" value={products.length} icon={Package} note="Complete Online Retail source catalog"/><Stat title="Total customers" value={customers.length} icon={Users} note="Synthetic profiles"/><Stat title="Total invoices" value={invoices.length} icon={Receipt} note="Synthetic sales records"/></>}</div><DemoReports expense={expense}/>{expense ? <section className="panel"><div className="panel-heading"><h2>Recent expenses</h2><Link to="/app/expenses">View expense workspace <ArrowUpRight size={15}/></Link></div>{expenses.slice(0, 3).map(row => <div className="rank-row" key={row.id}><span className="square-icon"><Receipt size={19}/></span><div><strong>{row.title}</strong><small>{row.category} · {row.date}</small></div><strong>{money(row.amount)}</strong></div>)}</section> : <div className="chart-grid"><RecentInvoices/><BestSellers/></div>}</> : <>{user.role === 'super_admin' && <><OperationsOverview/>{import.meta.env?.DEV && <AdminExtras/>}</>}<LiveFinance/></>}
     <section className="insight-strip"><ShieldCheck/><div><strong>A workspace you can trust</strong><p>{demo ? 'This workspace never connects to PostgreSQL. Demo actions are never real transactions.' : 'The API remains the authority for access. Team changes require administrator access.'}</p></div></section></>;
 }
 function RecentInvoices() {
@@ -42,7 +44,14 @@ function BestSellers() {
 }
 export function Reports() {
   const { demo, user } = useApp();
-  return <><PageHeading eyebrow="THE BIGGER PICTURE" title="Reports & analytics" description="Understand the story behind your numbers."/>{demo ? <><div className="notice">DEMO DATA · Baseline synthetic fixtures only. These are not live financial reports or edited expense-session totals.</div><DemoReports expense={user.role === 'expense_demo'}/>{user.role !== 'expense_demo' && <div className="chart-grid"><BestSellers/><section className="panel"><h2>Customer analytics</h2>{customers.map(row => <div key={row.customer_id} className="rank-row"><div><strong>{names(row)}</strong><small>{row.country}</small></div><span>{invoices.filter(i => i.customer.customer_id === row.customer_id).length} demo invoices</span></div>)}</section></div>}<p className="muted">Limitations: a small synthetic sample, one currency and six fixture months; no forecasting, causal inference or production performance claims.</p></> : <LiveFinance filters/>}</>;
+  const [report, setReport] = useState('orders');
+  return <><PageHeading eyebrow="THE BIGGER PICTURE" title="Reports & analytics" description="Understand the story behind your numbers."/>{demo ? <><div className="notice">DEMO DATA · Baseline synthetic fixtures only. These are not live financial reports or edited expense-session totals.</div><DemoReports expense={user.role === 'expense_demo'}/>{user.role !== 'expense_demo' && <div className="chart-grid"><BestSellers/><section className="panel"><h2>Customer analytics</h2>{customers.map(row => <div key={row.customer_id} className="rank-row"><div><strong>{names(row)}</strong><small>{row.country}</small></div><span>{invoices.filter(i => i.customer.customer_id === row.customer_id).length} demo invoices</span></div>)}</section></div>}<p className="muted">Limitations: a small synthetic sample, one currency and six fixture months; no forecasting, causal inference or production performance claims.</p></> : <>
+      <div className="button-group" role="group" aria-label="Report view">
+        <button className="button secondary" aria-pressed={report === 'orders'} onClick={() => setReport('orders')}>Order reports</button>
+        <button className="button secondary" aria-pressed={report === 'financial'} onClick={() => setReport('financial')}>Financial performance</button>
+      </div>
+      {report === 'financial' ? <FinancialPerformance/> : <LiveFinance filters/>}
+    </>}</>;
 }
 export function TeamAccounts() {
   const { accountApi, user, demo } = useApp();
@@ -173,7 +182,7 @@ export function RecordList({ resource, selectedId }) {
     <PageHeading title={title} action={manageProducts
       ? <button className="button primary" onClick={() => setCreatingProduct(true)}><Plus size={17}/> Create product</button>
       : manageCustomers ? <button className="button primary" onClick={() => setCreatingCustomer(true)}><Plus size={17}/> Create customer</button>
-      : resource === 'invoices' && !demo && ['super_admin', 'payment_admin'].includes(user.role)
+      : resource === 'invoices' && !demo && ['super_admin', 'supervisor', 'payment_admin'].includes(user.role)
         ? <Link className="button secondary" to="/operational-invoices">Operational invoices</Link> : null}/>
     {createdCustomer && <p className="success-box" role="status">Customer created.{' '}
       <Link to={`/app/customers/${createdCustomer.customer_id}`}>View created customer</Link></p>}

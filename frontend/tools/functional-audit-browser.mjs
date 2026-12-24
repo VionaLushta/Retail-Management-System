@@ -41,7 +41,7 @@ try {
     const get = (path) => context.request.get(origin + path);
     const post = (path, data) => context.request.post(origin + path, { headers: { Origin: origin }, data });
     async function login(slug, title) {
-      await page.goto(origin + '/login/' + slug);
+      await page.goto(origin + '/login/' + slug, { waitUntil: 'domcontentloaded' });
       await heading(page, title + ' sign in').waitFor();
       await page.getByLabel('Email address').fill(name + '@example.invalid');
       await page.getByLabel('Password', { exact: true }).fill(password);
@@ -337,6 +337,31 @@ try {
   assert.equal((await supervisor.get('/api/inventory')).status(),403);
   assert.equal((await supervisor.get('/api/bi/reports')).status(),403);
 
+
+  if (process.env.RETAIL_FINANCIAL_TEST === 'true') {
+    await admin.visit('/app/reports','Reports & analytics');
+    await admin.page.getByRole('button',{name:'Financial performance',exact:true}).click();
+    await admin.page.getByLabel('From').fill('2024-01-31');
+    await admin.page.getByLabel('Through').fill('2024-02-02');
+    await admin.page.getByLabel('Currency').selectOption('GBP');
+    await admin.page.getByRole('button',{name:'Apply filters'}).click();
+    await admin.page.locator('.stat').filter({hasText:'Net collections'}).getByText('£55.00',{exact:true}).waitFor();
+    const [csv] = await Promise.all([admin.page.waitForEvent('download'),admin.page.getByRole('button',{name:'CSV',exact:true}).click()]);
+    assert.equal(csv.suggestedFilename(),'retail-financial-GBP.csv');
+    assert.ok((await readFile(await csv.path(),'utf8')).includes('Total,GBP,165.00,140.00,105.00,50.00,50.00,55.00'));
+    const [xlsx] = await Promise.all([admin.page.waitForEvent('download'),admin.page.getByRole('button',{name:'Excel',exact:true}).click()]);
+    assert.equal(xlsx.suggestedFilename(),'retail-financial-GBP.xlsx');
+    assert.ok((await readFile(await xlsx.path())).subarray(0,2).equals(Buffer.from('PK')));
+    await admin.page.getByLabel('Currency').selectOption('EUR');
+    await admin.page.getByRole('button',{name:'Apply filters'}).click();
+    await admin.page.locator('.stat').filter({hasText:'Net collections'}).getByText('€15.00',{exact:true}).waitFor();
+    await supervisor.page.getByRole('button',{name:'Financial performance',exact:true}).click();
+    await supervisor.page.getByRole('heading',{name:'Financial performance by period'}).waitFor();
+    await supervisor.page.locator('.stat').filter({hasText:'Expenses (GBP)'}).getByText('Unavailable',{exact:true}).waitFor();
+    assert.ok(await supervisor.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    assert.equal((await finance.get('/api/finance/performance')).status(),403);
+    evidence.push({role:'staff and supervisor',check:'Financial GBP/EUR, CSV/XLSX downloads, expense privacy and mobile layout'});
+  }
   const buyer = await workspace('buyer', true);
   await buyer.login('customer','Customer');
   for (const [path,title] of [['/store',/Little things/i],['/store/catalog','Find your next favourite'],
@@ -415,7 +440,19 @@ try {
   await courier.login('courier','Courier');
   for (const [path,title] of [['/courier','My deliveries'],['/courier/messages','Messages'],['/courier/notifications','Notifications']])
     await courier.visit(path,title);
-  assert.equal((await courier.get('/api/operational-invoices')).status(),403);
+  assert.equal((await courier.get('/api/operational-invoices')).status(),200);
+  assert.equal((await courier.get('/api/operational-invoices/'+order)).status(),404);
+  const assignee = await workspace('courier2', true);
+  await assignee.login('courier','Courier');
+  await assignee.page.goto(origin+'/operational-invoices/'+order,{waitUntil:'domcontentloaded'});
+  await assignee.page.getByRole('article',{name:'Billing document'}).waitFor();
+  const [courierPdf]=await Promise.all([assignee.page.waitForEvent('download'),
+    assignee.page.getByRole('button',{name:'Download PDF'}).click()]);
+  assert.ok((await readFile(await courierPdf.path())).subarray(0,5).equals(Buffer.from('%PDF-')));
+  await assignee.page.evaluate(()=>{window.print=()=>{window.invoicePrintAuthorized=!!document.querySelector('.invoice-sheet.print-authorized')}});
+  await assignee.page.getByRole('button',{name:'Print invoice'}).click();
+  await assignee.page.waitForFunction(()=>window.invoicePrintAuthorized===true);
+  evidence.push({role:'courier2',check:'assigned invoice, real PDF and reauthorized print'});
 
   await verifyLifecycle(admin,buyer,courier,items.items[0]);
 

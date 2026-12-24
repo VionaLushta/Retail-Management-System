@@ -3,11 +3,11 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from psycopg.errors import InsufficientPrivilege
+from fastapi import APIRouter, Depends, HTTPException, Response
+from psycopg.errors import InsufficientPrivilege, UndefinedColumn, UndefinedTable
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth
+from . import auth, financial_performance
 from .account_database import account_connection
 from .routes import DB, ID, PAGE, SIZE, validate_query
 from .schemas import Page
@@ -142,6 +142,33 @@ def read_report(db, start, end, group, *, currency='GBP', allow_writer=False):
                 expense_total=None if expense_rows is None else
                 sum((row['amount'] for row in expense_rows), Decimal('0.00')))
 
+
+@router.get('/performance', response_model=financial_performance.FinancialReport,
+            dependencies=[Depends(validate_query)],
+            responses={200: {'content': {'text/csv': {'schema': {'type': 'string'}},
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
+                    {'schema': {'type': 'string', 'format': 'binary'}}}}})
+def performance(start: date | None = None, end: date | None = None,
+                group: Group = 'month', currency: Literal['GBP','EUR'] = 'GBP',
+                format: Literal['json','csv','xlsx'] = 'json', user=REPORT_READ):
+    first, last = period(start, end, group)
+    try:
+        # The existing restricted operational account is the only role with ledger SELECT.
+        with account_connection(read_only=True) as db:
+            report = financial_performance.read_performance(db, first, last, group, currency,
+                expense_access=auth.has_permission(user['role'], 'expenses:read'))
+            if format == 'json':
+                report['quality'] = db.execute(
+                    financial_performance.QUALITY_SQL, (currency, first, last)
+                ).fetchone()
+    except (UndefinedTable, UndefinedColumn, InsufficientPrivilege) as exc:
+        raise HTTPException(503, 'Financial performance reporting is unavailable.') from exc
+    if format == 'json':
+        return report
+    data, media_type = financial_performance.export_performance(report, format)
+    return Response(data, media_type=media_type, headers={
+        'Content-Disposition': f'attachment; filename="retail-financial-{currency}.{format}"',
+        'Cache-Control': 'no-store'})
 
 @router.get('/expenses', response_model=Page[Expense], dependencies=[EXPENSE_READ, Depends(validate_query)])
 def expenses(db: DB, page: PAGE = 1, page_size: SIZE = 12,

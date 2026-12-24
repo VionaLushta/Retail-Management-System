@@ -13,6 +13,7 @@ const navGroups = [
   { label: 'Management', pages: ['users', 'inventory', 'orders'] },
   { label: 'Business Records', pages: ['products', 'customers', 'invoices', 'reports', 'intelligence', 'expenses'] },
 ];
+import Preferences from '../components/Preferences';
 export default function AdminLayout() {
   const { user, demo, exitDemo, logout } = useApp();
   const [collapsed, collapse] = useState(false);
@@ -55,7 +56,7 @@ export default function AdminLayout() {
       <header className="topbar admin-workspace-header">
         <button className="mobile-toggle" aria-label="Open navigation" aria-expanded={mobile} onClick={() => setMobile(true)}><Menu/></button>
         {user.role === 'super_admin' && <AdminSearch/>}
-        <div className="topbar-right">
+        <div className="topbar-right"><Preferences/>
           <NotificationBell/>
           {!demo && <Link className="text-link" to="/notification-settings">Notification preferences</Link>}
           {demo && <Badge tone="amber">DEMO DATA</Badge>}

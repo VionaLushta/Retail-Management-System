@@ -10,11 +10,19 @@ from .kosovo import municipality, phone
 def normalize_delivery(payload):
     try:
         city=municipality(payload.city)
-        payload.phone=phone(payload.phone)
+        normalized_phone=phone(payload.phone)
         if payload.country!='Kosovo' or len(payload.postal_code)!=5 or not payload.postal_code.isascii() \
                 or not payload.postal_code.isdecimal() or payload.postal_code[0] not in '1234567':
             raise ValueError
-        return {'municipality':city}
+        if payload.address_details is None or payload.address_details.municipality != city:
+            raise ValueError
+        # Store the complete address in the existing order snapshot for invoicing
+        # and dispatch, while retaining the structured fields separately.
+        suffix = ', House ' + payload.address_details.house_number
+        address = payload.address if payload.address.endswith(suffix) else payload.address + suffix
+        if len(address) > 200:
+            raise ValueError
+        return payload.address_details.model_dump(mode='json'), address, normalized_phone
     except ValueError as exc:
         raise HTTPException(422,'Enter a valid Kosovo delivery address.') from exc
 

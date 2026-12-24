@@ -102,7 +102,7 @@ function MovementRoute() {
 function AccountHome({ entry = false }) {
   const { user,loading } = useApp();
   if (loading) return <p role="status" className="loading">Checking your session…</p>;
-  return <Navigate to={roles[user?.role]?.home || (entry && import.meta.env?.DEV ? '/login/super-admin' : '/login')} replace/>;
+  return <Navigate to={roles[user?.role]?.home || (entry ? '/store' : '/login')} replace/>;
 }
 function LegacyOverview() {
   const { user } = useApp();

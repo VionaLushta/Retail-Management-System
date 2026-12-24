@@ -13,7 +13,7 @@ from backend.main import app
 from tools.verify_communication import run_authenticated_browser
 
 
-def verify(connect, root):
+def verify(connect, root, *, financial=False):
     super_admin_audit=os.getenv('RETAIL_SUPER_ADMIN_AUDIT')=='1'
     password = secrets.token_urlsafe(24)
     digest = auth.hash_password(password)
@@ -85,8 +85,10 @@ def verify(connect, root):
             expected_orders=str(db.execute('SELECT count(*) AS n FROM customer_orders').fetchone()['n'])
 
     @contextmanager
-    def writer():
+    def writer(*, read_only=False):
         with connect() as db:
+            if read_only:
+                db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
             db.execute('SET LOCAL ROLE retail_account_writer')
             yield db
 
@@ -140,6 +142,7 @@ def verify(connect, root):
             'RETAIL_PERSISTENT_SESSIONS':'true','RETAIL_COMMUNICATION_ORDER_ALERTS':'true','RETAIL_AUDIT_ORDER':str(order['order_id']),
             'RETAIL_AUDIT_EXPECTED_ORDERS':expected_orders,
             'RETAIL_AUDIT_DASHBOARD':json.dumps(dashboard_evidence),
+            'RETAIL_FINANCIAL_TEST':str(financial).lower(),
         })
     if super_admin_audit:
         if os.getenv('RETAIL_AUDIT_BATCH') == '1' and (not os.getenv('RETAIL_AUDIT_FOCUS') or '/app/inventory' in os.getenv('RETAIL_AUDIT_FOCUS').split(',')):

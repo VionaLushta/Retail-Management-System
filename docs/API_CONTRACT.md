@@ -419,14 +419,14 @@ omits staff identity, internal notes and idempotency metadata.
 | Endpoint | Access | Contract |
 | --- | --- | --- |
 | `POST /api/my/eur-quote` | Customer | Reprices the basket in EUR using configured catalog prices and delivery fee. |
-| `POST /api/my/orders` | Customer | Accepts `currency: "EUR"` for native checkout with Cash on Delivery or Card on Delivery. The server validates the saved quote against current pricing on submission. Legacy callers can omit currency. |
+| `POST /api/my/orders` | Customer | Accepts `currency: "EUR"` for native checkout with Cash on Delivery or Card on Delivery. The server validates the saved quote against current pricing on submission. New EUR orders require address_details with a canonical municipality matching city and a nonblank house_number. The phone and postal code are validated for Kosovo. Legacy GBP callers can omit currency. |
 | `PUT /api/staff/products/{product_id}/eur-price` | Super Admin | Sets an independent EUR price using `price`. An explicit null disables EUR checkout for that product. |
 | `GET /api/staff/couriers` | Super Admin | Lists active courier accounts eligible for assignment. |
 | `PUT /api/staff/deliveries/{order_id}/courier` | Super Admin | Assigns or reassigns the account identified by `user_id`. An explicit null clears the account assignment. |
 | `GET /api/courier/deliveries` | Courier | Returns jobs assigned to the caller, including completed and failed deliveries. |
 | `PATCH /api/courier/deliveries/{order_id}` | Assigned courier | Advances the existing shipment state, recording a reason for failed delivery and collection for delivered COD orders. |
-| `GET /api/operational-invoices` and `GET /api/operational-invoices/{order_id}` | Owner, Super Admin, Payment Admin | Returns invoices in their original currency with payment history, refunds and outstanding balance. Payment Admin receives a redacted projection. |
-| `GET /api/operational-invoices/{order_id}/pdf` | Owner, Super Admin, Payment Admin | Streams a PDF attachment using that role's invoice projection. |
+| `GET /api/operational-invoices` and `GET /api/operational-invoices/{order_id}` | Owner, Super Admin, Supervisor, Payment Admin, currently assigned Courier | Returns invoices in their original currency. Payment Admin receives redacted billing data. Courier sees the assigned billing document and balance with payment event history withheld. |
+| `GET /api/operational-invoices/{order_id}/pdf` | Owner, Super Admin, Supervisor, Payment Admin, currently assigned Courier | Streams an A4 PDF attachment using the authorized invoice projection. Each request checks current ownership or assignment. |
 | `POST /api/operational-invoices/{order_id}/payments` | Super Admin | Accepts `request_id`, `kind` (payment or refund), positive decimal `amount` and an external `reference`. |
 
 Retry a financial event using its original request UUID and payload. A conflicting retry, reused external reference, overpayment or excessive refund is rejected. Amounts inherit the invoice currency. Cash reconciliation requires recorded delivery collection. A refund records money returned outside Retail Studio and is reported separately from the invoice's original outstanding balance. See [OpenAPI](openapi.json) for field definitions.
@@ -448,3 +448,20 @@ and the [OpenAPI snapshot](openapi.json) for request schemas and status codes.
 | /api/communication/* | Authenticated, with participant checks and same-origin enforcement |
 
 See [Order lifecycle](ORDER_LIFECYCLE.md) for operational history, exports, polling and the courier state transitions.
+## Financial performance analytics
+
+`GET /api/finance/performance` requires `reports:read` (Super Admin or Supervisor).
+Optional query parameters are `start`, `end` (inclusive ISO dates in UTC),
+`group` (day, month, year), `currency` (GBP or EUR), and `format` (json, csv, xlsx).
+JSON returns summary and period buckets with exact decimal strings, including
+order value, gross issued invoices, collected payments, refunds, net collections,
+current outstanding balance of the selected invoice cohort, order/cancellation
+counts, weighted cancellation percentage and expenses. Expenses are returned
+only when the caller has `expenses:read` and selects GBP. Null indicates an
+unavailable expense total or a cancellation rate with no orders.
+CSV and XLSX apply the same authorization and filters and include definitions.
+The query reads operational invoices and confirmed payment events in a single
+read-only transaction using the existing restricted operational account. Legacy
+historical invoices and payments remain in their existing reporting modules.
+See [financial performance verification](FINANCIAL_PERFORMANCE.md) for definitions
+and the isolated rehearsal.
