@@ -131,7 +131,11 @@ def product_movements(
                           (*params,limit,0 if export else (page-1)*limit)).fetchall()
         balance = None if export else db.execute("""
             SELECT coalesce(sum(stock_quantity),0)::bigint AS available,
-                   coalesce(sum(inventory_order_reserved),0)::bigint AS reserved
+                   coalesce(sum(inventory_order_reserved),0)::bigint AS order_reserved,
+                   coalesce(sum(inventory_manual_reserved),0)::bigint AS manual_reserved,
+                   coalesce(sum(inventory_order_reserved),0)::bigint AS reserved,
+                   coalesce(sum(stock_quantity+inventory_order_reserved+inventory_manual_reserved),0)::bigint AS physical_total,
+                   coalesce(sum(inventory_incoming),0)::bigint AS incoming
             FROM public.products WHERE (%s::bigint IS NULL OR product_id=%s)
         """,(product_id,product_id)).fetchone()
     if export:

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import auth
 from .account_database import account_connection
+from .activity_context import set_activity_actor
 from .inventory_operations import InventoryOperation, InventoryOperationResult, save_operation
 from .database import get_connection
 from .pricing import EFFECTIVE_PRICE, PROMOTION_PROJECTION, REGULAR_PRICE, audit_context
@@ -409,10 +410,11 @@ def my_customer(db: DB, user=Depends(auth.require_roles('customer'))):
 
 @router.post('/customers', response_model=CustomerDetail, status_code=201,
              dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
-def create_customer(payload: CustomerCreate):
+def create_customer(payload: CustomerCreate, actor=Depends(auth.get_current_user)):
     values = tuple(getattr(payload, key) for key in CUSTOMER_EDIT_FIELDS)
     try:
         with account_connection() as db:
+            set_activity_actor(db, actor)
             row = db.execute('''INSERT INTO public.customers
                 (source_customer_id,first_name,last_name,email,phone,country,city,address)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
@@ -427,9 +429,10 @@ def create_customer(payload: CustomerCreate):
 
 @router.patch('/customers/{customer_id}', response_model=CustomerDetail,
               dependencies=[SUPER_ADMIN, Depends(auth.same_origin)])
-def edit_customer(customer_id: ID, payload: CustomerEdit):
+def edit_customer(customer_id: ID, payload: CustomerEdit, actor=Depends(auth.get_current_user)):
     values = tuple(getattr(payload, key) for key in CUSTOMER_EDIT_FIELDS)
     with account_connection() as db:
+        set_activity_actor(db, actor)
         row = db.execute('''UPDATE public.customers SET first_name=%s,last_name=%s,email=%s,
             phone=%s,country=%s,city=%s,address=%s,customer_revision=customer_revision+1
             WHERE customer_id=%s AND customer_revision::text=%s
@@ -464,7 +467,7 @@ def customer_history(customer_id: ID, db: DB, order_page: PAGE = 1, invoice_page
             recorded_order_value=next((row['value'] for row in amounts if row['currency']=='GBP'),Decimal(0)),
             order_values_by_currency={row['currency']:row['value'] for row in amounts},
             last_order_at=max((row['last_order'] for row in amounts),default=None))
-        orders = db.execute(f'''SELECT order_id,created_at,total,{currency} AS currency FROM public.customer_orders
+        orders = db.execute(f'''SELECT order_id,created_at,total,status,payment_method,items,{currency} AS currency FROM public.customer_orders
             WHERE user_id=%s ORDER BY created_at DESC,order_id DESC LIMIT %s OFFSET %s''',
             (owner['user_id'], page_size, (order_page-1)*page_size)).fetchall()
     invoice_total = db.execute('SELECT count(*) AS total FROM public.invoices WHERE customer_id=%s AND invoice_no NOT LIKE %s AND invoice_no NOT LIKE %s',

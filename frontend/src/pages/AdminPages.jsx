@@ -15,6 +15,7 @@ import OperationsOverview from '../components/OperationsOverview';
 import ProductDialog from './ProductDialog';
 import { BulkPromotions, ProductActions, ProductSummary, PricingDialog, exportSelectedProducts } from './ProductPricing';
 import { CustomerDialog, CustomerHistory } from './CustomerManagement';
+import { ActivityTimeline, InternalAdminNotes, ProductInventorySummary, ProductSalesSummary } from '../components/EntityProfileSections';
 
 const names = row => [row.first_name, row.last_name].filter(Boolean).join(' ') || 'Name not provided';
 function sum(rows, key) { return rows.reduce((total, row) => total + pence(row[key]), 0) / 100; }
@@ -373,8 +374,10 @@ export function RecordDetail({ resource }) {
           <dt>Available stock</dt><dd>{row.stock_quantity ?? 'Unavailable'}</dd>
         </dl><ProductWarnings row={row}/>
       </section>}
+      {resource === 'products' && !demo && <><ProductInventorySummary productId={row.product_id}/><ProductSalesSummary productId={row.product_id}/><ActivityTimeline entityType="product" entityId={row.product_id}/><InternalAdminNotes entityType="product" entityId={row.product_id}/></>}
       <section className="panel detail-panel"><RecordFields resource={resource} row={row}/></section>
-      {resource === 'customers' && !demo && <CustomerHistory key={id} id={id}/>}
+      {resource === 'customers' && !demo && <><CustomerHistory key={id} id={id}/><ActivityTimeline entityType="customer" entityId={row.customer_id}/><InternalAdminNotes entityType="customer" entityId={row.customer_id}/></>}
+      {resource === 'customers' && row.user_id && <section className="panel"><h2>Linked customer account</h2><Link className="button secondary" to={`/app/customer-accounts/${row.user_id}`}>Open customer account profile</Link></section>}
     </>}</ResourceState>
   </>;
 }

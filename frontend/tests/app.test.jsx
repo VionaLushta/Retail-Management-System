@@ -10,12 +10,18 @@ import AppRoutes from '../src/routes/AppRoutes';
 import { localProxy } from '../vite.config';
 import { imageFor, provenance } from '../src/services/product-images';
 import { ProductArt } from '../src/components/UI';
+import { ActivityTimeline, InternalAdminNotes } from '../src/components/EntityProfileSections';
 import { existsSync } from 'node:fs';
 const { render, screen, fireEvent, waitFor, cleanup, act } = await import('@testing-library/react');
 afterEach(() => { cleanup(); window.sessionStorage.clear(); });
 const forbiddenApi = () => ({ me:async()=>{throw new Error('Network forbidden in demo');} });
 function mount(path='/app/overview', demo=true, apiFactory=forbiddenApi) {
-  const makeApi = options => ({ readiness: async () => ({status:'ready'}), ...apiFactory(options) });
+  const makeApi = options => ({ readiness: async () => ({status:'ready'}),
+    profileActivity: async () => ({items:[],total:0,page:1,page_size:20}),
+    profileNotes: async () => ({items:[],total:0,page:1,page_size:20}),
+    productSales: async () => ({historical_source:{signed_units:0,invoices:0,recorded_gbp_value:'0.00'},live_orders_by_currency:[],explanation:'Recorded values only.'}),
+    productMovements: async () => ({balance:{available:0,order_reserved:0,manual_reserved:0,physical_total:0,incoming:0},items:[],total:0,counts:[]}),
+    entityProfile: async () => ({orders_by_currency:[]}), ...apiFactory(options) });
   return render(<MemoryRouter initialEntries={[path]}><AppProvider initialDemo={demo} apiFactory={makeApi}><AppRoutes/></AppProvider></MemoryRouter>);
 }
 
@@ -204,6 +210,48 @@ test('login uses exact cookie-session contract and listing encodes search',async
   assert.equal(calls[0][0],'/api/auth/login');assert.equal(calls[0][1].method,'POST');
   assert.equal(calls[0][1].credentials,'same-origin');assert.equal(calls[0][1].redirect,'error');
   assert.equal(new URL(calls[1][0],'http://127.0.0.1').searchParams.get('search'),'a&b');
+});
+test('360 profile API scopes entity ids, encodes activity filters and preserves note concurrency fields', async()=>{
+  const calls=[];
+  const api=createApi({fetcher:async(...args)=>{calls.push(args);return {ok:true,status:200,json:async()=>({items:[]})};}});
+  await api.profileActivity('product',42,{search:'price update',category:'pricing',page:2});
+  await api.createProfileNote('customer',19,'Follow up','00000000-0000-4000-8000-000000000001');
+  await api.updateProfileNote(5,'Updated note',3);
+  await api.profileNoteHistory(5);
+  await api.productSales(42);
+  assert.equal(new URL(calls[0][0],'http://127.0.0.1').pathname,'/api/profiles/product/42/activity');
+  assert.equal(new URL(calls[0][0],'http://127.0.0.1').searchParams.get('search'),'price update');
+  assert.equal(calls[1][1].method,'POST');
+  assert.equal(JSON.parse(calls[1][1].body).request_id,'00000000-0000-4000-8000-000000000001');
+  assert.equal(calls[2][1].method,'PATCH');
+  assert.equal(JSON.parse(calls[2][1].body).expected_version,3);
+  assert.equal(calls[3][0],'/api/profiles/notes/5/history');
+  assert.equal(calls[4][0],'/api/profiles/products/42/sales');
+  assert.throws(()=>api.profileActivity('invoice',42));
+  assert.throws(()=>api.profileNotes('order','../1'));
+});
+test('360 activity filters and Super Admin notes render persisted API results', async()=>{
+  let note=null;
+  let activityParams;
+  const apiFactory=()=>({
+    me:async()=>demoUser('super_admin'),
+    profileActivity:async(_type,_id,params)=>{activityParams=params;return {items:[{event_id:'product-order:8',event_type:'product_order_recorded',category:'order',description:'Product included in order #8',created_at:'2026-12-01T10:00:00Z',actor_id:'3',actor_role:'customer',previous_values:{},new_values:{quantity:2},related_entity_type:'order',related_entity_id:'8',reason:null,metadata:{customer_account_id:'3'}}],total:1,page:1,page_size:20};},
+    profileNotes:async()=>({items:note?[note]:[],total:Number(Boolean(note)),page:1,page_size:20}),
+    createProfileNote:async(_type,_id,body,requestId)=>note={note_id:9,body,request_id:requestId,created_by_name:'QA Admin',created_at:'2026-12-01T10:00:00Z',version:1},
+    updateProfileNote:async()=>note,
+    profileNoteHistory:async()=>({items:[]}),
+  });
+  render(<MemoryRouter><AppProvider initialDemo={false} apiFactory={apiFactory}><ActivityTimeline entityType="product" entityId="42"/><InternalAdminNotes entityType="product" entityId="42"/></AppProvider></MemoryRouter>);
+  assert.ok(await screen.findByText('Product included in order #8'));
+  assert.ok(screen.getByRole('link',{name:'Open related order #8'}));
+  assert.ok(screen.getByRole('link',{name:'Open customer account #3'}));
+  fireEvent.change(screen.getByLabelText('Search history'),{target:{value:'price'}});
+  fireEvent.click(screen.getByRole('button',{name:'Search history'}));
+  await waitFor(()=>assert.equal(activityParams.search,'price'));
+  fireEvent.change(screen.getByLabelText('Add internal note'),{target:{value:'Confirm return receipt'}});
+  fireEvent.click(screen.getByRole('button',{name:'Add note'}));
+  assert.ok(await screen.findByText('Confirm return receipt'));
+  assert.equal(note.body,'Confirm return receipt');
 });
 test('proxy preserves host/origin and pins loopback backend',()=>{
   assert.equal(localProxy.target,'http://127.0.0.1:8000');assert.equal(localProxy.changeOrigin,false);
@@ -423,14 +471,58 @@ test('my order history shows the saved status and opens the matching order detai
         country: 'Kosovo', phone: '+383 44123456', payment_method: 'cash',
         items: [{ product_id: 2, description: 'Test product', quantity: 2, unit_price: '2.50' }] };
     },
+    orderLifecycle: async id => {
+      assert.equal(id,'42');
+      return {...order,payment_status:'outstanding',shipment_status:'out_for_delivery',currency:'EUR',
+        customer_name:'Test Buyer',address:'1 Test Street',city:'Pristina',postal_code:'10000',country:'Kosovo',
+        items:[{product_id:2,stock_code:'TEST-2',description:'Test product',quantity:2,unit_price:'2.50'}],
+        status_history:[{status:'pending',at:'2026-11-28T12:00:00Z'}],shipment_history:[],returns:[]};
+    },
   });
   mount('/store/orders', false, apiFactory);
   assert.ok(await screen.findByText('Shipped'));
   fireEvent.click(screen.getByRole('link', { name: 'View order' }));
   assert.ok(await screen.findByText('Test product'));
   assert.ok(screen.getByText('1 Test Street, Pristina, 10000, Kosovo'));
-  assert.equal(new URL(screen.getByRole('link', { name: 'View delivery location in Google Maps' }).href)
-    .searchParams.get('query'), '42.66,21.16');
+  assert.ok(screen.getByRole('tab',{name:'Delivery & Tracking'}));
+  fireEvent.click(screen.getByRole('tab',{name:'Products'}));
+  assert.ok(screen.getByRole('table',{name:'Ordered products'}));
+});
+
+test('Super Admin order profile uses the real lifecycle and invoice APIs across tabs',async()=>{
+  const lifecycle={order_id:'42',user_id:'9',customer_name:'Test Buyer',email:'buyer@example.test',
+    created_at:'2026-11-28T12:00:00Z',status:'delivered',payment_status:'paid',total:'5.00',currency:'EUR',
+    payment_method:'cash',shipment_status:'delivered',assigned_courier:'Courier One',items:[
+      {product_id:2,stock_code:'SKU-2',description:'Saved order item',quantity:2,unit_price:'2.50'}],
+    status_history:[{status:'confirmed',at:'2026-11-28T12:30:00Z'}],shipment_history:[{status:'delivered',at:'2026-11-29T12:00:00Z'}],
+    returns:[],threads:[{id:'thread-1',subject:'Delivery question',created_at:'2026-11-28T12:45:00Z'}],invoice_no:'RS-42'};
+  mount('/app/orders/42',false,()=>({
+    me:async()=>demoUser('super_admin'),
+    detail:async(resource,id)=>{assert.equal(resource,'staff/orders');assert.equal(id,'42');return lifecycle;},
+    orderLifecycle:async id=>{assert.equal(id,'42');return lifecycle;},
+    operationalInvoice:async id=>{assert.equal(id,'42');return {invoice_no:'RS-42',currency:'EUR',total:'5.00',delivery_fee:'0.00',paid:'5.00',refunded:'0.00',outstanding:'0.00',payment_status:'paid',payments:[{kind:'payment',amount:'5.00',method:'cash',recorded_at:'2026-11-29T12:05:00Z'}]};},
+    communicationThread:async(id,action)=>{assert.equal(id,'thread-1');assert.equal(action,'list');return [{id:'message-1',body:'Courier confirmed delivery',sender_id:'9',sender_name:'Test Buyer',sender_role:'customer',created_at:'2026-11-29T12:00:00Z',read_at:null}];},
+    profileNotes:async()=>({items:[],total:0}),
+    list:async()=>({items:[],total:0}),
+  }));
+  assert.ok(await screen.findByRole('heading',{name:'Order #42'}));
+  assert.ok(await screen.findByRole('heading',{name:'Order progress'}));
+  assert.ok(screen.getByRole('heading',{name:'Financial summary'}));
+  assert.ok(screen.getByRole('heading',{name:'Recent activity'}));
+  assert.ok(screen.getByRole('heading',{name:'Delivery details'}));
+  assert.ok(await screen.findByRole('heading',{name:'Internal notes'}));
+  assert.ok(screen.getAllByRole('link',{name:/Test Buyer/}).length>=1);
+  assert.ok(screen.getAllByText('Courier One').length>=1);
+  fireEvent.click(screen.getByText('Actions'));
+  fireEvent.click(screen.getByRole('button',{name:'Process return'}));
+  assert.equal(screen.getByRole('tab',{name:'Returns & Refunds'}).getAttribute('aria-selected'),'true');
+  fireEvent.click(screen.getByRole('tab',{name:'Payments & Invoices'}));
+  assert.ok(await screen.findByRole('link',{name:/Invoice RS-42/}));
+  assert.ok(screen.getByText(/payment \| €5\.00/i));
+  fireEvent.click(screen.getByRole('tab',{name:'Communications'}));
+  assert.ok(screen.getByRole('link',{name:'Open conversation in Communication Center'}));
+  assert.ok(await screen.findByText('Courier confirmed delivery'));
+  assert.ok(screen.getByText('Received | Unread'));
 });
 
 
@@ -570,15 +662,25 @@ test('login error clears password and keeps sign-in usable',async()=>{
   fireEvent.click(await screen.findByRole('button',{name:'Sign in securely'}));
   assert.ok(await screen.findByRole('alert'));assert.equal(screen.getByLabelText('Password').value,'');
 });
-test('Super Admin demo displays the operational menu without showing live records',async()=>{
+test('Super Admin demo keeps operational orders live-only',async()=>{
   mount('/app/orders');
   assert.ok(await screen.findByRole('heading',{name:'Orders',exact:true}));
-  assert.ok(screen.getByRole('table',{name:'Orders demo sample'}));
+  assert.ok(screen.getByText('Live order history is not loaded in demo mode'));
+  assert.equal(screen.queryByText('DEMO-101'),null);
   assert.ok(screen.getByRole('button',{name:'Open live Orders'}));
   for (const name of ['Orders','Inventory','AI & Business Intelligence','Expenses','Logistics','Communication Center']) {
     assert.ok(screen.getByRole('navigation',{name:'Workspace navigation'}).querySelector('[aria-label="'+name+'"]'));
   }
   assert.equal(screen.queryByRole('button',{name:'Export CSV'}),null);
+  fireEvent.click(screen.getByRole('button',{name:'Open live Orders'}));
+  assert.ok(await screen.findByRole('heading',{name:'Super Admin sign in'}));
+});
+
+test('demo order detail URL never displays synthetic operational data',async()=>{
+  mount('/app/orders/DEMO-102');
+  assert.ok(await screen.findByRole('heading',{name:'Orders',exact:true}));
+  assert.ok(screen.getByText(/Order #DEMO-102 was not loaded/));
+  assert.equal(screen.queryByText('Sample customer 102'),null);
 });
 
 test('demo build settings respect explicit login and a live choice after reload',()=>{

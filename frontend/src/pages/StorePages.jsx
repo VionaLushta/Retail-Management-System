@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package, Search } from 'lucide-react';
-import { LifecycleDetails, LifecycleOrders } from './OrderLifecycle';
-import { FavoriteButton, OrderTracking } from './CustomerExperience';
+import { LifecycleOrders } from './OrderLifecycle';
+import Order360Profile from './Order360Profile';
+import { FavoriteButton } from './CustomerExperience';
 import { AssignCourier, NativePriceForm } from './OperationalOrders';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
@@ -792,37 +793,19 @@ function ReturnForm({ order, id }) {
   </form>;
 }
 export function OrderDetails({ staff = false }) {
-  const t = useTranslation();
   const { id } = useParams();
-  const state = useResource(staff ? 'staff/orders' : 'my/orders', { id, poll:10000 });
+  const { demo } = useApp();
+  const state = useResource(staff ? 'staff/orders' : 'my/orders', { id, poll:10000, enabled: !demo });
   const order = state.data;
-  const address = order && [order.address, order.city, order.postal_code, order.country].filter(Boolean).join(', ');
-  const mapQuery = order?.delivery_latitude != null && order?.delivery_longitude != null
-    ? `${order.delivery_latitude},${order.delivery_longitude}` : address;
+  if (demo) return <section className="store-section"><Link to={staff?'/app/orders':'/store/orders'}>Back to orders</Link>
+    <PageHeading eyebrow="LIVE ORDER RECORD" title={`Order #${id}`} description="Demo mode has no operational order data."/>
+    <Empty title="Order profile requires live sign-in">No customer, product, payment or delivery details are loaded from the demo workspace.
+      <p><Link className="button primary" to={staff?'/login/super-admin':'/login/customer'}>Continue to live sign-in</Link></p>
+    </Empty></section>;
   return <section className="store-section">
-    <Link to={staff ? '/app/orders' : '/store/orders'}>{staff ? 'Back to orders' : 'Back to my orders'}</Link>
-    <PageHeading title={`Order #${id}`}/>
-    {order && <><OrderTracking id={id} estimateEditable={staff}/><LifecycleDetails id={id} staff={staff}/></>}
-    <ResourceState state={state}>{order && <section className="panel">
-      <p><Badge>{statusLabel(order.status)}</Badge> {orderDate(order.created_at)}</p>
-      <h2>{t("Items", "Artikuj")}</h2>
-      {order.items.map(item => <div className="rank-row" key={item.product_id}>
-        <strong>{productName(item)}</strong>
-        <span>{item.quantity} × {money(item.unit_price,order.currency)}</span>
-      </div>)}
-      <p><strong>Total {money(order.total,order.currency)}</strong></p>
-      <p>{order.payment_method === 'cash' ? 'Cash' : 'Card'} on delivery</p>
-      <h2>Delivery</h2>
-      {order.recipient_first_name && <p>{order.recipient_first_name} {order.recipient_last_name}</p>}
-      <p>{address || 'Delivery address unavailable'}</p>
-      {order.phone && <p>{order.phone}</p>}
-      {order.tracking_id && <p>DHL Express · {order.tracking_id}</p>}
-      {order.courier && <p>Courier · {carriers[order.courier] || couriers[order.courier]}</p>}
-      {mapQuery && <a href={googleMapsSearch(mapQuery)} target="_blank" rel="noreferrer">View delivery location in Google Maps</a>}
-      {order.status !== 'pending' && <p><Link to={'/operational-invoices/'+id}>Operational invoice</Link></p>}
-      {staff && ['confirmed','processing','shipped'].includes(order.status) && <AssignCourier id={id}/>}
-      {staff && order.status === 'delivered' && <ReturnForm key={id} order={order} id={id}/>}
-    </section>}</ResourceState>
+    <Order360Profile id={id} staff={staff} order={order}
+      renderAssignment={row=>['confirmed','processing','shipped'].includes(row.status)&&<AssignCourier id={id}/>}
+      renderReturn={row=>row.status==='delivered'&&order&&<ReturnForm key={id} order={order} id={id}/>}/>
   </section>;
 }
 

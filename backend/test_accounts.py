@@ -47,6 +47,8 @@ class MemoryAccounts:
         sql = sql if isinstance(sql, str) else sql.as_string()
         if 'pg_advisory_xact_lock' in sql:
             return None
+        if 'set_config(' in sql:
+            return None
         sql = sql.replace('"public".', '').replace('public.', '').replace(' ILIKE ', ' LIKE ')
         sql = sql.replace(' FOR UPDATE', '').replace('%s','?')
         params = tuple(p.isoformat() if isinstance(p, datetime) else p for p in params)

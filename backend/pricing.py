@@ -24,5 +24,8 @@ PROMOTION_PROJECTION = (
 
 
 def audit_context(db, actor, reason):
-    db.execute("SELECT set_config('retail.product_actor',%s,true), set_config('retail.product_reason',%s,true)",
-               (str(actor), reason))
+    db.execute("""SELECT set_config('retail.product_actor',%s,true),
+        set_config('retail.product_reason',%s,true),
+        set_config('retail.activity_actor_id',%s,true),
+        set_config('retail.activity_actor_role',coalesce((SELECT role FROM public.users WHERE user_id=%s),''),true)""",
+        (str(actor), reason, str(actor), actor))

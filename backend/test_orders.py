@@ -410,9 +410,15 @@ class OrderTests(TestCase):
             Mock(fetchone=lambda: {'email': 'customer@example.test'}),
             Mock(fetchone=lambda: updated),
         ]
-        payload = orders.StatusChange(status='cancelled')
+        payload = orders.StatusChange(status='cancelled', reason='Customer request')
         with patch.object(orders, 'account_connection', connection), patch.object(orders,'kosovo_columns',return_value=False):
             self.assertEqual(orders.update_status(9, payload, tasks, {'user_id': 7}), updated)
             self.assertEqual(orders.update_status(9, payload, tasks, {'user_id': 7}), updated)
         self.assertEqual(events, ['commit', 'email', 'commit'])
         tasks.add_task.assert_called_once_with(orders.send_order_status, 'customer@example.test', 9, 'cancelled')
+
+    def test_cancellation_requires_a_reason(self):
+        with self.assertRaises(ValueError):
+            orders.StatusChange(status='cancelled')
+        self.assertEqual(orders.StatusChange(status='cancelled', reason='Customer request').reason,
+                         'Customer request')

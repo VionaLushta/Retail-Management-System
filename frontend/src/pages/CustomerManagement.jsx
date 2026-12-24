@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Modal, Pagination, ResourceState } from '../components/UI';
+import { Badge, Modal, Pagination, ResourceState } from '../components/UI';
 import { useApp } from '../contexts/AppContext';
 import { money } from '../services/policy';
 
@@ -89,7 +89,11 @@ export function CustomerHistory({ id }) {
       <p className="muted">Recorded value includes all order statuses and does not indicate payment.</p>
       <h3>Orders</h3>
       {data.orders.items.length ? <ul>{data.orders.items.map(order => <li key={order.order_id}>
-        #{order.order_id} ? {new Date(order.created_at).toLocaleDateString()} ? {money(order.total,order.currency)}
+        <Link to={`/app/orders/${order.order_id}`}>Order #{order.order_id}</Link> · {new Date(order.created_at).toLocaleDateString()} · {money(order.total,order.currency)} · <Badge>{order.status}</Badge> · {order.payment_method}
+        {order.items?.length > 0 && <ul>{order.items.map((item,index) => <li key={`${order.order_id}-${item.product_id ?? index}`}>
+          {item.product_id ? <Link to={`/app/products/${item.product_id}`}>{item.description || item.stock_code || `Product #${item.product_id}`}</Link> : item.description || item.stock_code || 'Historical item'}
+          {' · '}{item.quantity} × {money(item.unit_price,order.currency)}
+        </li>)}</ul>}
       </li>)}</ul> : <p>No recorded orders.</p>}
       <Pagination page={orderPage} total={data.orders.total} onPage={setOrderPage}/>
       <h3>Invoices</h3>

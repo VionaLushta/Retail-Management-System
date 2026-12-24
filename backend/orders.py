@@ -153,6 +153,12 @@ class StatusChange(BaseModel):
     status: OrderStatus
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ''
 
+    @model_validator(mode='after')
+    def cancellation_requires_reason(self):
+        if self.status == 'cancelled' and not self.reason:
+            raise ValueError('A cancellation reason is required.')
+        return self
+
 
 def order_actor(db, actor, reason=''):
     db.execute("SELECT set_config('retail.order_actor',%s,true),set_config('retail.order_reason',%s,true)",

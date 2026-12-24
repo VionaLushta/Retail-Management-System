@@ -13,6 +13,7 @@ from psycopg.errors import InsufficientPrivilege, UniqueViolation
 
 from . import auth, session_store
 from .account_database import account_connection, account_settings, require_team_grants
+from .activity_context import set_activity_actor
 from .account_schemas import (AccountRoleRequest, RegisterRequest, StaffAccountRequest, EmailRequest,
                               ChangePasswordRequest, ResetPasswordRequest, ProfileRequest, TeamAccountUpdate)
 from .email_service import notify_account_event, notify_reset_link
@@ -55,10 +56,12 @@ def new_hash(password):
         auth.login_slots.release()
 
 
-def create_account(payload, role):
+def create_account(payload, role, actor=None):
     encoded = new_hash(payload.password.get_secret_value())
     try:
         with account_connection() as db:
+            if actor is not None:
+                set_activity_actor(db, actor)
             user = db.execute('''INSERT INTO public.users
                 (first_name,last_name,email,password_hash,role,is_active)
                 VALUES (%s,%s,%s,%s,%s,true)
@@ -161,6 +164,7 @@ def reset_password(raw_token, new):
 @router.patch('/me', response_model=AuthUser)
 def edit_profile(payload: ProfileRequest, user=Depends(auth.get_current_user)):
     with account_connection() as db:
+        set_activity_actor(db, user)
         updated = db.execute('''UPDATE public.users SET first_name=%s, last_name=%s
             WHERE user_id=%s AND is_active
             RETURNING user_id,first_name,last_name,email,role,is_active''',
@@ -182,7 +186,7 @@ def register(payload: RegisterRequest, request: Request, tasks: BackgroundTasks)
 def staff_account(payload: StaffAccountRequest, request: Request, tasks: BackgroundTasks,
                   admin=Depends(auth.require_permission('users:create'))):
     rate_limit(request, 'staff_create', str(admin['user_id']))
-    user = create_account(payload, payload.role)
+    user = create_account(payload, payload.role, admin)
     tasks.add_task(notify_account_event, {'email':user['email'],'role':user['role']}, 'registered')
     return user
 
@@ -232,6 +236,7 @@ def change_account_role(payload: AccountRoleRequest, request: Request,
                 raise HTTPException(403, 'You cannot change your own role.')
             if target['role'] == payload.role:
                 return target
+            set_activity_actor(db, admin)
             updated = persist_account_role(db, target, payload.role)
             if session_store.enabled():
                 session_store.record(db, actor['user_id'], 'role_changed', target['user_id'], target['role'], payload.role)
@@ -255,6 +260,7 @@ def manage_team_account(admin, user_id, payload=None):
             if (not actor or not actor['is_active'] or actor['role'] != 'super_admin'
                     or actor['credential_version'] != admin['credential_version']):
                 raise HTTPException(403, 'Administrator access required.')
+            set_activity_actor(db, admin)
             target = db.execute('SELECT ' + TEAM_COLUMNS + ' FROM public.users WHERE user_id=%s FOR UPDATE',
                                 (user_id,)).fetchone()
             if not target:

@@ -62,7 +62,8 @@ def verify_writer(db, kwargs):
             AND c.relkind IN ('r','p','v','m','f') AND
             (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses',
                 'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
-            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments')) AND
+            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments',
+            'entity_activity_events','internal_admin_notes','internal_admin_note_revisions')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
              OR (NOT (n.nspname='public' AND c.relname='customer_wishlist') AND has_table_privilege(current_user,c.oid,'DELETE'))
              OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
@@ -85,7 +86,8 @@ def verify_writer(db, kwargs):
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
         WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses',
             'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
-            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments','customer_wishlist')''').fetchall()
+            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments','customer_wishlist',
+            'entity_activity_events','internal_admin_notes','internal_admin_note_revisions')''').fetchall()
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
@@ -127,6 +129,12 @@ def verify_writer(db, kwargs):
             'product_id','description','stock_code','previous_quantity','new_quantity','administrator_id',
             'administrator','reason','operation','previous_operational_status','new_operational_status',
             'request_id','request_hash'}, set()),
+        'entity_activity_events': ({
+            'entity_type','entity_id','event_type','actor_id','actor_role','description',
+            'previous_values','new_values','reason','source_key','metadata'}, set()),
+        'internal_admin_notes': ({'request_id','entity_type','entity_id','body','created_by','updated_by'},
+                                 {'body','updated_by','updated_at','version'}),
+        'internal_admin_note_revisions': ({'note_id','version','body','edited_by'}, set()),
         'product_pricing_audit': (set(), set()),
         'communication_threads': ({'id','creator_id','recipient_id','kind','subject','order_id'},
                                   {'creator_archived','recipient_archived'} | {

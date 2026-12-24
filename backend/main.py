@@ -27,6 +27,7 @@ from .customer_experience import router as experience_router
 from . import product_movements  # Register movement routes on the lifecycle router.
 from .order_lifecycle import router as lifecycle_router
 from .bi_routes import router as bi_router
+from .entity_profiles import router as profile_router
 from .database import DatabaseAccessError, check_database_readiness, read_only_connection
 from . import neon_runtime
 from .email_service import configure_notification_logging
@@ -116,6 +117,7 @@ app.include_router(logistics_router)
 app.include_router(communication_router)
 app.include_router(pricing_router)
 app.include_router(bi_router)
+app.include_router(profile_router)
 app.include_router(operations_router)
 app.include_router(experience_router)
 app.include_router(lifecycle_router)

@@ -13,6 +13,7 @@ import { OrderHistory, OrderDetails as ReceiptDetails } from '../pages/OrderHist
 import { Empty, PageHeading } from '../components/UI';
 import CommunicationCenter, { NotificationCenter } from '../components/Communication';
 import { NotificationSettings } from '../pages/CustomerExperience';
+import { ActivityTimeline, CustomerAccountOverview, InternalAdminNotes } from '../components/EntityProfileSections';
 
 const Expenses = lazy(() => import('../pages/Expenses'));
 const ProductMovements = lazy(() => import('../pages/ProductMovements'));
@@ -50,11 +51,6 @@ export function Access({ page, liveOnly = false, children }) {
   return !(liveOnly && demo) && allowed(user?.role, page, demo) ? children : <Navigate to="/unauthorized" replace/>;
 }
 const operationalModules = {
-  orders: ['Orders', ['Order', 'Stage', 'Delivery note'], [
-    ['DEMO-101', 'Delivered', 'Handed to the customer'],
-    ['DEMO-102', 'Out for delivery', 'Assigned to the sample courier'],
-    ['DEMO-103', 'Failed delivery', 'Customer unavailable'],
-  ]],
   inventory: ['Inventory', ['Product', 'Available', 'Last stock event'], [
     ['Sample ceramic mug', '18', 'Replenished by 12 units'],
     ['Sample cotton tote', '3', 'Reserved for a sample order'],
@@ -75,15 +71,26 @@ function OperationalAccess({ page, children }) {
   const { user, demo, exitDemo } = useApp();
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const { id } = useParams();
   if (!allowed(user?.role, page, demo)) return <Navigate to="/unauthorized" replace/>;
   if (!demo) return children;
-  const [title, columns, rows] = operationalModules[page];
-  return <>
-    <PageHeading title={title} description="Synthetic demonstration. Live records and changes require an authorized account."
+  if (page === 'orders') return <>
+    <PageHeading title="Orders" description="Order records and profiles are available after Super Admin live sign-in. This demo workspace has no order data."
       action={<button className="button primary" onClick={() => {
         exitDemo();
-        navigate('/login/super-admin', { state: { staffReturn: pathname } });
-      }}>Open live {title}</button>}/>
+        navigate('/login/super-admin', { state: { staffReturn: '/app/orders' } });
+      }}>Open live Orders</button>}/>
+    {id && <p role="status">Order #{id} was not loaded. Sign in to open its real profile.</p>}
+    <Empty title="Live order history is not loaded in demo mode">Sign in to view PostgreSQL orders, customers, products, payments and delivery history.</Empty>
+  </>;
+  const [title, columns, rows] = operationalModules[page];
+  const openLive = () => {
+    exitDemo();
+    navigate('/login/super-admin', { state: { staffReturn: pathname } });
+  };
+  return <>
+    <PageHeading title={title} description="Synthetic demonstration. Live records and changes require an authorized account."
+      action={<button className="button primary" onClick={openLive}>Open live {title}</button>}/>
     <section className="panel table-scroll">
       <table aria-label={title + ' demo sample'}>
         <thead><tr>{columns.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
@@ -124,6 +131,15 @@ function RecordRoute({ resource }) {
   if (user.role !== 'supervisor' && id) return <RecordDetail resource={resource}/>;
   return <RecordList resource={resource} selectedId={id}/>;
 }
+function CustomerAccountProfile() {
+  const { id } = useParams();
+  return <>
+    <PageHeading eyebrow="CUSTOMER PROFILE" title={`Customer account #${id}`} description="Account overview and recorded customer activity."/>
+    <CustomerAccountOverview userId={id}/>
+    <ActivityTimeline entityType="customer_account" entityId={id}/>
+    <InternalAdminNotes entityType="customer_account" entityId={id}/>
+  </>;
+}
 export default function AppRoutes() {
   const { notice, user } = useApp();
   return <><a className="skip-link" href="#main-content">Skip to content</a>{notice && user && <div role="status" className="global-notice">{notice}</div>}<Suspense fallback={<main className="loading" role="status">Loading workspace?</main>}><Routes>
@@ -150,6 +166,7 @@ export default function AppRoutes() {
       <Route path="users" element={<Access page="users"><TeamAccounts/></Access>}/>
       <Route path="users/create" element={<Access page="users" liveOnly><AccountForm key="staff" mode="staff"/></Access>}/>
       <Route path="users/change-role" element={<Access page="users" liveOnly><ChangeAccountRole/></Access>}/>
+      <Route path="customer-accounts/:id" element={<Access page="customers"><CustomerAccountProfile/></Access>}/>
       <Route path="products/:id/preview" element={<Access page="products" liveOnly><StoreProduct preview/></Access>}/>
       {['products','customers','invoices'].map(resource => <Route key={resource} path={`${resource}/:id?`}
         element={<Access page={resource}><RecordRoute key={resource} resource={resource}/></Access>}/>)}

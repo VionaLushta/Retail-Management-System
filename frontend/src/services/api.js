@@ -170,6 +170,35 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       const params = new URLSearchParams({ order_page: String(orderPage), invoice_page: String(invoicePage) });
       return request(customerPath(id) + '/history?' + params, { signal });
     },
+    profileActivity(entityType, entityId, params = {}, signal) {
+      if (!['customer','customer_account','product','order'].includes(entityType) || !/^\d+$/.test(String(entityId))) throw new ApiError(404);
+      const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== '' && value != null));
+      return request(`/profiles/${entityType}/${entityId}/activity${query.size ? '?' + query : ''}`, { signal });
+    },
+    entityProfile(userId, signal) {
+      if (!/^\d+$/.test(String(userId))) throw new ApiError(404);
+      return request(`/profiles/customer-accounts/${userId}`, { signal });
+    },
+    profileNotes(entityType, entityId, page = 1, signal) {
+      if (!['customer','customer_account','product','order'].includes(entityType) || !/^\d+$/.test(String(entityId))) throw new ApiError(404);
+      return request(`/profiles/${entityType}/${entityId}/notes?page=${page}`, { signal });
+    },
+    createProfileNote(entityType, entityId, body, requestId) {
+      if (!['customer','customer_account','product','order'].includes(entityType) || !/^\d+$/.test(String(entityId))) throw new ApiError(404);
+      return request(`/profiles/${entityType}/${entityId}/notes`, { method: 'POST', body: { body, request_id: requestId } });
+    },
+    updateProfileNote(noteId, body, expectedVersion) {
+      if (!/^\d+$/.test(String(noteId))) throw new ApiError(404);
+      return request(`/profiles/notes/${noteId}`, { method: 'PATCH', body: { body, expected_version: expectedVersion } });
+    },
+    profileNoteHistory(noteId, signal) {
+      if (!/^\d+$/.test(String(noteId))) throw new ApiError(404);
+      return request(`/profiles/notes/${noteId}/history`, { signal });
+    },
+    productSales(productId, signal) {
+      if (!/^\d+$/.test(String(productId))) throw new ApiError(404);
+      return request(`/profiles/products/${productId}/sales`, { signal });
+    },
     createProduct: body => request('/products', { method: 'POST', body }),
     productSummary: signal => request('/products/summary', { signal }),
     productPricing: (id, signal) => request(productPath(id) + '/pricing', { signal }),

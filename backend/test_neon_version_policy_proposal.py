@@ -57,7 +57,7 @@ class VersionPolicyProposalTests(unittest.TestCase):
             for path in (self.root/folder).glob('*.py'):
                 if path.name.startswith('test_') or path.name == 'neon_version_policy_proposal.py':
                     continue
-                source = path.read_text()
+                source = path.read_text(encoding='utf-8')
                 self.assertNotIn('neon_version_policy_proposal', source, str(path))
                 self.assertNotIn('proposed_version_supported', source, str(path))
                 self.assertNotIn('PROPOSED_SERVER_VERSIONS', source, str(path))

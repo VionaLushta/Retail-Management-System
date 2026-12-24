@@ -122,6 +122,9 @@ class CustomerOrderEntry(BaseModel):
     order_id: str
     created_at: datetime
     total: Decimal
+    status: str
+    payment_method: str | None = None
+    items: list[dict] = Field(default_factory=list)
 
 
 class CustomerInvoiceEntry(BaseModel):

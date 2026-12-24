@@ -4,6 +4,7 @@ This adapter is not PostgreSQL emulation. PostgreSQL syntax/schema checks remain
 in test_schema_mapping; this fixture exercises API behavior without live data.
 """
 from decimal import Decimal
+import json
 import re
 import sqlite3
 
@@ -28,7 +29,8 @@ class FixtureDB:
         self.connection.executescript("""
             CREATE TABLE products(product_id INTEGER PRIMARY KEY,stock_code TEXT,description TEXT,unit_price NUMERIC,is_active BOOLEAN DEFAULT FALSE);
             CREATE TABLE customers(customer_id INTEGER PRIMARY KEY,source_customer_id TEXT UNIQUE,first_name TEXT,last_name TEXT,email TEXT,phone TEXT,country TEXT,user_id INTEGER,city TEXT,address TEXT);
-            CREATE TABLE customer_orders(order_id INTEGER PRIMARY KEY,user_id INTEGER,created_at TEXT,total NUMERIC);
+            CREATE TABLE customer_orders(order_id INTEGER PRIMARY KEY,user_id INTEGER,created_at TEXT,total NUMERIC,
+                status TEXT DEFAULT 'pending',payment_method TEXT DEFAULT 'cash',items TEXT DEFAULT '[]');
             CREATE TABLE invoices(invoice_id INTEGER,invoice_no TEXT,invoice_date TEXT,customer_id INTEGER);
             CREATE TABLE invoice_items(invoice_item_id INTEGER,invoice_id INTEGER,product_id INTEGER,quantity INTEGER,unit_price NUMERIC);
         """)
@@ -65,10 +67,10 @@ class FixtureDB:
             self.connection.executescript("""
                 ALTER TABLE customers ADD COLUMN customer_revision INTEGER NOT NULL DEFAULT 0;
                 UPDATE customers SET user_id=17 WHERE customer_id=2;
-                INSERT INTO customer_orders VALUES
-                    (8,17,'2026-11-01T12:00:00',12.50),
-                    (9,17,'2026-11-02T12:00:00',7.25),
-                    (10,99,'2026-11-03T12:00:00',100);
+                INSERT INTO customer_orders(order_id,user_id,created_at,total,status,payment_method,items) VALUES
+                    (8,17,'2026-11-01T12:00:00',12.50,'delivered','cash','[{"product_id":3,"stock_code":"HEART","description":"WHITE HANGING HEART","quantity":2,"unit_price":"6.25"}]'),
+                    (9,17,'2026-11-02T12:00:00',7.25,'pending','card','[{"product_id":4,"stock_code":"SKU4","description":"Fixture product","quantity":1,"unit_price":"7.25"}]'),
+                    (10,99,'2026-11-03T12:00:00',100,'cancelled','cash','[]');
             """)
         self.connection.commit()
         if not (writable_catalog or writable_customers):
@@ -137,6 +139,8 @@ class FixtureDB:
         result = []
         for raw in cursor.fetchall():
             row = dict(raw)
+            if isinstance(row.get('items'), str):
+                row['items'] = json.loads(row['items'])
             for key in ('unit_price','current_price','total'):
                 if key in row and row[key] is not None and (key != 'total' or 'sum(' in query.lower()):
                     row[key] = Decimal(str(row[key]))
