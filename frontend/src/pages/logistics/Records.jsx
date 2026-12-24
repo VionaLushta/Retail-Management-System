@@ -49,7 +49,7 @@ export function Shipments({ rows, section, busy, mutate, error }) {
       rows={rows} render={row => <tr key={row.order_id}>
         <th scope="row">#{row.order_id}<small className="lg-tracking" title={row.tracking_code}>{row.tracking_code}</small></th>
         <td>{recipient(row) || '—'}<small>{destination(row)}</small></td><td>{row.courier}</td>
-        <td>{payment ? <><span>{method(row)}</span><small>{row.payment_method === 'cash' ? label(row.collection_status) : 'Card outcome unavailable'}</small></> : <Badge status={row.status}/>}</td>
+        <td>{payment ? <><span>{method(row)}</span><small>{row.payment_method === 'cash' ? label(row.collection_status) : (row.payment_status?.replaceAll('_',' ') || 'Payment status unavailable')}</small></> : <Badge status={row.status}/>}</td>
         <td>{exception ? latestNote(row, section === 'failed' ? 'failed' : 'returned') : amount(row)}</td>
         <td><RowAction onClick={() => setSelected(row)}>View details</RowAction></td>
       </tr>}/>
@@ -80,11 +80,12 @@ function ShipmentDetails({ shipment, busy, mutate, onClose, error }) {
     {next.length > 0 && <form className="lg-form lg-update" onSubmit={event => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
-      setConfirm({ status: target, notes: fields.get('notes'), collection: cash && target === 'delivered' ? 'collected' : fields.has('collection_failed') ? 'failed' : null });
+      setConfirm({ status: target, notes: fields.get('notes'), ...(target==='rescheduled' && {scheduled_for:new Date(fields.get('schedule')).toISOString()}), collection: cash && target === 'delivered' ? 'collected' : fields.has('collection_failed') ? 'failed' : null });
     }}>
       <label>Next status<select required value={target} onChange={event => { setTarget(event.target.value); setConfirm(null); }}>
         <option value="">Choose a status</option>{next.map(status => <option key={status} value={status}>{stages[status]}</option>)}</select></label>
-      <label>Delivery notes<textarea name="notes" maxLength={500} onChange={() => setConfirm(null)}/></label>
+      <label>Delivery notes<textarea name="notes" required={['failed','rescheduled','returned'].includes(target)} maxLength={500} onChange={() => setConfirm(null)}/></label>
+      {target==='rescheduled' && <label>New delivery time<input type="datetime-local" name="schedule" required onChange={()=>setConfirm(null)}/></label>}
       {cash && target === 'delivered' && <label className="lg-check"><input type="checkbox" required onChange={() => setConfirm(null)}/> I collected {amount(shipment)} in cash</label>}
       {cash && target === 'failed' && <label className="lg-check"><input type="checkbox" name="collection_failed" onChange={() => setConfirm(null)}/> Cash collection failed</label>}
       {confirm ? <div className="lg-confirm"><strong>Set status to {label(confirm.status).toLowerCase()}?</strong><div className="lg-dialog-actions">

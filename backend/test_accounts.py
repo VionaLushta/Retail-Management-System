@@ -400,6 +400,7 @@ class WriterPolicyTests(unittest.TestCase):
             'password':'synthetic-readonly-password','sslmode':'verify-full','sslrootcert':'approved-ca.pem'}))
         self.enterContext(patch.object(neon_runtime, 'required', return_value=True))
         self.enterContext(patch.object(neon_runtime, 'activate', self.profile))
+        self.enterContext(patch.object(neon_runtime, 'active_profile', return_value=neon_runtime.DEVELOPMENT_PROFILE))
         self.connect = self.enterContext(patch.object(account_database.psycopg,'connect'))
 
     def test_local_profile_cannot_open_the_neon_writer(self):
@@ -440,8 +441,21 @@ class WriterPolicyTests(unittest.TestCase):
         with self.assertRaises(DatabaseAccessError): self.module.verify_writer(db,kwargs)
         db.execute.return_value.fetchone.side_effect=[
             {'db':'neondb','role':'retail_account_writer','login':'retail_account_writer'},
+            {'id':neon_runtime.DEVELOPMENT_BRANCH_ID},
             {'rolsuper':False,'rolcreaterole':False,'rolcreatedb':False,'rolreplication':False,
              'rolbypassrls':False,'rolinherit':False},
             {'unrelated_writes':True},
         ]
         with self.assertRaises(DatabaseAccessError): self.module.verify_writer(db,kwargs)
+
+    def test_development_writer_requires_exact_branch_identity(self):
+        from unittest.mock import MagicMock
+        from . import neon_runtime
+        from .database import DatabaseAccessError
+        db=MagicMock();db.pgconn.ssl_in_use=True;db.info.host='approved.example.test';db.info.port=5432
+        db.execute.return_value.fetchone.side_effect=[
+            {'db':'neondb','role':'retail_account_writer','login':'retail_account_writer'},
+            {'id':'br-production-should-never-be-used'},
+        ]
+        with patch.object(neon_runtime,'active_profile',return_value=neon_runtime.DEVELOPMENT_PROFILE):
+            with self.assertRaises(DatabaseAccessError):self.module.verify_writer(db,{'host':'approved.example.test'})

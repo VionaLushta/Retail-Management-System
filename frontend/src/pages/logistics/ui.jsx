@@ -4,17 +4,17 @@ import { Link } from 'react-router-dom';
 import { money } from '../../services/policy';
 
 export const stages = {
-  registered: 'Registered', ready: 'Awaiting pickup', picked_up: 'Picked up',
+  registered: 'Registered', ready: 'Awaiting pickup', accepted:'Courier accepted', picked_up: 'Picked up',
   in_transit: 'In transit', out_for_delivery: 'Out for delivery', delivered: 'Delivered',
-  failed: 'Failed delivery', returned: 'Returned',
+  failed: 'Failed delivery', rescheduled:'Rescheduled', returned: 'Returned',
 };
 export const transitions = {
-  registered: ['ready'], ready: ['picked_up'], picked_up: ['in_transit'],
+  registered: ['ready'], ready: ['accepted','picked_up'], accepted:['picked_up'], picked_up: ['in_transit'],
   in_transit: ['out_for_delivery', 'failed'], out_for_delivery: ['delivered', 'failed'],
-  failed: ['out_for_delivery', 'returned'], delivered: ['returned'], returned: [],
+  failed: ['out_for_delivery', 'rescheduled','returned'], rescheduled:['out_for_delivery','returned','rescheduled'], delivered: ['returned'], returned: [],
 };
 export const label = status => stages[status] || ({
-  pending: 'Pending', confirmed: 'Confirmed', processing: 'Processing', collected: 'Collected',
+  cancelled: 'Cancelled', pending: 'Pending', confirmed: 'Confirmed', processing: 'Processing', collected: 'Collected',
 })[status] || status || '—';
 export const amount = row => money(row.total, row.currency);
 export const date = value => value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';

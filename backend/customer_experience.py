@@ -114,6 +114,9 @@ def tracking(order_id: ID,user=Depends(auth.require_roles(*TRACKING_READERS))):
     with account_connection() as db:
         row=db.execute("""SELECT o.status,o.created_at,o.tracking_stages,
             s.status AS shipment_status,s.tracking_code,s.estimated_delivery_at,
+            (SELECT coalesce(jsonb_object_agg(e.value->>'status',e.value->'at' ORDER BY e.ordinality),'{}'::jsonb)
+             FROM jsonb_array_elements(s.history) WITH ORDINALITY AS e
+             WHERE e.value->>'status' IS NOT NULL AND e.value->>'at' IS NOT NULL) AS shipment_stages,
             CASE WHEN s.status=ANY(%s) AND o.status='shipped' AND a.is_active AND a.role='courier'
                       AND s.shared_at>now()-interval '2 minutes' THEN s.shared_location END AS location
             FROM public.customer_orders o LEFT JOIN public.logistics_shipments s USING(order_id)

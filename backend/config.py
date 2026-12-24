@@ -37,7 +37,16 @@ def database_config(environ=None):
         # conflicting legacy overrides cannot redirect an approved Neon session.
         if env.get('NEON_API_PGPASSWORD'):
             fail()
-        kwargs = neon_runtime.activate()
+        # A dedicated launcher may already have latched a non-default profile.
+        # Loading it here must not silently reset the process to the default target.
+        expected_runtime = ('retail-api' if environment == 'production'
+                            else neon_runtime.DEVELOPMENT_PROFILE)
+        if neon_runtime.required():
+            if neon_runtime.active_profile() != expected_runtime:
+                fail()
+            kwargs = neon_runtime.load_runtime_config(expected_runtime)
+        else:
+            kwargs = neon_runtime.activate(expected_runtime)
         fields = {'NEON_PGHOST':'host', 'NEON_PGPORT':'port', 'NEON_PGDATABASE':'dbname',
                   'NEON_API_PGUSER':'user', 'NEON_PGSSLMODE':'sslmode', 'NEON_PGSSLROOTCERT':'sslrootcert'}
         if any(env.get(key) and env[key] != str(kwargs[field]) for key,field in fields.items()):

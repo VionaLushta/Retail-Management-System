@@ -447,6 +447,7 @@ and the [OpenAPI snapshot](openapi.json) for request schemas and status codes.
 | PUT /api/logistics/shipments/{order_id}/estimate | Super Admin or Logistics Manager |
 | /api/communication/* | Authenticated, with participant checks and same-origin enforcement |
 
+See [Order lifecycle](ORDER_LIFECYCLE.md) for operational history, exports, polling and the courier state transitions.
 ## Financial performance analytics
 
 `GET /api/finance/performance` requires `reports:read` (Super Admin or Supervisor).

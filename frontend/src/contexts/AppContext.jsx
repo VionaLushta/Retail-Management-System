@@ -9,6 +9,19 @@ const accountBag = user => `customer:${user.user_id}`;
 const persistentBag = scope => scope === 'guest' || scope.startsWith('customer:');
 
 const Context = createContext(null);
+const workspaceKey = 'retail-workspace-mode';
+
+export function startsInDemo(configuredMode, pathname) {
+  if (configuredMode !== 'demo' || /^\/login(?:\/|$)/.test(pathname)) return false;
+  try { return window.sessionStorage.getItem(workspaceKey) !== 'live'; }
+  catch { return true; }
+}
+
+function rememberWorkspace(mode) {
+  try { window.sessionStorage.setItem(workspaceKey, mode); }
+  catch { /* Live sign-in paths also start in live mode when storage is unavailable. */ }
+}
+
 export const useApp = () => useContext(Context);
 export function AppProvider({ children, initialDemo = false, apiFactory = createApi }) {
   const [demo, setDemo] = useState(initialDemo);
@@ -74,18 +87,21 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
   }, [real, demo, generation]);
   function enterDemo(role) {
     if (!Object.hasOwn(roles, role)) return;
+    rememberWorkspace('demo');
     demoRef.current = true;
     setDemoError(false);
     setBags(current => ({ ...current, demo: [] }));
     setDemo(true); setUser(demoUser(role)); setLoading(false); setNotice('');
   }
   function exitDemo() {
+    rememberWorkspace('live');
     demoRef.current = false;
     setUser(null); setDemo(false); setLoading(true); setNotice(''); setGeneration(value => value + 1);
   }
   async function login(email, password, rememberMe) {
     const value = await real.login(email, password, rememberMe);
     if (!acceptedUser(value)) throw new Error('This account is not supported.');
+    rememberWorkspace('live');
     if (scope === 'guest' && value.role === 'customer' && cart.length) {
       const key = accountBag(value);
       const stored = readBag(key);

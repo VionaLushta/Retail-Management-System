@@ -43,6 +43,10 @@ def verify_writer(db, kwargs):
     identity = db.execute("SELECT current_database() AS db,current_user AS role,session_user AS login").fetchone()
     if identity != dict(db='neondb', role=WRITER_ROLE, login=WRITER_ROLE):
         raise DatabaseAccessError('Account writer identity rejected.')
+    if neon_runtime.active_profile() == neon_runtime.DEVELOPMENT_PROFILE:
+        branch = db.execute("SELECT current_setting('neon.branch_id',true) AS id").fetchone()
+        if not branch or branch['id'] != neon_runtime.DEVELOPMENT_BRANCH_ID:
+            raise DatabaseAccessError('Account writer development branch rejected.')
     flags = db.execute('''SELECT rolsuper,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls,rolinherit
         FROM pg_roles WHERE rolname=current_user''').fetchone()
     if not flags or any(flags.values()):

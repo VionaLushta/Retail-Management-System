@@ -54,7 +54,7 @@ class LogisticsTests(TestCase):
             self.db.execute.side_effect = [
                 Mock(fetchone=lambda: {'status': 'shipped', 'payment_method': 'cash'}),
                 Mock(fetchone=lambda: {'status': 'out_for_delivery', 'collection_status': 'pending', 'history': []}),
-                Mock(), Mock(),
+                Mock(), Mock(), Mock(),
             ]
             payload = logistics.ShipmentUpdate(status='delivered', collection=collection, notes='Received')
             if collection is None:
@@ -67,4 +67,5 @@ class LogisticsTests(TestCase):
                 self.assertEqual(result, {'status': 'delivered', 'collection_status': 'collected'})
                 history = self.db.execute.call_args.args[1][2].obj
                 self.assertEqual(history[0]['actor_id'], '7')
+                self.assertEqual(history[0]['previous_status'], 'out_for_delivery')
                 self.assertEqual(history[0]['collection'], 'collected')

@@ -48,7 +48,7 @@ export default function AdminLayout() {
           </div>;
         })}
         {user.role === "super_admin" && <NavLink to="/admin/messages" title="Communication Center" aria-label="Communication Center" onClick={() => setMobile(false)}><MessageSquare size={19}/><span>Communication Center</span></NavLink>}
-        {!demo && user.role === "super_admin" && <NavLink to="/logistics-manager" title="Logistics" aria-label="Logistics" onClick={() => setMobile(false)}><Truck size={19}/><span>Logistics</span></NavLink>}
+        {user.role === "super_admin" && <NavLink to={demo ? "/app/logistics" : "/logistics-manager"} title="Logistics" aria-label="Logistics" onClick={() => setMobile(false)}><Truck size={19}/><span>Logistics</span></NavLink>}
       </nav>
       <div className="sidebar-bottom"><button className="collapse-button" onClick={() => collapse(!collapsed)} aria-label="Toggle compact sidebar"><PanelLeftClose size={18}/><span>Collapse sidebar</span></button></div>
     </aside>

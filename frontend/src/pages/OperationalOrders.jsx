@@ -3,14 +3,15 @@ import { flushSync } from 'react-dom';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
 import CommunicationCenter, { NotificationBell, NotificationCenter } from '../components/Communication';
+import { useLifecycle } from './OrderLifecycle';
 import { CourierLocation } from './CustomerExperience';
 import { PageHeading } from '../components/UI';
 import { money, pence } from '../services/policy';
 import './OperationalInvoice.css';
 
 const nextStates = {
-  ready: ['picked_up'], picked_up: ['in_transit'], in_transit: ['out_for_delivery','failed'],
-  out_for_delivery: ['delivered','failed'], failed: ['out_for_delivery'],
+  ready: ['accepted'], accepted:['picked_up'], picked_up: ['in_transit'], in_transit: ['out_for_delivery','failed'],
+  out_for_delivery: ['delivered','failed'], failed: ['rescheduled','out_for_delivery','returned'], rescheduled:['out_for_delivery','rescheduled','returned'],
 };
 const label = value => value?.replaceAll('_',' ');
 
@@ -26,27 +27,36 @@ function DeliveryCard({ row, onChange }) {
     setError('');
     try {
       await api.courierUpdate(row.order_id,{status:next,notes:form.get('reason') || '',
-        ...(next==='delivered' && row.payment_method==='cash' ? {collection:'collected'} : {})});
+        ...(next==='rescheduled' ? {scheduled_for:new Date(form.get('schedule')).toISOString()} : {}),
+        ...(next==='delivered' && row.payment_method==='cash' ? {collection:'collected'} : form.has('cashFailed') ? {collection:'failed'} : {})});
       onChange();
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   }
   return <section className="panel">
     <h2>Delivery #{row.order_id}</h2>
-    <p>{label(row.status)} · {money(row.total,row.currency)} · {row.payment_method} on delivery</p>
+    <p>{label(row.order_status==='cancelled'?'cancelled':row.status)} · {money(row.total,row.currency)} · {row.payment_method} on delivery</p>
     <p>{row.address}, {row.city} {row.postal_code}</p>
     {row.phone && <p>{row.phone}</p>}
+    {row.payment_method==='cash' && <p>Cash collection {row.collected_at ? new Date(row.collected_at).toLocaleString() : label(row.collection_status)}
+      {row.collected_at && (' ? Reconciled '+money(row.cash_reconciled || 0,row.currency))}</p>}
+    {!!row.cash_history?.length && <details><summary>Cash reconciliation history</summary>
+      <ul>{row.cash_history.map((entry,index)=><li key={index}>{money(entry.amount,row.currency)} ? {new Date(entry.recorded_at).toLocaleString()}</li>)}</ul>
+    </details>}
+    {row.estimated_delivery_at && !['delivered','cancelled'].includes(row.order_status) && row.status!=='returned' &&
+      <p>Estimated delivery {new Date(row.estimated_delivery_at).toLocaleString()}</p>}
     {row.invoice_no && <Link className="button secondary" to={'/operational-invoices/'+row.order_id}>View invoice</Link>}
-    <p>Cash collection {row.collected_at ? new Date(row.collected_at).toLocaleString() : label(row.collection_status)}</p>
     <details><summary>Delivery history</summary><ul>{row.history.map((entry,i) =>
       <li key={i}>{entry.event==='courier_assignment' ? 'Courier assignment' : label(entry.status)}
         {entry.notes && ' · '+entry.notes} · {new Date(entry.at).toLocaleString()}</li>)}</ul></details>
-    {['in_transit','out_for_delivery'].includes(row.status) && api.shareLocation && <CourierLocation id={row.order_id}/>}
-    {nextStates[row.status]?.length > 0 && <form className="form-grid" onSubmit={submit}>
+    {row.order_status!=='cancelled' && ['in_transit','out_for_delivery'].includes(row.status) && api.shareLocation && <CourierLocation id={row.order_id}/>}
+    {row.order_status!=='cancelled' && nextStates[row.status]?.length > 0 && <form className="form-grid" onSubmit={submit}>
       <label>Update status<select required value={next} onChange={event=>setNext(event.target.value)}>
         <option value="">Select status</option>{nextStates[row.status].map(value=><option key={value} value={value}>{label(value)}</option>)}
       </select></label>
-      {next==='failed' && <label>Failure reason<input name="reason" required maxLength={500}/></label>}
+      {['failed','rescheduled','returned'].includes(next) && <label>{next==='failed'?'Failure reason':next==='returned'?'Return reason':'Reschedule reason'}<input name="reason" required maxLength={500}/></label>}
+      {next==='rescheduled' && <label>New delivery time<input type="datetime-local" name="schedule" required/></label>}
+      {next==='failed' && row.payment_method==='cash' && <label><input type="checkbox" name="cashFailed"/> Cash was not collected</label>}
       {next==='delivered' && row.payment_method==='cash' && <label><input type="checkbox" required/> Cash received in full</label>}
       <button className="button primary" disabled={busy}>Update delivery</button>
     </form>}
@@ -59,16 +69,10 @@ export function CourierWorkspace({ messages = false, notifications = false }) {
   const [params] = useSearchParams();
   const orderId = params.get('order');
   const [before,setBefore]=useState('');
-  const [revision,refresh]=useState(0);
-  const [result,setResult]=useState(null);
-  useEffect(()=>{
-    if (user?.role!=='courier' || demo || messages || notifications) return;
-    let current=true;
-    setResult(null);
-    api.courierDeliveries(orderId ? '' : before, orderId).then(data=>{if(current)setResult({data});},
-      error=>{if(current)setResult({error:error.message});});
-    return ()=>{current=false;};
-  },[api,before,revision,user,demo,messages,notifications,orderId]);
+  const [stage,setStage]=useState('');
+  const [logoutError,setLogoutError]=useState('');
+  const [result,reload]=useLifecycle(signal=>api.courierDeliveries(orderId ? '' : before,orderId,stage,signal),
+    user?.role==='courier' && !demo && !messages && !notifications,[api,before,user,orderId,stage]);
   if (loading) return <p role="status">Checking your session…</p>;
   if (!user) return <Navigate replace to="/login/courier"/>;
   if (demo || user.role!=='courier') return <Navigate replace to="/unauthorized"/>;
@@ -83,11 +87,18 @@ export function CourierWorkspace({ messages = false, notifications = false }) {
       description="Delivery updates and collection records for your assignments."
       action={orderId && <Link to="/courier">All deliveries</Link>}/>
     <NotificationBell/>
-    <button className="button secondary" onClick={async()=>{try {await logout();} catch(error){setResult({error:error.message});}}}>Sign out</button>
-    {result?.error && <p role="alert">{result.error}</p>}
+    <button className="button secondary" onClick={async()=>{try {await logout();} catch(error){setLogoutError(error.message);}}}>Sign out</button>
+    {logoutError && <p role="alert">{logoutError}</p>}
+    {!orderId && <label>Delivery history<select value={stage} onChange={event=>{setStage(event.target.value);setBefore('');}}>
+      {Object.entries({'':'All assignments',assigned:'New assignments',accepted:'Accepted',ready:'Ready for pickup',
+        picked_up:'Picked up',active:'Active delivery',delivered:'Delivered',failed:'Failed',rescheduled:'Rescheduled',
+        returned:'Returned',cancelled:'Cancelled',cash:'Cash collection and reconciliation'}).map(([value,title])=>
+          <option key={value} value={value}>{title}</option>)}
+    </select></label>}
+    {result?.error && <p role="alert">{result.error} <button onClick={reload}>Retry</button></p>}
     {!result && <p role="status">Loading deliveries…</p>}
     {result?.data?.items.length===0 && <p>No assigned deliveries.</p>}
-    {result?.data?.items.map(row=><DeliveryCard key={row.order_id+':'+row.status} row={row} onChange={()=>refresh(value=>value+1)}/>)}
+    {result?.data?.items.map(row=><DeliveryCard key={row.order_id+':'+row.status} row={row} onChange={reload}/>)}
     {result?.data?.next && <button className="button secondary" onClick={()=>setBefore(result.data.next)}>Older deliveries</button>}
     {before && <button className="button secondary" onClick={()=>setBefore('')}>Latest deliveries</button>}
   </main>;

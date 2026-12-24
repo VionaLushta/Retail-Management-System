@@ -339,8 +339,11 @@ ORDER_EVENTS = {
     'confirmed': ('order', 'Order confirmed', {'logistics_manager': 'Order ready for courier assignment'}),
     'processing': ('order', 'Order is being prepared', {}),
     'shipped': ('delivery', 'Order dispatched', {}),
-    'registered': ('delivery', 'Courier assigned', {}),
+    'registered': ('delivery', 'Shipment registered', {}),
     'ready': ('delivery', 'Shipment awaiting pickup', {}),
+    'assigned': ('delivery', 'Delivery assigned to a courier', {}),
+    'accepted': ('delivery', 'Courier accepted the delivery', {}),
+    'rescheduled': ('delivery', 'Delivery rescheduled', {}),
     'picked_up': ('delivery', 'Shipment picked up', {}),
     'in_transit': ('delivery', 'Shipment in transit', {}),
     'out_for_delivery': ('delivery', 'Shipment out for delivery', {}),
@@ -348,6 +351,8 @@ ORDER_EVENTS = {
     'failed': ('delivery', 'Delivery attempt failed', {'super_admin': 'Failed delivery needs review'}),
     'cancelled': ('order', 'Order cancelled', {}),
     'returned': ('delivery', 'Shipment returned', {'super_admin': 'Shipment returned'}),
+    'return_recorded': ('order', 'An order return was recorded', {}),
+    'refund_recorded': ('payment', 'An order refund was recorded', {}),
     'cash_collected': ('payment', 'Cash payment recorded', {'super_admin': 'Cash collection recorded'}),
 }
 

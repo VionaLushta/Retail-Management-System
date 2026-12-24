@@ -7,9 +7,9 @@ from unittest.mock import Mock, patch
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from . import auth, orders, order_email
+from . import auth, orders, order_email, order_lifecycle
 from .main import app
-from .orders import CheckoutRequest, save_order
+from .orders import CheckoutRequest, OrderDetail, save_order
 
 
 class OrderTests(TestCase):
@@ -23,6 +23,26 @@ class OrderTests(TestCase):
         )
         self.db = Mock()
 
+    def test_detail_response_accepts_legacy_item_without_catalog_snapshot_fields(self):
+        detail = dict(order_id=9, user_id=12, total='7.50', status='pending',
+                      created_at=datetime.now(timezone.utc), payment_method='card',
+                      address=None, city=None, postal_code=None, country=None, phone=None,
+                      items=[dict(product_id=2, quantity=3, unit_price='2.50', regular_eur='12.50')],
+                      recipient_first_name=None, recipient_last_name=None, courier=None,
+                      delivery_latitude=None, delivery_longitude=None)
+        response = OrderDetail.model_validate(detail)
+        self.assertEqual(response.items[0].quantity, 3)
+        self.assertIsNone(response.items[0].stock_code)
+        self.assertIsNone(response.items[0].description)
+
+    def test_order_export_preserves_product_quantity_separator(self):
+        row = dict(order_id='9',customer_name='Test Buyer',email='buyer@example.test',status='pending',
+                   shipment_status=None,total='5.00',currency='EUR',payment_method='card',payment_status='outstanding',
+                   assigned_courier=None,address='1 Test Street',city='Test City',postal_code='10000',country='Kosovo',
+                   created_at='2026-12-23T00:00:00Z',invoice_no=None,
+                   items=[{'quantity':2,'description':'Test mug','stock_code':'MUG-1'}])
+        exported = order_lifecycle.export_rows([row], 'csv').body.decode()
+        self.assertIn('2 × Test mug', exported)
     def test_coupon_is_applied_per_unit_before_storing_the_order(self):
         from .store_extras import Discount
         coupon = Discount(code='SAVE', percent=15)
@@ -385,13 +405,14 @@ class OrderTests(TestCase):
         tasks.add_task.side_effect = lambda *args: events.append('email')
         self.db.execute.side_effect = [
             Mock(fetchone=lambda: row),
+            Mock(),
             Mock(fetchone=lambda: updated),
             Mock(fetchone=lambda: {'email': 'customer@example.test'}),
             Mock(fetchone=lambda: updated),
         ]
         payload = orders.StatusChange(status='cancelled')
         with patch.object(orders, 'account_connection', connection), patch.object(orders,'kosovo_columns',return_value=False):
-            self.assertEqual(orders.update_status(9, payload, tasks), updated)
-            self.assertEqual(orders.update_status(9, payload, tasks), updated)
+            self.assertEqual(orders.update_status(9, payload, tasks, {'user_id': 7}), updated)
+            self.assertEqual(orders.update_status(9, payload, tasks, {'user_id': 7}), updated)
         self.assertEqual(events, ['commit', 'email', 'commit'])
         tasks.add_task.assert_called_once_with(orders.send_order_status, 'customer@example.test', 9, 'cancelled')

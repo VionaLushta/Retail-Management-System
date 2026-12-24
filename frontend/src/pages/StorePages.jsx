@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package, Search } from 'lucide-react';
+import { LifecycleDetails, LifecycleOrders } from './OrderLifecycle';
 import { FavoriteButton, OrderTracking } from './CustomerExperience';
 import { AssignCourier, NativePriceForm } from './OperationalOrders';
 import { useApp } from '../contexts/AppContext';
@@ -572,7 +573,26 @@ function CheckoutPreview() {
   const t = useTranslation();
   const { cart } = useApp();
   const [step,setStep] = useState(1);
-  return <section className="store-section"><PageHeading eyebrow="REVIEW ONLY · NO ORDER SUBMISSION" title="Checkout preview" description="Preview checkout with demo items. Use live sign-in to place an order."/>{!cart.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty> : <div className="checkout-grid"><section className="panel"><div className="stepper"><Badge tone={step===1 ? 'green' : ''}>1 · Details</Badge><span>—</span><Badge tone={step===2 ? 'green' : ''}>2 · Review</Badge></div>{step === 1 ? <form onSubmit={event => { event.preventDefault(); setStep(2); }}><h2>Delivery details preview</h2><fieldset disabled><div className="form-grid"><label>{t("First name", "Emri")}<input placeholder="Not collected"/></label><label>{t("Last name", "Mbiemri")}<input placeholder="Not collected"/></label></div><label>Email<input type="email" placeholder="Not collected"/></label><label>Delivery address<input placeholder="Not collected"/></label><div className="form-grid"><label>{t("City", "Qyteti")}<input placeholder="Not collected"/></label><label>{t("Postal code", "Kodi postar")}<input placeholder="Not collected"/></label></div></fieldset><p className="notice">Delivery details are not collected in demo mode.</p><button className="button secondary">Review unavailable submission</button></form> : <><h2>Order review</h2><p>Your bag contains {cart.reduce((total,row) => total+row.quantity,0)} preview items. No address or payment information was collected.</p><p className="notice">This demo cannot place or confirm an order.</p><button className="text-link" onClick={() => setStep(1)}>Back to details preview</button></>}</section><OrderSummary cart={cart}><button className="button primary full" disabled title="Order submission is disabled in demo mode">Place order — unavailable</button></OrderSummary></div>}</section>;
+  const [details,setDetails] = useState({firstName:'',lastName:'',email:'',address:'',city:'',postalCode:''});
+  const [error,setError] = useState('');
+  function update(event) {
+    const {name,value} = event.target;
+    setDetails(current => ({...current,[name]:value}));
+  }
+  function review(event) {
+    event.preventDefault();
+    if (Object.values(details).some(value => !value.trim())) {
+      setError('Complete each preview field to review the delivery details.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(details.email.trim())) {
+      setError('Enter a valid email address for this preview.');
+      return;
+    }
+    setError('');
+    setStep(2);
+  }
+  return <section className="store-section"><PageHeading eyebrow="REVIEW ONLY · NO ORDER SUBMISSION" title="Checkout preview" description="Try the demo checkout flow. Demo details stay in this page and no order is submitted."/>{!cart.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty> : <div className="checkout-grid"><section className="panel"><div className="stepper"><Badge tone={step===1 ? 'green' : ''}>1 · Details</Badge><span>—</span><Badge tone={step===2 ? 'green' : ''}>2 · Review</Badge></div>{step === 1 ? <form autoComplete="off" onSubmit={review}><h2>Delivery details preview</h2><div className="form-grid"><label>First name<input name="firstName" autoComplete="off" maxLength={100} required value={details.firstName} onChange={update}/></label><label>Last name<input name="lastName" autoComplete="off" maxLength={100} required value={details.lastName} onChange={update}/></label></div><label>Email<input name="email" type="email" autoComplete="off" maxLength={254} required value={details.email} onChange={update}/></label><label>Delivery address<input name="address" autoComplete="off" maxLength={250} required value={details.address} onChange={update}/></label><div className="form-grid"><label>City<input name="city" autoComplete="off" maxLength={100} required value={details.city} onChange={update}/></label><label>Postal code<input name="postalCode" autoComplete="off" maxLength={20} required value={details.postalCode} onChange={update}/></label></div>{error && <p role="alert" className="field-error">{error}</p>}<p className="notice">Preview only: these details are held in page memory, are not saved or sent, and cannot be used to place an order.</p><button type="submit" className="button secondary">Review delivery details</button><p><Link className="text-link" to="/login/customer" state={{checkout:true}}>Continue to live customer checkout</Link></p></form> : <><h2>Order review preview</h2><p>Your bag contains {cart.reduce((total,row) => total+row.quantity,0)} preview items. No order was created.</p><dl><dt>Recipient</dt><dd>{details.firstName} {details.lastName}</dd><dt>Email</dt><dd>{details.email}</dd><dt>Delivery address</dt><dd>{details.address}, {details.city} {details.postalCode}</dd></dl><p className="notice">This demo cannot place or confirm an order. Sign in to the live customer workspace and add live catalog products to place a real order.</p><Link className="button secondary" to="/login/customer" state={{checkout:true}}>Continue to live customer checkout</Link><p><button type="button" className="text-link" onClick={() => setStep(1)}>Back to edit details</button></p></>}</section><OrderSummary cart={cart}><button className="button primary full" disabled title="Order submission is disabled in demo mode">Place order — unavailable</button></OrderSummary></div>}</section>;
 }
 export function Account() {
   const t = useTranslation();
@@ -633,8 +653,8 @@ export function Invoices() {
 const nextStatuses = {
   pending: ['confirmed', 'cancelled'],
   confirmed: ['processing', 'cancelled'],
-  processing: ['shipped', 'cancelled'],
-  shipped: ['delivered'],
+  processing: ['cancelled'],
+  shipped: [],
   delivered: [],
   cancelled: [],
 };
@@ -642,6 +662,11 @@ const statusLabel = status => status[0].toUpperCase() + status.slice(1);
 const orderDate = value => new Date(value).toLocaleString();
 
 export function Orders({ staff = false }) {
+  const { api,demo } = useApp();
+  return !demo && api.lifecycleList ? <LifecycleOrders staff={staff}/> : <LegacyOrders staff={staff}/>;
+}
+
+function LegacyOrders({ staff }) {
   const { api } = useApp();
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(null);
@@ -769,7 +794,7 @@ function ReturnForm({ order, id }) {
 export function OrderDetails({ staff = false }) {
   const t = useTranslation();
   const { id } = useParams();
-  const state = useResource(staff ? 'staff/orders' : 'my/orders', { id });
+  const state = useResource(staff ? 'staff/orders' : 'my/orders', { id, poll:10000 });
   const order = state.data;
   const address = order && [order.address, order.city, order.postal_code, order.country].filter(Boolean).join(', ');
   const mapQuery = order?.delivery_latitude != null && order?.delivery_longitude != null
@@ -777,7 +802,7 @@ export function OrderDetails({ staff = false }) {
   return <section className="store-section">
     <Link to={staff ? '/app/orders' : '/store/orders'}>{staff ? 'Back to orders' : 'Back to my orders'}</Link>
     <PageHeading title={`Order #${id}`}/>
-    {order && <OrderTracking id={id} estimateEditable={staff}/>}
+    {order && <><OrderTracking id={id} estimateEditable={staff}/><LifecycleDetails id={id} staff={staff}/></>}
     <ResourceState state={state}>{order && <section className="panel">
       <p><Badge>{statusLabel(order.status)}</Badge> {orderDate(order.created_at)}</p>
       <h2>{t("Items", "Artikuj")}</h2>

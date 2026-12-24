@@ -41,15 +41,14 @@ safe stage and exception type, without SMTP response contents.
 Start with [Backend onboarding](../docs/BACKEND_ONBOARDING.md),
 [API contract](../docs/API_CONTRACT.md) and [testing](../docs/TESTING.md).
 
-The application is `backend.main:app`. The approved local launcher is
-`python -B -m backend.main`, binding only `127.0.0.1:8000`, with proxy-header
-trust disabled. Swagger is `/docs` and the generated schema is `/openapi.json`.
-`APP_ENV` also accepts `production` with the protected startup gates described in the [production runbook](../docs/PRODUCTION_BLOCKER_RESOLUTION.md).
-
-For a separately authorized Neon read-only local startup, use
-`python -B -m backend.neon_local`. See [secure local Neon startup](../docs/NEON_LOCAL_STARTUP.md).
-It loads the existing protected DPAPI runtime artifact, enforces target/CA pins
-and the exact read-only role, and never falls back to the local database.
+The application is `backend.main:app`. For local Neon development use
+`python -B -m backend.neon_development_local`, binding only
+`127.0.0.1:8000`. It selects and verifies the pinned `retail-development`
+branch and the restricted reader and writer roles before serving. The legacy
+module `backend.neon_local` is a compatibility alias to the same development
+launcher. A local process cannot select the `retail-api` production profile.
+See [local Neon startup](../docs/NEON_LOCAL_STARTUP.md). Production startup
+continues to use the production runbook and protected gates.
 
 Application sessions are stored in memory in one process. Every protected
 request re-reads the real user's activation and role. Passwords use Argon2id;

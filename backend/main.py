@@ -24,6 +24,8 @@ from .communication import router as communication_router
 from .product_pricing import router as pricing_router
 from .operations import router as operations_router
 from .customer_experience import router as experience_router
+from . import product_movements  # Register movement routes on the lifecycle router.
+from .order_lifecycle import router as lifecycle_router
 from .bi_routes import router as bi_router
 from .database import DatabaseAccessError, check_database_readiness, read_only_connection
 from . import neon_runtime
@@ -54,7 +56,12 @@ async def lifespan(application):
     try:
         if neon:
             try:
-                neon_runtime.activate()
+                expected_profile = ('retail-api' if production
+                                    else neon_runtime.DEVELOPMENT_PROFILE)
+                selected_profile = os.getenv('NEON_RUNTIME_PROFILE', expected_profile)
+                if selected_profile != expected_profile:
+                    raise RuntimeError('Local runtime must use the isolated development branch.')
+                neon_runtime.activate(selected_profile)
                 with contextmanager(read_only_connection)() as reader:
                     if production:
                         check_database_readiness(reader)
@@ -111,6 +118,7 @@ app.include_router(pricing_router)
 app.include_router(bi_router)
 app.include_router(operations_router)
 app.include_router(experience_router)
+app.include_router(lifecycle_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '::1'])
 
 
@@ -186,7 +194,7 @@ async def database_configuration_error(request: Request, exc: ConfigurationError
     # Never interpolate the exception or configuration values into logs/responses.
     logger.warning('Database configuration unavailable. Local profile: check root .env '
                    '(PGDATABASE, API_PGUSER, API_PGPASSWORD). '
-                   'Neon profile: use backend.neon_local with the existing protected runtime artifact. '
+                   'Neon profile: use backend.neon_development_local with the branch-pinned runtime artifact. '
                    'backend/.env is for SMTP and the optional account writer.')
     return error(503, 'database_unavailable', 'Database temporarily unavailable.')
 

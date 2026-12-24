@@ -43,12 +43,55 @@
   --admin-hover: #2b493a;
   color-scheme: dark;
 }
-.admin-dark :is(.panel,.stat,.data-table, .data-table th,.data-table td, input, select, textarea,.secondary,.modal) { color: var(--admin-ink); background-color: var(--admin-card); border-color: var(--admin-border); }
-.admin-dark :is(.muted,.text-link,.eyebrow,.page-heading p,.stat p,.stat small,.panel-heading a,.rank-row small,.app-footer) { color: var(--admin-muted); }
+.admin-shell.admin-dark {
+  --line: var(--admin-border);
+  --muted: var(--admin-muted);
+}
+.admin-shell.admin-dark .admin-body { background: var(--admin-surface); }
+.admin-shell.admin-dark .topbar { background: var(--admin-card); }
+.admin-dark :is(.panel, .stat, .data-table, input, select, textarea, .secondary, .modal) {
+  color: var(--admin-ink);
+  background-color: var(--admin-card);
+  border-color: var(--admin-border);
+}
+.admin-shell.admin-dark :is(.table-scroll, .data-table) th {
+  color: var(--admin-ink);
+  background: var(--admin-hover);
+}
+.admin-shell.admin-dark :is(.table-scroll, .data-table) td,
+.admin-dark :is(td strong, dd, .sort-button, .mobile-toggle, .topbar-right > a) {
+  color: var(--admin-ink);
+}
+.admin-dark :is(td, .rank-row, .search-field, .pagination button) { border-color: var(--admin-border); }
+.admin-dark :is(.search-field, .pagination button) {
+  color: var(--admin-ink);
+  background: var(--admin-surface);
+}
+.admin-dark :is(.search-field button, .secondary:hover:not(:disabled)) {
+  color: var(--admin-ink);
+  background: var(--admin-hover);
+}
+.admin-dark :is(.search-field input, .admin-search input) { background: transparent; }
+.admin-dark :is(.muted, .text-link, .row-link, .eyebrow, .page-heading p, .stat p, .stat small,
+  .panel-heading a, .rank-row small, .app-footer, .table-note, .pagination, dt, .product-cell small,
+  .bar-column > span, .bar-column > small, .rank) { color: var(--admin-muted); }
+.admin-dark :is(input, textarea)::placeholder { color: var(--admin-muted); opacity: 1; }
+.admin-dark .demo-banner { background: #352d19; color: #f4dfaa; border-color: #665435; }
+.admin-dark .demo-banner button { color: inherit; }
+.admin-dark .bar-chart {
+  background: repeating-linear-gradient(to top, transparent 0 49px, var(--admin-border) 49px 50px);
+}
 @media (max-width: 740px) {
-  .admin-account > span:last-child,.admin-create-account { display: none; }
-  .admin-workspace-header { gap: 7px; }
-  .admin-workspace-header .topbar-right { gap: 5px; }
+  .admin-account > span:last-child { display: none; }
+  .admin-workspace-header { flex-wrap: wrap; gap: 8px; }
+  .admin-workspace-header .admin-search { width: auto; flex: 1 1 12rem; }
+  .admin-workspace-header .topbar-right {
+    flex: 1 1 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: 0;
+  }
 }
 .admin-operations .panel-heading { margin-bottom: 12px; }
 .admin-operations .panel-heading :is(h2,p) { margin: 0; }

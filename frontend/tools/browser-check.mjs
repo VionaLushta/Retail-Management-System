@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 
+// Regression starts signed out, then selects demo using the public demo picker.
+process.env.VITE_DATA_MODE = 'live';
 const port = Number(process.env.RETAIL_TEST_PORT || 5174);
 const base = `http://127.0.0.1:${port}`;
 const server = process.env.RETAIL_TEST_USE_RUNNING_SERVER === '1' ? null : await createServer({
@@ -165,6 +167,7 @@ try {
         eligible_couriers: [{ courier_id: '1', name: 'Test Courier' }], recommended_courier: '1' },
     ] });
     if (path === '/api/logistics/shipments') {
+      if (new URL(request.url()).searchParams.get('search') === 'does not match') return route.fulfill({json:[]});
       const status = new URL(request.url()).searchParams.get('status') || 'failed';
       return route.fulfill({ json: [{ ...historyOrder, order_id: '44', currency: 'EUR', status,
         courier: 'Test Courier', tracking_code: 'test-tracking-44', recipient_first_name: 'Test',
@@ -334,9 +337,9 @@ try {
       await page.waitForURL(base + '/logistics-manager/shipments?status=ready');
       assert.equal(await page.getByLabel('Status', { exact: true }).inputValue(), 'ready');
       await page.getByLabel('Status', { exact: true }).selectOption('');
-      await page.getByLabel('Search this page').fill('does not match');
+      await page.getByRole('searchbox',{name:'Search shipments'}).fill('does not match');
       await page.getByRole('heading', { name: 'No records match this view' }).waitFor();
-      await page.getByLabel('Search this page').clear();
+      await page.getByRole('searchbox',{name:'Search shipments'}).clear();
       await page.getByRole('button', { name: 'Refresh' }).click();
       await page.getByRole('button', { name: 'View details' }).waitFor();
       await nav.getByRole('link', { name: 'Payment Collection' }).click();

@@ -33,6 +33,8 @@ def validate_query(request: Request):
         '/api/finance/expenses': {'status'},
         '/api/invoices': {'year', 'sort', 'direction'},
     }.get(request.url.path, ()))
+    if request.url.path.endswith('/history') and request.url.path.startswith('/api/inventory/'):
+        allowed.update({'page', 'page_size'})
     if request.url.path.endswith('/history') and request.url.path.startswith('/api/customers/'):
         allowed.update({'order_page', 'invoice_page', 'page_size'})
     keys = list(request.query_params.keys())
@@ -77,8 +79,6 @@ def product_mutation_columns(db):
                       for name in PRODUCT_MUTATION_FIELDS)
     projection = CATALOG_PRODUCT_COLUMNS.replace('to_jsonb(products)', f'jsonb_build_object({pairs})')
     return projection + ', catalog_revision::text AS catalog_revision'
-
-
 CATALOG_AVAILABLE = ("is_active AND unit_price > 0 AND stock_code NOT IN ('D', 'POST')"
                      f" AND coalesce({STOCK_VALUE}, 1) > 0")
 CUSTOMER_COLUMNS = 'customer_id,source_customer_id AS original_customer_id,first_name,last_name,email,phone,country'

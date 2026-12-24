@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from statistics import median
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ from fastapi.testclient import TestClient
 import psycopg
 from psycopg.rows import dict_row
 
-from backend import auth, customer_experience, bi_analytics, bi_live, bi_readiness, inventory_operations, logistics, operations, orders
+from backend import auth, customer_experience, bi_analytics, bi_live, bi_readiness, inventory_operations, logistics, operations, order_lifecycle, orders, product_movements
 from backend.database import get_connection
 from backend.main import app, verify_payment_runtime
 
@@ -317,6 +318,8 @@ def exercise(connect,profile,output):
             WHERE stock_code='BI-QA' RETURNING product_id""").fetchone()['product_id']
     actors = {user['role']:user for user in users}
     current = actors['customer']
+    audit_evidence={'profile':profile,'database':'fresh disposable PostgreSQL cluster',
+                    'migration':{'latest':'022_product_movement_access.sql','applied':True},'checks':[]}
 
     @contextmanager
     def writer():
@@ -344,11 +347,13 @@ def exercise(connect,profile,output):
     today = datetime.now(timezone.utc).date().isoformat()
     try:
         with TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',50000)) as client:
-            with patch.object(customer_experience,'account_connection',writer), patch.object(logistics,'send_order_status'), patch.object(orders,'account_connection',writer), patch.object(orders.neon_runtime,'required',return_value=True),                     patch.object(orders,'send_order_confirmation'), patch.object(orders,'send_order_status'):
+            with patch.object(product_movements,'account_connection',writer), patch.object(order_lifecycle,'account_connection',writer), patch.object(customer_experience,'account_connection',writer), patch.object(logistics,'send_order_status'), patch.object(orders,'account_connection',writer), patch.object(orders.neon_runtime,'required',return_value=True),                     patch.object(orders,'send_order_confirmation'), patch.object(orders,'send_order_status'):
                 # Two independent transactions contend for the same five units.
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     attempts = list(pool.map(lambda _: checkout(client,4),range(2)))
                 assert sorted(res.status_code for res in attempts)==[201,409],[(r.status_code,r.text) for r in attempts]
+                audit_evidence['checks'].append({'name':'Concurrent stock reservation','status':'PASS',
+                    'evidence':'Two checkouts raced for five units; exactly one four-unit checkout succeeded and the other returned 409.'})
                 first = next(res.json()['order_id'] for res in attempts if res.status_code==201)
                 reserved = checkout(client,1)
                 assert reserved.status_code==201,reserved.text
@@ -380,8 +385,20 @@ def exercise(connect,profile,output):
                 assert client.delete(favorite).status_code==204
                 assert client.get('/api/my/wishlist/ids').json()==[]
 
+                assert client.get('/api/inventory-movements').status_code==403
+                assert client.get('/api/staff/order-lifecycle').status_code==403
+                assert client.get('/api/my/order-lifecycle').json()['total']==2
+                assert client.get(f'/api/orders/{first}/lifecycle').json()['status']=='pending'
                 assert client.get('/api/bi/reports?source=live').status_code==403
                 current = actors['super_admin']
+                def movements(**filters):
+                    reply = client.get('/api/inventory-movements',params={'product_id':product, **filters})
+                    assert reply.status_code==200,reply.text
+                    return reply.json()
+
+                pending = movements(status='reserved')
+                assert sum(row['quantity'] for row in pending['items'])==5
+                assert pending['balance']=={'available':0,'reserved':5},pending
                 with patch.object(inventory_operations,'account_connection',writer):
                     inventory_url = f'/api/inventory/{product}'
                     first_product = client.get('/api/inventory').json()['items'][0]
@@ -453,6 +470,12 @@ def exercise(connect,profile,output):
                     shipment=f'/api/logistics/shipments/{first}'
                     registered=client.post(shipment,json={'courier_id':courier_id})
                     assert registered.status_code==201,registered.text
+                    current=actors['super_admin']
+                    assigned_movement=movements(status='assigned_to_courier')
+                    assert assigned_movement['total']==1,assigned_movement
+                    assert assigned_movement['items'][0]['order_id']==first,assigned_movement
+                    assert assigned_movement['items'][0]['courier_company']=='Staging Courier',assigned_movement
+                    assert movements(status='handed_over')['total']==0
                     def dispatch(steps):
                         for step in steps:
                             payload={'status':step, **({'collection':'collected'} if step=='delivered' else {})}
@@ -465,6 +488,12 @@ def exercise(connect,profile,output):
                         for courier in (first_courier,assigned):
                             response=client.put(f'/api/staff/deliveries/{first}/courier',json={'user_id':courier['user_id']})
                             assert response.status_code==200,response.text
+                        audit_evidence['checks'].append({'name':'Courier assignment and reassignment','status':'PASS',
+                            'evidence':'Two distinct courier accounts were assigned in sequence; the final movement record named the second courier, with no handover inferred from assignment.'})
+                        ready = movements(status='ready')
+                        assert ready['total']==1 and ready['items'][0]['order_id']==first,ready
+                        assert ready['items'][0]['courier']=='QA Other',ready
+                        assert movements(status='handed_over')['total']==0
                         estimate_url=f'/api/logistics/shipments/{first}/estimate'
                         expected_arrival=(datetime.now(timezone.utc)+timedelta(days=1)).replace(microsecond=0)
                         assert client.put(estimate_url,json={'estimated_delivery_at':expected_arrival.isoformat()}).status_code==204
@@ -495,7 +524,7 @@ def exercise(connect,profile,output):
                                 assert client.get('/api/operational-invoices').json()['items'][0]['order_id']==str(first)
                                 assert client.post(f'/api/operational-invoices/{first}/payments',json={}).status_code==403
                                 endpoint=f'/api/courier/deliveries/{first}'
-                                for new_status in ('picked_up','in_transit'):
+                                for new_status in ('accepted','picked_up','in_transit'):
                                     assert client.patch(endpoint,json={'status':new_status}).status_code==200
                                 tracking=f'/api/orders/{first}/tracking'
                                 location=endpoint+'/location'
@@ -508,7 +537,16 @@ def exercise(connect,profile,output):
                                 assert client.put(location,json={'latitude':0,'longitude':0,'consent':True}).status_code==204
                                 assert client.patch(endpoint,json={'status':'failed'}).status_code==422
                                 assert client.patch(endpoint,json={'status':'failed','notes':'Road closure'}).status_code==200
+                                assert client.patch(endpoint,json={'status':'rescheduled','notes':'Road closure'}).status_code==422
+                                schedule=(datetime.now(timezone.utc)+timedelta(days=1)).isoformat()
+                                assert client.patch(endpoint,json={'status':'rescheduled','notes':'Road closure','scheduled_for':schedule}).status_code==200
+                                assert client.get('/api/courier/deliveries?stage=rescheduled').json()['items'][0]['order_id']==str(first)
                                 assert client.patch(endpoint,json={'status':'out_for_delivery'}).status_code==200
+                                # Tracking is order-level; reject an invented per-item stage.
+                                assert client.patch(endpoint,json={'status':'partially_delivered','notes':'2 of 4 units'}).status_code==422
+                                audit_evidence['checks'].append({'name':'Partial delivery state support','status':'PASS',
+                                    'evidence':'API rejected the unsupported per-item partial-delivery state with 422; only order/shipment-level delivery stages are persisted, so no partial delivery state was fabricated.',
+                                    'limitation':'Per-item partial delivery cannot currently be represented.'})
                                 delivered=client.patch(endpoint,json={'status':'delivered','collection':'collected'})
                                 assert delivered.status_code==200,delivered.text
                                 data=client.get(tracking).json()
@@ -516,6 +554,13 @@ def exercise(connect,profile,output):
                         finally:
                             app.dependency_overrides[auth.get_current_user]=lambda:current
                 current=actors['super_admin']
+                detail=client.get(f'/api/orders/{first}/lifecycle').json()
+                assert detail['status']=='delivered'
+                assert any(event.get('previous_status')=='failed' and event['status']=='rescheduled' for event in detail['shipment_history'])
+                assert all(event['actor_id'] for event in detail['status_history'])
+                assert client.get('/api/staff/order-lifecycle?stage=delivered&search='+str(first)).json()['total']==1
+                export=client.get('/api/staff/order-lifecycle?stage=delivered&export=xlsx')
+                assert export.status_code==200 and export.content.startswith(b'PK')
                 with patch.object(operations,'account_connection',writer):
                     cash_invoice=f'/api/operational-invoices/{first}'
                     invoice=client.get(cash_invoice)
@@ -525,10 +570,28 @@ def exercise(connect,profile,output):
                     def post(event):
                         return client.post(cash_invoice+'/payments',json=event)
                     assert post(event).json()['payment_status']=='paid'
+                    paid_invoice=client.get(cash_invoice).json()
+                    assert (paid_invoice['paid'],paid_invoice['refunded'],paid_invoice['net_collected'],paid_invoice['outstanding']) == (
+                        Decimal('40.00'),Decimal('0.00'),Decimal('40.00'),Decimal('0.00'))
                     assert len(post(event).json()['payments'])==1
                     assert post({**event,'request_id':str(uuid4())}).status_code==409
                     refund={**event,'request_id':str(uuid4()),'kind':'refund','amount':'10.00','reference':'staging-refund'}
                     assert post(refund).json()['payment_status']=='partially_refunded'
+                    refunded_invoice=client.get(cash_invoice).json()
+                    assert (refunded_invoice['paid'],refunded_invoice['refunded'],refunded_invoice['net_collected'],
+                            refunded_invoice['outstanding']) == (
+                        Decimal('40.00'),Decimal('10.00'),Decimal('30.00'),Decimal('0.00'))
+                    with connect() as db:
+                        ledger_totals=db.execute("""SELECT
+                            coalesce(sum(amount) FILTER (WHERE kind='payment'),0) AS paid,
+                            coalesce(sum(amount) FILTER (WHERE kind='refund'),0) AS refunded
+                            FROM operational_payment_events WHERE order_id=%s""",(first,)).fetchone()
+                    assert ledger_totals['paid']==refunded_invoice['paid']
+                    assert ledger_totals['refunded']==refunded_invoice['refunded']
+                    audit_evidence['checks'].append({'name':'Collected payment and refund reconciliation','status':'PASS',
+                        'evidence':{'ledger_paid':str(ledger_totals['paid']),'ledger_refunded':str(ledger_totals['refunded']),
+                                    'invoice_net_collected':str(refunded_invoice['net_collected']),
+                                    'outstanding':str(refunded_invoice['outstanding'])}})
                     assert len(post(refund).json()['payments'])==2
                     assert post({**refund,'request_id':str(uuid4()),'amount':'40.00'}).status_code==409
                     pdf=client.get(cash_invoice+'/pdf')
@@ -555,6 +618,14 @@ def exercise(connect,profile,output):
                         status(eur_id,step)
                     card={'request_id':str(uuid4()),'kind':'payment','amount':'14.80','reference':'staging-terminal'}
                     assert client.post(eur_invoice+'/payments',json=card).json()['payment_status']=='paid'
+                    with patch.object(logistics,'account_connection',writer):
+                        route='/api/logistics/shipments'
+                        card_rows=client.get(route,params={'collection':'card','sort':'oldest'}).json()
+                        assert next(row for row in card_rows if row['order_id']==str(eur_id))['payment_status']=='paid'
+                        found=client.get(route,params={'search':'  staging courier  ','status':'delivered'}).json()
+                        assert {str(first),str(eur_id)}.issubset({row['order_id'] for row in found})
+                        assert client.get(route,params={'search':'%_!'}).json()==[]
+
                     current=actors['customer']
                     assert client.get(eur_invoice).json()['currency']=='EUR'
                     assert client.get(eur_invoice+'/pdf').content.startswith(b'%PDF-')
@@ -576,23 +647,120 @@ def exercise(connect,profile,output):
                 assert {row['currency'] for row in live_rows}=={'EUR','GBP'}
                 before=next(row for row in live_rows if row['currency']=='GBP')
                 assert (before['units'],before['cancelled'])==(4,1)
+                historical = movements(view='history',search=first)
+                assert {'shipment_picked_up','shipment_failed','shipment_delivered'}.issubset(
+                    {item['status'] for item in historical['items']}),historical
+                prior = movements()['balance']['available']
+                with patch.object(logistics,'account_connection',writer):
+                    returned = client.patch(f'/api/logistics/shipments/{first}',json={'status':'returned','notes':'Physical receipt pending'})
+                assert returned.status_code==200,returned.text
+                awaiting = movements(status='awaiting_receipt')
+                assert awaiting['balance']['available']==prior
+                assert sum(item['quantity'] for item in awaiting['items'])==4
                 body = {'request_id':str(uuid4()),'product_id':product,'quantity':2,'restock':True}
                 endpoint=f'/api/staff/orders/{first}/returns'
                 original=client.post(endpoint,json=body)
                 assert original.status_code==200,original.text
                 assert client.post(endpoint,json=body).json()==original.json()
                 assert client.post(endpoint,json={**body,'request_id':str(uuid4()),'quantity':3}).status_code==409
+                assert movements(status='awaiting_receipt')['items'][0]['quantity']==2
+                restored = movements(status='restocked')
+                assert restored['balance']['available']==prior+2 and restored['items'][0]['quantity']==2
+                assert movements(search='%_!')['total']==0
+                assert movements(start=today,end=today)['total']>0
+                for format in ('csv','xlsx'):
+                    exported = client.get('/api/inventory-movements',params={'product_id':product,'status':'restocked','export':format})
+                    assert exported.status_code==200
+                    assert exported.content.startswith(b'sku,' if format=='csv' else b'PK')
+                print('PASS: inventory movements reconcile reservation, assignment, shipment events, partial returns and stock',flush=True)
                 after=next(row for row in client.get(url).json()['rows'] if row['currency']=='GBP')
                 assert (after['returned_units'],after['restocked_units'],after['units'])==(2,2,4)
+                audit_evidence['checks'].append({'name':'Partial return and confirmed restock','status':'PASS',
+                    'evidence':'A two-unit return against a four-unit line did not change stock while receipt was pending; confirmed receipt increased available stock by two exactly once.'})
                 with connect() as db:
                     stock = db.execute('SELECT stock_quantity FROM products WHERE product_id=%s',(product,)).fetchone()
                     assert stock['stock_quantity']==4
+                    facts = db.execute("""SELECT currency,count(*) AS total,
+                        count(*) FILTER (WHERE status='cancelled') AS cancelled,
+                        sum(total) AS value,
+                        sum(total) FILTER (WHERE status<>'cancelled') AS live_value
+                        FROM customer_orders WHERE (created_at AT TIME ZONE 'UTC')::date=%s GROUP BY currency""",
+                        (today,)).fetchall()
+                    shipment_counts = dict((row['status'],row['total']) for row in
+                        db.execute('SELECT status,count(*) AS total FROM logistics_shipments GROUP BY status').fetchall())
+                assert movements()['balance']['available']==stock['stock_quantity']
+                assert client.get('/api/staff/order-lifecycle',params={'start':today,'end':today}).json()['total']==sum(row['total'] for row in facts)
+                with patch.object(logistics,'account_connection',writer):
+                    assert client.get('/api/logistics/overview').json()['counts']==shipment_counts
+                finance_bi=[]
+                for row in facts:
+                    currency = row['currency']
+                    finance = client.get('/api/finance/report',params={'start':today,'end':today,'currency':currency}).json()
+                    bi_row = next(item for item in client.get(url).json()['rows'] if item['currency']==currency)
+                    assert finance['order_count']==row['total']
+                    assert finance['cancelled_order_count']==row['cancelled']
+                    assert Decimal(str(finance['order_value']))==row['value']
+                    assert bi_row['invoices']==row['total']-row['cancelled']
+                    assert Decimal(str(bi_row['order_value']))==row['live_value']
+                    finance_bi.append({'currency':currency,'recorded_orders':row['total'],
+                        'cancelled_orders':row['cancelled'],'finance_recorded_order_value':str(row['value']),
+                        'cancelled_order_value':str(row['value']-row['live_value']),
+                        'bi_non_cancelled_recorded_order_value':str(row['live_value'])})
+                audit_evidence['checks'].append({'name':'Inventory, Orders, Logistics, Finance and Live BI totals','status':'PASS',
+                    'evidence':{'inventory_available':stock['stock_quantity'],'order_count':sum(row['total'] for row in facts),
+                                'shipment_counts':shipment_counts,'finance_and_bi_by_currency':finance_bi}})
+                print('PASS: Inventory, Orders, Logistics, Finance and BI reconciled against PostgreSQL',flush=True)
+                with connect() as db:
+                    second_product=db.execute("""INSERT INTO products(stock_code,description,unit_price,stock_quantity,is_active)
+                        VALUES ('QA-MULTI-SKU','Isolated multi-product quantity fixture',7.50,11,true)
+                        RETURNING product_id""").fetchone()['product_id']
+                    db.execute('UPDATE products SET stock_quantity=stock_quantity+2 WHERE product_id=%s',(product,))
+                    before_multi={row['product_id']:row['stock_quantity'] for row in db.execute(
+                        'SELECT product_id,stock_quantity FROM products WHERE product_id=ANY(%s)',
+                        ([product,second_product],)).fetchall()}
+                current=actors['customer']
+                multi_quote=client.post('/api/my/orders/quote',json={'items':[{'product_id':product,'quantity':2,'unit_price':'1.00'},
+                    {'product_id':second_product,'quantity':3,'unit_price':'1.00'}]})
+                assert multi_quote.status_code==200,multi_quote.text
+                prices={row['product_id']:row['unit_price'] for row in multi_quote.json() if row['available']}
+                assert set(prices)=={product,second_product},multi_quote.json()
+                multi=client.post('/api/my/orders',json={'request_id':str(uuid4()),'address':'1 Multi SKU Street',
+                    'city':'Prishtin\xeb','postal_code':'10000','country':'Kosovo','phone':'+383 44 123456',
+                    'payment_method':'cash','items':[{'product_id':product,'quantity':2,'unit_price':str(prices[product])},
+                    {'product_id':second_product,'quantity':3,'unit_price':str(prices[second_product])}]})
+                assert multi.status_code==201,multi.text
+                multi_id=multi.json()['order_id']
+                with connect() as db:
+                    lines=db.execute("""SELECT product_id,quantity FROM jsonb_to_recordset(
+                        (SELECT items FROM customer_orders WHERE order_id=%s)) AS x(product_id bigint,quantity int)
+                        ORDER BY product_id""",(multi_id,)).fetchall()
+                    after_reserve={row['product_id']:row['stock_quantity'] for row in db.execute(
+                        'SELECT product_id,stock_quantity FROM products WHERE product_id=ANY(%s)',
+                        ([product,second_product],)).fetchall()}
+                assert {row['product_id']:row['quantity'] for row in lines}=={product:2,second_product:3}
+                assert after_reserve=={product:before_multi[product]-2,second_product:before_multi[second_product]-3}
+                current=actors['super_admin']
+                status(multi_id,'cancelled')
+                status(multi_id,'cancelled')
+                with connect() as db:
+                    after_cancel={row['product_id']:row['stock_quantity'] for row in db.execute(
+                        'SELECT product_id,stock_quantity FROM products WHERE product_id=ANY(%s)',
+                        ([product,second_product],)).fetchall()}
+                    assert db.execute('SELECT count(*) AS n FROM customer_orders WHERE order_id=%s',
+                                      (multi_id,)).fetchone()['n']==1
+                assert after_cancel==before_multi,{'before':before_multi,'reserved':after_reserve,'after_cancel':after_cancel}
+                audit_evidence['checks'].append({'name':'Multiple products and quantities','status':'PASS',
+                    'evidence':{'order_lines':{str(row['product_id']):row['quantity'] for row in lines},
+                                'reserved_balances':{str(key):value for key,value in after_reserve.items()},
+                                'cancelled_balances':{str(key):value for key,value in after_cancel.items()},
+                                'duplicate_cancel_replayed_without_second_stock_change':True}})
+                print('PASS: multi-product quantities 2+3 reserved once and cancellation restored both SKUs exactly once',flush=True)
+                with connect() as db:
                     assert db.execute("SELECT count(*) AS n FROM invoices WHERE invoice_no='10001'").fetchone()['n']==1
                 with connect() as db:
                     if profile=='pr2':
                         db.execute("""UPDATE products SET inventory_incoming=6,
                                    inventory_expected_date=current_date+1 WHERE product_id=%s""", (product,))
-                    db.execute('UPDATE products SET stock_quantity=stock_quantity+2 WHERE product_id=%s',(product,))
                 inventory = client.get('/api/bi/inventory?source=live').json()
                 with contextmanager(reader)() as db:
                     stock = bi_live.inventory(db,bi_live.period(None,None),7)['rows'][0]
@@ -613,6 +781,8 @@ def exercise(connect,profile,output):
                 for name,value in (('reports-live',client.get(url).json()),('inventory-live',inventory),
                                    ('readiness',readiness)):
                     (output/f'{profile}-{name}.json').write_text(json.dumps(value,default=str),encoding='utf-8')
+                (output/f'{profile}-operational-audit-evidence.json').write_text(
+                    json.dumps(audit_evidence,ensure_ascii=False,indent=2,default=str)+'\n',encoding='utf-8')
     finally:
         app.dependency_overrides.clear()
     print(profile,'PASS checkout race, delivery, cancellation replay, return replay, instant BI visibility, and readiness',flush=True)

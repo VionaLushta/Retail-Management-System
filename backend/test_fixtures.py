@@ -99,6 +99,9 @@ class FixtureDB:
                           for name in PRODUCT_MUTATION_FIELDS)
         query = query.replace(f'jsonb_build_object({pairs})', 'to_jsonb(products)')
         from .pricing import EFFECTIVE_PRICE, PROMOTION_PROJECTION, REGULAR_PRICE
+        if catalog_write:
+            query = query.replace('(stock_quantity::text)::bigint', 'stock_quantity')
+            query = query.replace('catalog_metadata AS catalog_metadata', 'NULL AS catalog_metadata')
         query = query.replace(EFFECTIVE_PRICE, 'unit_price')
         query = query.replace(PROMOTION_PROJECTION, 'unit_price AS regular_price, NULL AS sale_ends_at')
         query = query.replace(REGULAR_PRICE, 'unit_price')

@@ -64,6 +64,34 @@ synthetic examples for UI work until shared development access is approved.
 
 ## Development workflow
 
+### Start the isolated Neon development workspace (Windows)
+
+Use the branch-pinned `retail-development` profile for local application work.
+Do not start local development with `backend.main` or a production runtime
+profile. The development launcher clears ambient PostgreSQL/Neon target overrides,
+checks the pinned branch and restricted reader/writer roles, and refuses startup
+if any preflight fails. It binds only to `127.0.0.1`.
+
+In terminal A from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m backend.neon_development_local
+```
+
+In terminal B:
+
+```powershell
+Set-Location frontend
+npm.cmd run dev -- --configLoader runner
+```
+
+Open `http://127.0.0.1:5173/login`. The convenience command
+`powershell -File tools/start_local.ps1` starts those same isolated services and
+opens the sign-in page. `tools/neon_local.ps1 -Mode Start` is a compatibility
+helper that invokes the same branch-pinned development launcher. The production
+runtime profile is accepted only when `APP_ENV=production`; local startup fails
+closed if it is selected explicitly.
+
 1. Start a branch such as `backend/invoice-search` or `frontend/invoice-table`.
 2. Agree on API schema changes together; preserve decimal strings and nullable
    historical fields. Update the OpenAPI snapshot and contract when routes change.

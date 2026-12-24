@@ -84,6 +84,9 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     setFavorite: (id, saved) => request('/my/wishlist/' + encodeURIComponent(id), { method: saved ? 'PUT' : 'DELETE' }),
     notificationPreferences: signal => request('/auth/notification-preferences', { signal }),
     saveNotificationPreferences: body => request('/auth/notification-preferences', { method:'PUT', body }),
+    orderLifecycle: (id, signal) => request('/orders/' + encodeURIComponent(id) + '/lifecycle', {signal}),
+    lifecycleList: (staff, params, signal) => request((staff ? '/staff' : '/my') + '/order-lifecycle?' + new URLSearchParams(params), {signal}),
+    lifecycleExport: (format, params) => request('/staff/order-lifecycle?' + new URLSearchParams({...params, export:format}), {download:true}),
     orderTracking: (id, signal) => request('/orders/' + encodeURIComponent(id) + '/tracking', { signal }),
     shareLocation: (id, body) => request('/courier/deliveries/' + encodeURIComponent(id) + '/location', { method: 'PUT', body }),
     stopSharing: id => request('/courier/deliveries/' + encodeURIComponent(id) + '/location', { method: 'DELETE' }),
@@ -114,9 +117,9 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     setEurPrice: (id, price) => request('/staff/products/' + encodeURIComponent(id) + '/eur-price', { method:'PUT', body:{price} }),
     courierAccounts: () => request('/staff/couriers'),
     assignCourier: (id, user_id) => request('/staff/deliveries/' + encodeURIComponent(id) + '/courier', {method:'PUT',body:{user_id}}),
-    courierDeliveries: (before, orderId) => {
-      const query = new URLSearchParams({ ...(before && { before }), ...(orderId && { order_id: orderId }) }).toString();
-      return request('/courier/deliveries' + (query ? '?' + query : ''));
+    courierDeliveries: (before, orderId, stage, signal) => {
+      const query = new URLSearchParams({ ...(before && { before }), ...(orderId && { order_id: orderId }), ...(stage && { stage }) }).toString();
+      return request('/courier/deliveries' + (query ? '?' + query : ''), {signal});
     },
     courierUpdate: (id, body) => request('/courier/deliveries/' + encodeURIComponent(id), {method:'PATCH',body}),
     operationalInvoices: before => request('/operational-invoices' + (before ? '?before=' + encodeURIComponent(before) : '')),
@@ -127,9 +130,9 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
       return request('/staff/orders/' + id + '/returns', { method: 'POST', body });
     },
-    updateOrderStatus: (id, status) => {
+    updateOrderStatus: (id, status, reason) => {
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
-      return request(`/staff/orders/${id}/status`, { method: 'PATCH', body: { status } });
+      return request(`/staff/orders/${id}/status`, { method: 'PATCH', body: { status, ...(reason && { reason }) } });
     },
     quoteOrder: items => request('/my/orders/quote', { method: 'POST', body: { items } }),
     orderByRequest(id, { signal } = {}) {
@@ -177,6 +180,10 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     inventoryOperation(id, body) {
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
       return request('/inventory/' + id + '/operations', { method: 'POST', body });
+    },
+    productMovements(filters, signal) {
+      const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== '' && value != null));
+      return request('/inventory-movements?' + query, {signal, download:Boolean(filters.export)});
     },
     inventoryHistory(id, page = 1, signal) {
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);

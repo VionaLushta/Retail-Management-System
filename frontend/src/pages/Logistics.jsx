@@ -59,7 +59,7 @@ export function LogisticsLayout() {
           }}><LogOut size={16}/> Sign out</button>{error && <p role="alert">{error}</p>}</div>}</div>
         </div>
       </header>
-      {user.role === 'super_admin' && <div className="lg-workspace-return"><Link className="lg-button secondary" to="/admin"><ArrowLeft size={16}/> Back to Super Admin</Link></div>}
+      {user.role === 'super_admin' && <div className="lg-workspace-return"><Link className="lg-button secondary" to="/admin"><ArrowLeft size={16}/> Back to Super Admin</Link><Link className="lg-button secondary" to="/app/orders">Order history</Link></div>}
       <main id="main-content" className="lg-main" tabIndex={-1}><Outlet/></main>
     </div>
   </div>;

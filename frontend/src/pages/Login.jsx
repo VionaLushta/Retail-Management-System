@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Eye, LockKeyhole, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { roles } from '../services/policy';
+import { roles, superAdminReturn } from '../services/policy';
 import AuthLayout from '../components/AuthLayout';
 
 const choices = [
@@ -89,12 +89,19 @@ function SwitchAccount({ user, choice }) {
 }
 
 export default function Login() {
-  const { user, notice, loading, enterDemo } = useApp();
+  const { user, notice, loading, demo, enterDemo, exitDemo } = useApp();
   const { state } = useLocation();
   const { role } = useParams();
   const choice = choices.find(item => item.slug === role);
   if (role && !choice) return <Navigate to="/login" replace/>;
-  if (user?.role === 'super_admin') return <Navigate to={roles.super_admin.home} replace/>;
+  if (demo && choice) return <AuthLayout>
+    <h1>{roles[choice.role].title} sign in</h1>
+    <p>You are browsing the isolated demonstration.</p>
+    <button className="button primary" onClick={exitDemo}>Continue to live sign-in</button>
+  </AuthLayout>;
+  if (user?.role === 'super_admin' && !demo) {
+    return <Navigate to={superAdminReturn(state?.staffReturn) || roles.super_admin.home} replace/>;
+  }
   if (user && (choice?.role === user.role || (!choice && user.role !== 'logistics_manager'))) {
     const checkout = user.role === 'customer' && state?.checkout;
     return <Navigate to={checkout ? '/store/cart' : roles[user.role].home}
