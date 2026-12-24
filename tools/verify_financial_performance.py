@@ -62,8 +62,10 @@ def verify(connect):
             VALUES (%s,500,'completed','2024-02-01')""",(legacy,))
 
     @contextmanager
-    def writer():
+    def writer(*, read_only):
+        assert read_only
         with connect() as db:
+            db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
             db.execute('SET LOCAL ROLE retail_account_writer')
             assert db.execute('SELECT current_user AS role').fetchone()['role']=='retail_account_writer'
             yield db
@@ -112,6 +114,12 @@ def verify(connect):
                               excess_refunds=1,currency_mismatches=1), checks
         assert not any(client.get(path,params=dict(filters,currency='EUR')).json()['quality'].values())
         print('PASS financial quality checks',flush=True)
+        # Restore the original fixture before the concurrent and browser checks.
+        with connect() as db:
+            db.execute("UPDATE operational_invoices SET total=100,currency='GBP' WHERE order_id=%s",(first,))
+            db.execute("UPDATE operational_invoices SET delivery_fee=0 WHERE order_id=%s",(cancelled,))
+            db.execute("UPDATE customer_orders SET status='pending' WHERE status='confirmed' AND total=25")
+            db.execute("DELETE FROM operational_payment_events WHERE order_id=%s AND reference='QA-over'",(first,))
         actor['role']='supervisor'
         assert client.get(path,params=filters).json()['summary']['expenses'] is None
         for role in ('payment_admin','customer','courier','logistics_manager'):
@@ -119,6 +127,24 @@ def verify(connect):
             for fmt in ('json','csv','xlsx'):
                 assert client.get(path,params=dict(filters,format=fmt)).status_code==403
     print('PASS financial ledger: daily/monthly/yearly, GBP/EUR, legacy exclusion, cancellation, refunds, outstanding, exports, roles',flush=True)
+    # Commit a second payment between the two report queries on a disposable invoice.
+    with connect() as db:
+        db.execute("UPDATE customer_orders SET status='delivered' WHERE order_id=%s", (eur,))
+    with writer(read_only=True) as db:
+        params = ('EUR', start, end)
+        before = financial_performance.read_performance(db,start,end,'day','EUR',expense_access=True)
+        snapshot = db.execute('SELECT pg_current_snapshot() AS snapshot').fetchone()
+        with connect() as other:
+            other.execute('SELECT public.post_operational_payment(%s,%s,%s,%s,%s,%s)',
+                          (eur,uuid4(),'payment',40,'QA-concurrent',admin))
+        assert not any(db.execute(financial_performance.QUALITY_SQL,params).fetchone().values())
+        assert snapshot == db.execute('SELECT pg_current_snapshot() AS snapshot').fetchone()
+        assert before['summary']['outstanding_balance']=='40.00'
+        assert financial_performance.read_performance(db,start,end,'day','EUR',expense_access=True)==before
+    with writer(read_only=True) as db:
+        after = financial_performance.read_performance(db,start,end,'day','EUR',expense_access=True)
+        assert after['summary']['outstanding_balance']=='0.00'
+    print('PASS concurrent payment and stable snapshot',flush=True)
 
 def measure(connect):
     with connect() as db:
@@ -144,6 +170,7 @@ def measure(connect):
         db.execute('ANALYZE operational_invoices')
         db.execute('ANALYZE operational_payment_events')
     timings=[]
+    quality_timings=[]
     for _ in range(5):
         with connect() as db:
             db.execute('SET LOCAL ROLE retail_account_writer')
@@ -155,4 +182,9 @@ def measure(connect):
             assert result['summary']['order_count']==50000,result['summary']
             assert result['summary']['invoiced_amount']=='500000.00'
             assert result['summary']['collected_payments']=='250000.00'
+            started=perf_counter()
+            checks=db.execute(financial_performance.QUALITY_SQL, ('GBP',date(2023,1,1),date(2023,6,30))).fetchone()
+            quality_timings.append((perf_counter()-started)*1000)
+            assert not any(checks.values()), checks
+    print(f'PASS quality 50k median={median(quality_timings):.1f} ms max={max(quality_timings):.1f} ms',flush=True)
     print(f'PASS 50,000 orders/invoices/events, five sequential reads: median={median(timings):.1f} ms, max={max(timings):.1f} ms',flush=True)

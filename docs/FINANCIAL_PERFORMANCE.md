@@ -35,8 +35,9 @@ EUR and Supervisor expense totals are null.
 No orders gives a null cancellation rate. A weighted cancellation rate is
 calculated from total counts.
 
-The API reads one SQL statement in a read-only transaction on the existing
-restricted operational account, which already has ledger SELECT. No grants
+The API runs the KPI and quality queries in one read-only REPEATABLE READ
+transaction on the existing restricted operational account. Both queries
+see the same committed snapshot. The account already has ledger SELECT. No grants
 are added. Orders, invoices and payment events are aggregated independently
 before joining period buckets, avoiding fan-out and monetary double counting.
 All API monetary values are decimal strings. CSV and Excel are generated from
@@ -68,6 +69,20 @@ introducing synthetic discrepancies, it found one missing invoice, two total
 mismatches, one overpayment, one excess refund and one currency mismatch.
 The EUR order checks stayed at zero. The 50,000-order benchmark below measures
 the original KPI query separately.
+
+## Consistency and performance
+
+In the isolated PostgreSQL rehearsal, a second connection committed a EUR 40
+payment between the KPI and quality queries. Both reads retained the same
+snapshot and the outstanding balance stayed at EUR 40. A fresh report showed
+EUR 0 outstanding. Isolation is set before the first privilege check.
+
+Five sequential local reads over 50,000 orders, invoices and payment events
+took 739.4 ms median and 1,139.2 ms maximum for the five checks together.
+The KPI query in the same run took 1,360.3 ms median and 2,000.4 ms maximum.
+These are local query measurements. The Neon read-only compatibility check
+validated the four tables, 18 required column privileges and both SQL queries
+with zero returned business rows.
 
 ## Verification
 
@@ -117,4 +132,4 @@ To repeat on a fresh local PostgreSQL instance (Windows installation):
 
 The rehearsal creates and stops its own temporary PostgreSQL cluster, uses
 synthetic records and blocks SMTP. It never connects to a configured Neon target.
-GitHub Actions for this feature is pending authorized publication.
+GitHub Actions runs the offline checks on pushes to main.

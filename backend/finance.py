@@ -154,8 +154,7 @@ def performance(start: date | None = None, end: date | None = None,
     first, last = period(start, end, group)
     try:
         # The existing restricted operational account is the only role with ledger SELECT.
-        with account_connection() as db:
-            db.execute('SET TRANSACTION READ ONLY')
+        with account_connection(read_only=True) as db:
             report = financial_performance.read_performance(db, first, last, group, currency,
                 expense_access=auth.has_permission(user['role'], 'expenses:read'))
             if format == 'json':

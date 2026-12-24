@@ -26,8 +26,10 @@ def verify(connect, root, *, financial=False):
         db.execute("UPDATE products SET stock_quantity=100 WHERE stock_code='BI-QA'")
 
     @contextmanager
-    def writer():
+    def writer(*, read_only=False):
         with connect() as db:
+            if read_only:
+                db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
             db.execute('SET LOCAL ROLE retail_account_writer')
             yield db
 

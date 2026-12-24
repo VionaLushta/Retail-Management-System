@@ -181,7 +181,7 @@ def verify_writer(db, kwargs):
 
 
 @contextmanager
-def account_connection():
+def account_connection(*, read_only=False):
     if os.getenv('ACCOUNT_WRITES_ENABLED', '').strip().lower() == 'false':
         raise DatabaseAccessError('Account writes are disabled for this process.')
     if not neon_runtime.required():
@@ -198,6 +198,8 @@ def account_connection():
     try:
         with psycopg.connect(**kwargs, connect_timeout=5, row_factory=dict_row,
                 options='-c statement_timeout=10000 -c lock_timeout=3000 -c transaction_timeout=30000 -c idle_in_transaction_session_timeout=15000') as db:
+            if read_only:
+                db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
             verify_writer(db, kwargs)
             yield db
     except Exception as exc:

@@ -57,7 +57,8 @@ class FinancialPerformanceTests(TestCase):
 
     def test_report_and_exports_use_same_filters_and_expense_scope(self):
         @contextmanager
-        def connection():
+        def connection(*, read_only):
+            self.assertTrue(read_only)
             yield self.db
         params = {'start':'2024-01-01','end':'2024-01-31','group':'month','currency':'EUR'}
         self.user['role'] = 'supervisor'
@@ -70,8 +71,7 @@ class FinancialPerformanceTests(TestCase):
                 self.db.execute.reset_mock()
                 response = self.client.get(self.path, params=dict(params,format=format))
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(self.db.execute.call_args_list[0].args[0], 'SET TRANSACTION READ ONLY')
-                self.assertFalse(self.db.execute.call_args_list[1].args[1]['expenses'])
+                self.assertFalse(self.db.execute.call_args_list[0].args[1]['expenses'])
                 if format == 'json':
                     self.assertEqual(response.json()['quality']['missing_invoices'], 1)
                     self.assertIsNone(response.json()['summary']['expenses'])
@@ -85,7 +85,8 @@ class FinancialPerformanceTests(TestCase):
 
     def test_missing_ledger_is_unavailable(self):
         @contextmanager
-        def connection():
+        def connection(*, read_only):
+            self.assertTrue(read_only)
             yield self.db
         self.db.execute.side_effect = UndefinedTable()
         with patch.object(finance, 'account_connection', connection):
