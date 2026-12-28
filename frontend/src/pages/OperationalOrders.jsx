@@ -34,7 +34,8 @@ function DeliveryCard({ row, onChange }) {
     finally { setBusy(false); }
   }
   return <section className="panel">
-    <h2>Delivery #{row.order_id}</h2>
+    <h2>{row.order_reference || `Order #${row.order_id}`}</h2>
+    <p>Internal order ID #{row.order_id}</p>
     <p>{label(row.order_status==='cancelled'?'cancelled':row.status)} · {money(row.total,row.currency)} · {row.payment_method} on delivery</p>
     <p>{row.address}, {row.city} {row.postal_code}</p>
     {row.phone && <p>{row.phone}</p>}
@@ -110,7 +111,7 @@ export function AssignCourier({ id }) {
   const [status,setStatus]=useState('');
   const [busy,setBusy]=useState(false);
   async function load() {
-    try {setAccounts(await api.courierAccounts());} catch(error){setStatus(error.message);}
+    try {setAccounts(await api.courierAccounts(id));} catch(error){setStatus(error.message);}
   }
   async function assign(event) {
     event.preventDefault();

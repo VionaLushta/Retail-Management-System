@@ -32,12 +32,13 @@ PAYMENT = """CASE WHEN o.status='cancelled' THEN 'void'
  WHEN pay.paid>0 AND pay.refunded=pay.paid THEN 'refunded'
  WHEN pay.refunded>0 THEN 'partially_refunded' WHEN i.order_id IS NULL THEN 'not_invoiced'
  WHEN pay.paid>=i.total THEN 'paid' WHEN pay.paid>0 THEN 'partial' ELSE 'outstanding' END"""
-FIELDS = """o.order_id::text,o.created_at,o.status,o.total::text,o.currency,o.payment_method,o.items,
+FIELDS = """o.order_id::text,concat('ORD-',extract(year from o.created_at)::int,'-',lpad(o.order_id::text,6,'0')) AS order_reference,
+ o.created_at,o.status,o.total::text,o.currency,o.payment_method,o.items,
  s.status AS shipment_status,s.estimated_delivery_at,company.name AS courier_company,
  i.invoice_no,pay.refunded::text,EXISTS (SELECT 1 FROM public.order_returns r WHERE r.order_id=o.order_id) AS has_returns,
  """ + PAYMENT + ' AS payment_status'
 STAFF_FIELDS = """,o.user_id::text,concat_ws(' ',buyer.first_name,buyer.last_name) AS customer_name,
- buyer.email,o.address,o.city,o.postal_code,o.country,
+ buyer.email,o.address,o.city,o.postal_code,o.country,o.courier AS selected_courier,
  concat_ws(' ',courier.first_name,courier.last_name) AS assigned_courier,s.assigned_user_id::text"""
 
 

@@ -100,14 +100,19 @@ def incoming_orders(page: int = Query(1, ge=1, le=100000), search: Search = '',
         municipality = "coalesce(o.delivery_address_details->>'municipality',o.city)" if upgraded else 'o.city'
         currency = 'o.currency' if upgraded else "'GBP'::text"
         return db.execute(f"""
-            SELECT o.order_id::text, o.status, o.created_at, o.city, o.country, o.total, o.payment_method,
+            SELECT o.order_id::text,
+                   concat('ORD-',extract(year from o.created_at)::int,'-',lpad(o.order_id::text,6,'0')) AS order_reference,
+                   o.status, o.created_at, o.city, o.country, o.total, o.payment_method,o.courier AS selected_courier,
                    {currency} AS currency, {municipality} AS municipality,
                    coalesce(match.eligible,'[]'::jsonb) AS eligible_couriers, match.recommended_courier
             FROM public.customer_orders o LEFT JOIN public.logistics_shipments s USING (order_id)
             LEFT JOIN LATERAL (
                 SELECT jsonb_agg(jsonb_build_object('courier_id',c.courier_id::text,'name',c.name)
-                                  ORDER BY c.name,c.courier_id) AS eligible,
-                       (array_agg(c.courier_id::text ORDER BY c.name,c.courier_id))[1] AS recommended_courier
+                                  ORDER BY CASE WHEN lower(c.name)=lower('Posta '||o.courier) THEN 0 ELSE 1 END,
+                                           c.name,c.courier_id) AS eligible,
+                       (array_agg(c.courier_id::text ORDER BY
+                           CASE WHEN lower(c.name)=lower('Posta '||o.courier) THEN 0 ELSE 1 END,
+                           c.name,c.courier_id))[1] AS recommended_courier
                 FROM public.logistics_zones z JOIN public.logistics_couriers c USING(courier_id)
                 WHERE z.country='Kosovo' AND lower(z.city)=lower({municipality})
             ) match ON o.country='Kosovo'
@@ -224,7 +229,9 @@ def shipments(status: Status | None = None, page: int = Query(1, ge=1, le=100000
         check_installed(db)
         currency = 'o.currency' if kosovo_columns(db) else "'GBP'::text"
         return db.execute(f"""
-            SELECT o.order_id::text, c.name AS courier, s.tracking_code,
+            SELECT o.order_id::text,
+                   concat('ORD-',extract(year from o.created_at)::int,'-',lpad(o.order_id::text,6,'0')) AS order_reference,
+                   c.name AS courier, s.tracking_code,
                    CASE WHEN o.status='cancelled' THEN 'cancelled' ELSE s.status END AS status,
                    s.collection_status, s.collected_at,
                    CASE WHEN o.status='cancelled' THEN 'void'
@@ -254,7 +261,9 @@ def move_shipment(order_id, payload, user, *, assigned=False, tasks=None):
         check_installed(db)
         order = db.execute('SELECT status,payment_method FROM public.customer_orders WHERE order_id=%s FOR UPDATE',
                            (order_id,)).fetchone()
-        scope = ' AND assigned_user_id=%s' if assigned else ''
+        scope = (' AND assigned_user_id=%s AND EXISTS (SELECT 1 FROM public.logistics_courier_staff cs '
+                 'JOIN public.users cu USING(user_id) WHERE cs.user_id=logistics_shipments.assigned_user_id '
+                 'AND cs.courier_id=logistics_shipments.courier_id AND cu.role=\'courier\' AND cu.is_active)') if assigned else ''
         args = (order_id,user['user_id']) if assigned else (order_id,)
         shipment = db.execute('SELECT status,collection_status,history FROM public.logistics_shipments '
                               'WHERE order_id=%s' + scope + ' FOR UPDATE',args).fetchone()

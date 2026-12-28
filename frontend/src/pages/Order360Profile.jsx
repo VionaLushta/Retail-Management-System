@@ -151,11 +151,11 @@ export default function Order360Profile({id,staff,order,renderAssignment,renderR
 
   return <main className="order-profile">
     <nav className="order-breadcrumb" aria-label="Breadcrumb">
-      <Link to={staff ? "/app/orders" : "/store/orders"}>Orders</Link><span>/</span><span>Order #{data.order_id}</span>
+      <Link to={staff ? "/app/orders" : "/store/orders"}>Orders</Link><span>/</span><span>{data.order_reference || `Order #${data.order_id}`}</span>
     </nav>
     <header className="order-profile-header">
       <div className="order-profile-heading">
-        <p className="eyebrow">ORDER PROFILE</p><h1>Order #{data.order_id}</h1>
+        <p className="eyebrow">ORDER PROFILE</p><h1>{data.order_reference || `Order #${data.order_id}`}</h1><p>Internal order ID: #{data.order_id}</p>
         <p>Created {date(data.created_at)}{events.length && events.at(-1).at ? " | Last updated " + date(events.at(-1).at) : ""}</p>
         {staff ? <Link to={"/app/customer-accounts/" + data.user_id}>{data.customer_name || "Customer"} | Account #{data.user_id}</Link> : <span>My order</span>}
       </div>

@@ -1,5 +1,5 @@
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -22,6 +22,23 @@ class OrderTests(TestCase):
             delivery=dict(first_name='Test', last_name='Recipient', courier='ylli'),
         )
         self.db = Mock()
+
+    def test_stock_quote_projects_only_readable_product_columns_on_neon(self):
+        readable = {'catalog_metadata', 'promotion_kind', 'promotion_value',
+                    'promotion_starts_at', 'promotion_ends_at',
+                    'inventory_discontinued', 'stock_quantity'}
+        self.db.execute.side_effect = [
+            Mock(fetchall=lambda: [{'attname': name} for name in readable]),
+            Mock(fetchall=lambda: [dict(product_id=2, stock_code='T2', description='Fixture',
+                                        unit_price=Decimal('2.50'), stock_quantity=4)]),
+        ]
+        with patch.object(orders.neon_runtime, 'required', return_value=True):
+            rows = orders.available_products(self.db, [Mock(product_id=2)], include_stock=True)
+        query = self.db.execute.call_args.args[0]
+        self.assertIn('FROM (SELECT ', query)
+        self.assertIn('stock_quantity FROM public.products) AS products', query)
+        self.assertNotIn('FROM public.products WHERE', query)
+        self.assertEqual(rows[0]['stock_quantity'], 4)
 
     def test_detail_response_accepts_legacy_item_without_catalog_snapshot_fields(self):
         detail = dict(order_id=9, user_id=12, total='7.50', status='pending',
@@ -53,7 +70,7 @@ class OrderTests(TestCase):
             if 'FROM public.products' in sql:
                 return Mock(fetchall=lambda: [
                     dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50'))])
-            return Mock(fetchone=lambda: dict(order_id=9, request_hash=params[2],
+            return Mock(fetchone=lambda: dict(order_id=9, created_at=datetime(2026, 12, 27, tzinfo=timezone.utc), request_hash=params[2],
                 payment_method=params[8], total=params[10]))
         self.db.execute.side_effect = execute
         with patch.object(orders.store_extras, 'quote', return_value=coupon):
@@ -73,7 +90,7 @@ class OrderTests(TestCase):
                 return Mock(fetchall=lambda: [
                     dict(product_id=2, stock_code='T2', description='Fixture', unit_price=catalog_price),
                 ])
-            stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
+            stored.update(order_id=9, created_at=datetime(2026, 12, 27, tzinfo=timezone.utc), request_hash=params[2], payment_method=params[8], total=params[10])
             self.assertEqual(params[9].obj[0]['unit_price'], '2.50')
             self.assertEqual(params[11:], ('Test', 'Recipient', 'ylli'))
             return Mock(fetchone=lambda: stored)
@@ -94,8 +111,10 @@ class OrderTests(TestCase):
     def test_eur_address_snapshot_and_retry_preserve_original_payload(self):
         payload = CheckoutRequest.model_validate({
             **self.payload.model_dump(), 'city': 'Prishtinë', 'country': 'Kosovo',
-            'currency': 'EUR', 'expected_delivery_fee': '2.30',
+            'currency': 'EUR', 'expected_delivery_fee': '2.30', 'exchange_rate':'1.20000000', 'exchange_rate_date':'2026-12-24',
+            'items':[{'product_id':2,'quantity':3,'unit_price':'3.00'}],
             'address_details': {'municipality': 'Prishtinë', 'house_number': '7'},
+            'delivery': {'first_name':'Test','last_name':'Recipient','courier':'mali'},
         })
         initial = payload.model_dump_json()
         stored = {}
@@ -106,14 +125,15 @@ class OrderTests(TestCase):
             self.assertEqual(params[3], '1 Test Street, House 7')
             self.assertEqual(params[7], '+38344123456')
             self.assertEqual(params[-2].obj['house_number'], '7')
-            stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
+            stored.update(order_id=9, created_at=datetime(2026, 12, 27, tzinfo=timezone.utc), request_hash=params[2], payment_method=params[8], total=params[10])
             return Mock(fetchone=lambda: stored)
 
         self.db.execute.side_effect = execute
-        products = [dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50'))]
-        with patch('backend.eur_checkout.quote', return_value=(products, Decimal('2.30'))) as quote:
+        products = [dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('3.00'), original_unit_price=Decimal('2.50'))]
+        with patch('backend.eur_checkout.quote', return_value=(products, Decimal('2.30'), Decimal('1.2'), date.fromisoformat('2026-12-24'))) as quote:
             receipt, _ = save_order(self.db, 12, payload)
-            self.assertEqual(receipt.total, Decimal('9.80'))
+            self.assertEqual(receipt.total, Decimal('11.30'))
+            self.assertEqual(receipt.exchange_rate, Decimal('1.2'))
             self.assertEqual(receipt.currency, 'EUR')
             self.assertEqual(payload.model_dump_json(), initial)
             self.assertEqual(save_order(self.db, 12, payload), (receipt, None))
@@ -124,8 +144,10 @@ class OrderTests(TestCase):
         coupon = Discount(code='SAVE', percent=15)
         payload = CheckoutRequest.model_validate({
             **self.payload.model_dump(), 'country': 'Kosovo', 'city': 'Prishtinë',
-            'currency': 'EUR', 'expected_delivery_fee': '2.30',
+            'currency': 'EUR', 'expected_delivery_fee': '2.30', 'exchange_rate':'1.20000000', 'exchange_rate_date':'2026-12-24',
+            'items':[{'product_id':2,'quantity':3,'unit_price':'3.00'}],
             'address_details': {'municipality': 'Prishtinë', 'house_number': '7'},
+            'delivery': {'first_name':'Test','last_name':'Recipient','courier':'mali'},
             'discount': coupon.model_dump(),
         })
         stored = {}
@@ -134,19 +156,19 @@ class OrderTests(TestCase):
             if 'SELECT order_id' in query:
                 return Mock(fetchone=lambda: stored or None)
             self.assertEqual(params[3], '1 Test Street, House 7')
-            self.assertEqual(params[9].obj[0]['unit_price'], '2.13')
+            self.assertEqual(params[9].obj[0]['unit_price'], '2.55')
             self.assertEqual(params[9].obj[0]['discount'], coupon.model_dump())
             self.assertEqual(params[-1], Decimal('2.30'))
-            stored.update(order_id=9, request_hash=params[2], payment_method=params[8], total=params[10])
+            stored.update(order_id=9, created_at=datetime(2026, 12, 27, tzinfo=timezone.utc), request_hash=params[2], payment_method=params[8], total=params[10])
             return Mock(fetchone=lambda: stored)
 
         self.db.execute.side_effect = execute
-        products = [dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('2.50'), regular_eur=Decimal('3.00'))]
-        with patch('backend.eur_checkout.quote', return_value=(products, Decimal('2.30'))) as prices, \
+        products = [dict(product_id=2, stock_code='T2', description='Fixture', unit_price=Decimal('3.00'), original_unit_price=Decimal('2.50'))]
+        with patch('backend.eur_checkout.quote', return_value=(products, Decimal('2.30'), Decimal('1.2'), date.fromisoformat('2026-12-24'))) as prices, \
                 patch.object(orders.store_extras, 'quote', return_value=coupon) as discount:
             receipt, items = save_order(self.db, 12, payload)
-            self.assertEqual(orders.PurchasedItem.model_validate(items[0]).regular_eur, Decimal('3.00'))
-            self.assertEqual(receipt.total, Decimal('8.69'))
+            self.assertEqual(orders.PurchasedItem.model_validate(items[0]).original_unit_price, Decimal('2.50'))
+            self.assertEqual(receipt.total, Decimal('9.95'))
             self.assertEqual(receipt.currency, 'EUR')
             self.assertEqual(save_order(self.db, 12, payload), (receipt, None))
             prices.assert_called_once()
@@ -201,7 +223,7 @@ class OrderTests(TestCase):
         def insert(query, params):
             self.assertIn('delivery_latitude, delivery_longitude', query)
             self.assertEqual(params[-2:], (42.66, 21.16))
-            return Mock(fetchone=lambda: dict(order_id=9, request_hash=params[2],
+            return Mock(fetchone=lambda: dict(order_id=9, created_at=datetime(2026, 12, 27, tzinfo=timezone.utc), request_hash=params[2],
                                              payment_method=params[8], total=params[10]))
 
         base_results = iter(self.db.execute.side_effect)
@@ -248,8 +270,11 @@ class OrderTests(TestCase):
                 result.pop('status')
             return Mock(fetchone=lambda: result if owner_id == 12 else None)
 
+        read_only_calls = []
+
         @contextmanager
-        def connection():
+        def connection(*, read_only=False):
+            read_only_calls.append(read_only)
             yield self.db
 
         self.db.execute.side_effect = execute
@@ -270,6 +295,7 @@ class OrderTests(TestCase):
             detail = client.get('/api/my/orders/9').json()
             self.assertEqual(detail['items'], [item])
             recovered = client.get(f'/api/my/orders/requests/{self.payload.request_id}').json()
+            self.assertTrue(read_only_calls[-1])
             self.assertEqual(recovered['status'], 'recorded')
             self.assertNotIn('user_id', recovered)
             self.assertNotIn('address', recovered)
@@ -326,7 +352,8 @@ class OrderTests(TestCase):
             events.append('commit')
 
         customer = {'user_id': 12, 'role': 'customer', 'email': 'customer@example.test'}
-        receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card', total='7.50')
+        receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card', total='7.50',
+                                      created_at=datetime(2026, 12, 27, tzinfo=timezone.utc))
         items = [{'product_id': 2, 'quantity': 3, 'unit_price': '2.50'}]
         tasks = Mock()
         tasks.add_task.side_effect = lambda *args: events.append('email')
@@ -340,7 +367,8 @@ class OrderTests(TestCase):
 
     def test_order_receipt_respects_category_and_email_preferences(self):
         buyer = {'user_id': 12, 'role': 'customer', 'email': 'customer@example.test'}
-        receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card', total='7.50')
+        receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card', total='7.50',
+                                      created_at=datetime(2026, 12, 27, tzinfo=timezone.utc))
         with patch.object(orders.neon_runtime, 'required', return_value=True), \
                 patch.object(orders, 'account_connection', return_value=nullcontext(self.db)), \
                 patch.object(orders, 'save_order', return_value=(receipt, [{}])):
@@ -353,15 +381,20 @@ class OrderTests(TestCase):
 
     def test_email_uses_saved_amount_and_excludes_delivery_details(self):
         receipt = orders.OrderReceipt(order_id='9', customer_id='12', payment_method='card',
-                                      total='7.50', courier='ylli')
-        items = [{'description': '<Test>', 'stock_code': 'T2', 'quantity': 3, 'unit_price': '2.50'}]
+                                      total='7.50', courier='ylli',
+                                      created_at=datetime(2026, 12, 27, tzinfo=timezone.utc))
+        items = [{'description': '<Test>', 'stock_code': 'T2', 'quantity': 3, 'unit_price': '2.50',
+                  'discount': {'code': 'SAVE10', 'percent': 10}}]
         with patch.object(order_email, 'send_email') as send:
             order_email.send_order_confirmation({'email': 'customer@example.test'}, receipt, items)
         email, subject, body = send.call_args.args
         html = send.call_args.kwargs['html']
         self.assertEqual(email, 'customer@example.test')
         self.assertIn('#9', subject)
+        self.assertIn('ORD-2026-000009', body)
         self.assertIn('Posta Ylli', body)
+        self.assertIn('Coupon applied: SAVE10 (10% off).', body)
+        self.assertIn('Coupon applied: SAVE10 (10% off).', html)
         self.assertIn('Për t’u paguar në dorëzim: £7.50 me kartë.', body)
         with patch.object(order_email, 'send_email') as send:
             cash_receipt = receipt.model_copy(update={'payment_method': 'cash'})

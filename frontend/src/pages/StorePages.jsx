@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, ArrowLeft, ShoppingBag, Plus, Minus, Trash2, ShieldCheck, MapPin, Package, Search } from 'lucide-react';
 import { LifecycleOrders } from './OrderLifecycle';
 import Order360Profile from './Order360Profile';
@@ -8,7 +8,7 @@ import { AssignCourier, NativePriceForm } from './OperationalOrders';
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, Empty, PageHeading, Pagination, ProductArt, ResourceState } from '../components/UI';
-import { money, cartTotal, cartCompatiblePrice, productCanBeOrdered, orderQuantityLimit } from '../services/policy';
+import { money, pence, cartTotal, cartCompatiblePrice, productCanBeOrdered, orderQuantityLimit } from '../services/policy';
 import { provenance, productName } from '../services/product-images';
 import municipalities from '../services/kosovo-municipalities.json';
 import { applyQuote, checkoutFingerprint, forgetCheckout, pendingCheckout, rememberCheckout } from '../services/checkout';
@@ -46,9 +46,10 @@ export function CatalogPrice({ product, showEnd = false }) {
   </span>;
 }
 
-export function Catalog({ featured = false }) {
+export function Catalog({ featured = false, cartBelow = false, currency = 'GBP' }) {
   const t = useTranslation();
-  const { user, loading, setCart, cart, demo } = useApp();
+  const navigate = useNavigate();
+  const { user, loading, setCart, cart, demo, api } = useApp();
   const [added, setAdded] = useState('');
   const [page,setPage] = useState(1);
   const [search,setSearch] = useState('');
@@ -58,11 +59,30 @@ export function Catalog({ featured = false }) {
   const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{ page,search,availableOnly,enabled: !loading });
   let rows = [...(state.data?.items || [])];
   if (sort !== 'default') rows.sort((a,b) => sort === 'name' ? (productName(a) || '').localeCompare(productName(b) || '') : (Number(a.current_price)-Number(b.current_price)) * (sort === 'high' ? -1 : 1));
-  if (featured) rows = rows.slice(0,4);
-  return <section className="store-section"><PageHeading eyebrow={featured ? t("A FEW GOOD FINDS", "PRODUKTE TË ZGJEDHURA") : t("THE COLLECTION", "KOLEKSIONI")} title={featured ? t("Made for the everyday", "Për çdo ditë") : t("Find your next favourite", "Gjej produktin tënd të preferuar")} description={demo ? 'Complete Online Retail source catalog - historical prices - GBP' : 'Database catalog - API prices in GBP - AI illustrations where available'} action={featured && <Link className="text-link" to="/store/catalog">{t("View all", "Shiko të gjitha")} {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/><><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label={t("Search collection", "Kërko në koleksion")} placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Illustrated products first</option><option value="low">{t("Price: low to high", "Çmimi në rritje")}</option><option value="high">{t("Price: high to low", "Çmimi në zbritje")}</option><option value="name">{t("Name", "Emri")}</option></select>{demo && <label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> {t("Available to order", "Në dispozicion për porosi")}</label>}</div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p><ResourceState state={state}>{rows.length ? <>
-    <p className="muted" role="status">{added && <>{added} added to your bag. <Link to="/store/cart">View bag</Link></>}</p>
-    <div className="product-grid">{rows.map(row => <article className="product-card" key={row.product_id}>
-      <Link to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{(row.catalog_metadata?.name || productName(row)) || 'Description not provided'}</h3></div><CatalogPrice product={row}/></div><span className="product-view">{t("Discover product", "Shiko produktin")} <ArrowUpRightIcon/></span>
+  if (featured) rows = rows.filter(product => !cart.some(row => row.product.product_id === product.product_id)).slice(0,4);
+  const recommendationKey = JSON.stringify(rows.map(product => product.product_id));
+  const [eurRecommendationQuote,setEurRecommendationQuote] = useState({key:'',status:'idle',items:[]});
+  useEffect(() => {
+    if (!cartBelow || currency !== 'EUR' || demo || user?.role !== 'customer' || !rows.length || !api?.eurQuote) {
+      setEurRecommendationQuote({key:recommendationKey,status:'idle',items:[]});
+      return;
+    }
+    const controller = new AbortController();
+    setEurRecommendationQuote({key:recommendationKey,status:'loading',items:[]});
+    api.eurQuote(rows.map(product => ({product_id:product.product_id,unit_price:product.current_price,quantity:1})),
+      {signal:controller.signal}).then(quote => {
+        if (!controller.signal.aborted) setEurRecommendationQuote({key:recommendationKey,status:'ready',items:quote.items});
+      }).catch(() => {
+        if (!controller.signal.aborted) setEurRecommendationQuote({key:recommendationKey,status:'error',items:[]});
+      });
+    return () => controller.abort();
+  },[api,cartBelow,currency,demo,recommendationKey,user?.role]);
+  if (cartBelow && state.data && !rows.length) return null;
+  const heading = cartBelow ? <div className="cart-recommendations-heading"><div><span className="eyebrow">{t("A FEW GOOD FINDS", "PRODUKTE TË ZGJEDHURA")}</span><h2>{t("More to explore", "Më shumë për të zbuluar")}</h2></div><Link className="text-link" to="/store/catalog">{t("View all products", "Shiko të gjitha produktet")} <ArrowRight size={16}/></Link></div> : <PageHeading eyebrow={featured ? t("A FEW GOOD FINDS", "PRODUKTE TË ZGJEDHURA") : t("THE COLLECTION", "KOLEKSIONI")} title={featured ? t("Made for the everyday", "Për çdo ditë") : t("Find your next favourite", "Gjej produktin tënd të preferuar")} description={demo ? 'Complete Online Retail source catalog - historical prices - GBP' : 'Database catalog - API prices in GBP - AI illustrations where available'} action={featured && <Link className="text-link" to="/store/catalog">{t("View all", "Shiko të gjitha")} {state.data?.total?.toLocaleString() || ''} products <ArrowRight size={16}/></Link>}/>;
+  return <section className={`store-section${cartBelow ? ' cart-recommendations' : ''}`}>{heading}{!cartBelow && <><div className="catalog-toolbar"><form className="search-field" onSubmit={e => { e.preventDefault(); setSearch(query); setPage(1); }}><Search size={17}/><input aria-label={t("Search collection", "Kërko në koleksion")} placeholder="Find something lovely…" value={query} onChange={e => setQuery(e.target.value)}/><button>Search</button></form><select aria-label="Sort products on current page" value={sort} onChange={e => setSort(e.target.value)}><option value="default">Illustrated products first</option><option value="low">{t("Price: low to high", "Çmimi në rritje")}</option><option value="high">{t("Price: high to low", "Çmimi në zbritje")}</option><option value="name">{t("Name", "Emri")}</option></select>{demo && <label className="catalog-availability"><input type="checkbox" checked={availableOnly} onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }}/> {t("Available to order", "Në dispozicion për porosi")}</label>}</div><p className="table-note">Sorting applies to the displayed page. Product origin and stock quantities are not supplied by the source. Images are illustrative, not verified product photos.</p></>}<ResourceState state={state}>{rows.length ? <>
+    {!cartBelow && <p className="muted" role="status">{added && <>{added} added to your bag. <Link to="/store/cart">View bag</Link></>}</p>}
+    <div className="product-grid">{rows.map((row, index) => {const eurPrice=eurRecommendationQuote.key===recommendationKey&&eurRecommendationQuote.items.find(item=>item.product_id===row.product_id);return <article className="product-card" key={row.product_id}>
+      <Link to={`/store/products/${row.product_id}`}><ProductArt product={row} index={row.product_id} priority={index < 4}/><div className="product-card-info"><div><small>{row.stock_code}</small><h3>{(row.catalog_metadata?.name || productName(row)) || 'Description not provided'}</h3></div>{cartBelow&&currency==='EUR' ? eurPrice ? <strong>{money(eurPrice.unit_price,'EUR')}</strong> : <strong>{eurRecommendationQuote.status==='error'?'EUR price unavailable':'Loading EUR price...'}</strong> : <CatalogPrice product={row}/>}</div><span className="product-view">{t("Discover product", "Shiko produktin")} <ArrowUpRightIcon/></span>
       </Link>
       <FavoriteButton product={row}/>
       <button type="button" className="button primary full" style={{ marginTop: 8 }}
@@ -70,13 +90,16 @@ export function Catalog({ featured = false }) {
         aria-label={`Add ${(row.catalog_metadata?.name || productName(row))} to bag`}
         onClick={() => {
           addToBag(setCart, row, 1, demo, !user || user.role !== 'customer');
-          setAdded((row.catalog_metadata?.name || productName(row)));
+          const name = row.catalog_metadata?.name || productName(row);
+          setAdded(name);
+          navigate('/store/cart', { state: { addedProduct: name } });
         }}>{t("Add to bag", "Shto në shportë")}</button>
-    </article>)}</div></> : <Empty title={t("No products found", "Nuk u gjet asnjë produkt")}/>}{!featured && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></></section>;
+    </article>})}</div></> : <Empty title={t("No products found", "Nuk u gjet asnjë produkt")}/>}{!featured && !cartBelow && <Pagination page={page} total={state.data?.total || 0} onPage={setPage}/>}</ResourceState></section>;
 }
 function ArrowUpRightIcon() { return <ArrowRight size={15} className="diagonal-arrow"/>; }
 export function StoreProduct({ preview = false }) {
   const t = useTranslation();
+  const navigate = useNavigate();
   const { id } = useParams();
   const { cart, demo, setCart, user, loading } = useApp();
   const state = useResource(user?.role === 'customer' ? 'catalog/products' : 'public/products',{id,enabled: !loading});
@@ -90,8 +113,9 @@ export function StoreProduct({ preview = false }) {
     }
     addToBag(setCart, product, quantity, demo, user?.role !== 'customer');
     setNotice(demo ? 'Added to the preview bag.' : 'Added to your shopping bag.');
+    navigate('/store/cart', { state: { addedProduct: productName(product) } });
   }
-  return <section className="store-section"><Link className="back-link" to={preview ? "/app/products" : "/store/catalog"}><ArrowLeft size={16}/> {preview ? "Back to Products" : "The collection"}</Link><ResourceState state={state}>{state.data && <div className="product-detail"><div><ProductArt product={state.data} index={state.data.product_id}/>
+  return <section className="store-section"><Link className="back-link" to={preview ? "/app/products" : "/store/catalog"}><ArrowLeft size={16}/> {preview ? "Back to Products" : "The collection"}</Link><ResourceState state={state}>{state.data && <div className="product-detail"><div><ProductArt product={state.data} index={state.data.product_id} priority/>
     {state.data.catalog_metadata?.images?.length > 1 && <div className="catalog-gallery">
       {state.data.catalog_metadata.images.slice(1).map((url,index) => <img key={index} src={url} alt={`Product image ${index + 2}`} loading="lazy" referrerPolicy="no-referrer"/>)}
     </div>}{!demo && !preview && import.meta.env?.DEV && <Ratings key={id} id={id}/>}</div><div><Badge>{demo ? 'SOURCE CATALOG - PREVIEW' : 'DATABASE PRODUCT'}</Badge><h1>{(state.data.catalog_metadata?.name || productName(state.data))}</h1><p className="product-price"><CatalogPrice product={state.data} showEnd/></p><p className="muted">Stock code {state.data.stock_code}. Prices come from the API and are checked at checkout. {!cartCompatiblePrice(state.data.current_price) && 'A valid price is required to add this product to the bag.'}</p><dl className="product-provenance"><dt>Source</dt><dd>{provenance.source}</dd><dt>Country of manufacture</dt><dd>{provenance.origin}</dd></dl><p className="muted">{provenance.countryNote}</p>{state.data.stock_quantity != null && <p>{state.data.stock_quantity > 0 ? `${state.data.stock_quantity} in stock` : 'Out of stock'}</p>}{preview && user?.role==='super_admin' && <NativePriceForm id={state.data.product_id}/>}{!preview && <><label>{t("Quantity", "Sasia")}<input aria-label={t("Quantity", "Sasia")} type="number" min="1" max={Math.max(1, orderQuantityLimit(state.data))} value={Math.min(quantity, Math.max(1, orderQuantityLimit(state.data)))} disabled={!canAdd(state.data)} onChange={e => setQuantity(Math.min(orderQuantityLimit(state.data),Math.max(1,Math.trunc(Number(e.target.value))||1)))}/></label><button className="button primary full" disabled={!canAdd(state.data)} onClick={() => add(state.data)}><ShoppingBag size={18}/> {demo ? 'Add to preview bag' : 'Add to bag'}</button>{!canAdd(state.data) && <p className="notice">This product is unavailable to order.</p>}{notice && <p className="success-box" role="status">{notice} <Link to="/store/cart">View bag</Link></p>}</>}</div></div>}</ResourceState></section>;
@@ -99,6 +123,7 @@ export function StoreProduct({ preview = false }) {
 export function Cart() {
   const t = useTranslation();
   const { cart, demo, loading, setCart, user } = useApp();
+  const [checkoutCurrency,setCheckoutCurrency] = useState(() => pendingCheckout(user?.user_id)?.currency || 'EUR');
   const { state } = useLocation();
   const [reviewing, setReviewing] = useState(state?.reviewCheckout === true);
   const [accountMode, setAccountMode] = useState(null);
@@ -119,8 +144,11 @@ export function Cart() {
     <p role="status">Loading your bag…</p>
   </section>;
 
-  return <section className="store-section">
+  if (user?.role === 'customer' && !demo) return <><Checkout inline currency={checkoutCurrency} onCurrencyChange={setCheckoutCurrency}/><Catalog featured cartBelow currency={checkoutCurrency}/></>;
+
+  return <><section className="store-section">
     <PageHeading title={t("Your shopping bag", "Shporta jote")}/>
+    {state?.addedProduct && cart.length > 0 && <p className="success-box" role="status">{state.addedProduct} added to your bag.</p>}
     {!cart.length && !showCheckout && <Empty title={t("Your bag is waiting", "Shporta është bosh")}>
       <Link to="/store/catalog" className="button primary">{t("Explore the collection", "Shfleto koleksionin")}</Link>
     </Empty>}
@@ -128,7 +156,7 @@ export function Cart() {
       {!!cart.length &&
       <section className="panel">
         {cart.map(({ product, quantity }) => <div className="cart-row" key={product.product_id}>
-          <ProductArt product={product} small index={product.product_id}/>
+          <ProductArt product={product} index={product.product_id}/>
           <div>
             <Link to={`/store/products/${product.product_id}`}>{productName(product)}</Link>
             <small>{money(product.current_price)} each</small>
@@ -145,7 +173,7 @@ export function Cart() {
         </div>)}
       </section>}
       <div className="bag-checkout">
-      {!!cart.length && <OrderSummary cart={cart}>
+      {!!cart.length && !showCheckout && <OrderSummary cart={cart}>
         {hasInactiveItems && <p>You can review delivery details now. Remove unavailable products before placing your order.</p>}
         {!showCheckout && (demo ? <Link className="button primary full" to="/store/checkout">{t("Review checkout", "Kontrollo porosinë")} <ArrowRight size={17}/></Link> : user?.role === 'customer'
           ? <button className="button primary full" onClick={() => setReviewing(true)}>
@@ -157,10 +185,10 @@ export function Cart() {
             <p><button className="text-link" onClick={() => openAccount('login')}>Already have an account? Sign in</button></p>
           </>)}
       </OrderSummary>}
-      {showCheckout && <Checkout inline/>}
       </div>
     </div>
-  </section>;
+    {showCheckout && <Checkout inline/>}
+  </section><Catalog featured cartBelow/></>;
 }
 
 function BagAccount({ mode, setMode }) {
@@ -247,21 +275,33 @@ export function OrderSummary({ cart, children }) {
   </aside>;
 }
 
-export function Checkout({ inline = false }) {
+export function Checkout({ inline = false, currency: currencyProp, onCurrencyChange }) {
   const { demo } = useApp();
-  return demo ? <CheckoutPreview/> : <CustomerCheckout inline={inline}/>;
+  return demo ? <CheckoutPreview/> : <CustomerCheckout inline={inline} currency={currencyProp} onCurrencyChange={onCurrencyChange}/>;
 }
 
 const carriers = { dhl:'DHL Express', posta_ks:'Posta e Kosovës', eds:'Express Postë e Shpejtë', albanian_courier:'Albanian Courier' };
 const couriers = { lumi: 'Posta Lumi', mali: 'Posta Mali', ylli: 'Posta Ylli' };
-const courierEstimates = { lumi: '1?2', mali: '2?3', ylli: '3?5' };
 const addressFields = { address: '', city: '', postal_code: '', country: '' };
+const normalizeMunicipality = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase().trim();
+const municipalityAliases = {
+  pristina:'Prishtinë', prishtina:'Prishtinë', prishtine:'Prishtinë',
+  mitrovica:'Mitrovicë', mitrovice:'Mitrovicë', glogovac:'Gllogoc', glogoc:'Gllogoc',
+  urosevac:'Ferizaj', urushovac:'Ferizaj', pec:'Pejë', djakovica:'Gjakovë',
+  orahovac:'Rahovec', 'suva reka':'Suharekë', kacanik:'Kaçanik',
+};
+function savedMunicipality(order) {
+  const value=order?.delivery_address_details?.municipality || order?.city || '';
+  const normalized=normalizeMunicipality(value);
+  return municipalities.find(name=>normalizeMunicipality(name)===normalized) || municipalityAliases[normalized] || '';
+}
 function googleMapsSearch(query) {
   return `https://www.google.com/maps/search/?${new URLSearchParams({ api: '1', query })}`;
 }
 
-function CustomerCheckout({ inline }) {
+function CustomerCheckout({ inline, currency: currencyProp, onCurrencyChange }) {
   const t = useTranslation();
+  const { state: navigationState } = useLocation();
   const { api, cart, setCart, user } = useApp();
   const [discount, setDiscount] = useState(() => pendingCheckout(user.user_id)?.discount || null);
   const [hasCarriers, setHasCarriers] = useState(false);
@@ -271,17 +311,26 @@ function CustomerCheckout({ inline }) {
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pendingRecovery, setPendingRecovery] = useState('idle');
   const [addressFieldsValue, setAddressFieldsValue] = useState(addressFields);
+  const streetAddressRef = useRef(null);
+  const checkoutFormRef = useRef(null);
+  const [deliveryFormValid,setDeliveryFormValid]=useState(false);
   const [phone, setPhone] = useState('');
   const [courier, setCourier] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('cash');
   const history = useResource('my/orders');
   const lastOrderId = history.data?.items?.[0]?.order_id;
   const { data: lastOrder } = useResource('my/orders', { id: lastOrderId, enabled: Boolean(lastOrderId) });
   const [addressConfirmed, setAddressConfirmed] = useState(false);
-  const [checkoutCurrency,setCheckoutCurrency]=useState(() => pendingCheckout(user.user_id)?.currency || 'GBP');
+  const [localCheckoutCurrency,setLocalCheckoutCurrency]=useState(() => pendingCheckout(user.user_id)?.currency || 'EUR');
+  const checkoutCurrency=currencyProp || localCheckoutCurrency;
   const [eurReview,setEurReview]=useState(null);
+  const [eurQuoteState,setEurQuoteState]=useState({key:'',status:'idle',message:''});
+  const [eurQuoteAttempt,setEurQuoteAttempt]=useState(0);
   const [houseNumber,setHouseNumber]=useState('');
   const bagKey=JSON.stringify(cart.map(row=>[row.product.product_id,row.quantity]));
+  const eurQuoteKey=JSON.stringify([bagKey,addressFieldsValue.city,courier,discount?.code,discount?.percent]);
   const [location, setLocation] = useState('');
   const [locationMessage, setLocationMessage] = useState('');
   const [locating, setLocating] = useState(false);
@@ -290,12 +339,87 @@ function CustomerCheckout({ inline }) {
   const [changes, setChanges] = useState([]);
   const [pending, setPending] = useState(() => pendingCheckout(user.user_id));
   const inFlight = useRef(false);
+  const automaticCouponKey = useRef('');
   const addressParts = Object.values(addressFieldsValue).map(value => value.trim());
   const addressLabel = [...addressParts, ...(checkoutCurrency==='EUR' && houseNumber.trim() ? ['House '+houseNumber.trim()] : [])].filter(Boolean).join(', ');
   const mapUrl = googleMapsSearch(location || addressLabel);
+
+  useEffect(() => {
+    if (!cart.length || pending || discount || typeof api?.bestCoupon !== 'function') return;
+    const key = `${checkoutCurrency}:${bagKey}`;
+    if (automaticCouponKey.current === key) return;
+    automaticCouponKey.current = key;
+    const controller = new AbortController();
+    api.bestCoupon(controller.signal).then(result => {
+      if (!controller.signal.aborted && !discount && result?.coupon) setDiscount(result.coupon);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [api, bagKey, cart.length, checkoutCurrency, discount, pending]);
+
+  useEffect(() => {
+    if (checkoutCurrency !== 'EUR' || !lastOrder) return;
+    const municipality = savedMunicipality(lastOrder);
+    if (!municipality) return;
+    setAddressFieldsValue(current => current.city || current.address ? current : {
+      ...current, city: municipality, country: 'Kosovo',
+    });
+  }, [checkoutCurrency, lastOrder]);
   const addressComplete = addressParts.every(Boolean) && (checkoutCurrency!=='EUR' || Boolean(houseNumber.trim()));
   const needsLivePrices = cart.some(row => row.preview);
   const hasInactiveItems = cart.some(row => !row.preview && row.product.is_active === false);
+
+  useEffect(() => {
+    setDeliveryFormValid(Boolean(checkoutFormRef.current?.checkValidity()));
+  },[addressFieldsValue,phone,courier,houseNumber,checkoutCurrency,user.first_name,user.last_name]);
+
+  // Load converted product prices immediately, then request delivery pricing as
+  // soon as both the Kosovo municipality and courier are known.
+  useEffect(() => {
+    if (checkoutCurrency !== 'EUR' || !cart.length || needsLivePrices || hasInactiveItems || typeof api?.eurQuote !== 'function') {
+      setEurReview(null);
+      setEurQuoteState({key:eurQuoteKey,status:'idle',message:''});
+      return;
+    }
+    const controller = new AbortController();
+    const key = eurQuoteKey;
+    setEurReview(null);
+    setEurQuoteState({key,status:'loading',message:''});
+    const items = cart.map(({product,quantity}) => ({product_id:product.product_id,unit_price:product.current_price,quantity}));
+    const options={signal:controller.signal,discount};
+    api.eurQuote(items,options).then(async priceQuote => {
+      if (controller.signal.aborted) return;
+      setEurReview({key,quote:priceQuote});
+      if (!addressFieldsValue.city || !courier) {
+        setEurQuoteState({key,status:'needs_delivery',message:''});
+        return;
+      }
+      setEurQuoteState({key,status:'loading_delivery',message:''});
+      try {
+        const quote=await api.eurQuote(items,{...options,municipality:addressFieldsValue.city,courier});
+        if (controller.signal.aborted) return;
+        setEurReview({key,quote});
+        setEurQuoteState({key,status:'ready',message:''});
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        const message = failure.status === 503
+          ? 'Delivery pricing for this courier is not configured. Contact the store before ordering.'
+          : failure.status === 409
+            ? 'Stock or prices changed. Refresh the quote before ordering.'
+            : 'Could not load delivery pricing. Check your connection and retry the quote.';
+        setEurQuoteState({key,status:'error',message});
+      }
+    }).catch(failure => {
+      if (controller.signal.aborted) return;
+      const message = failure.status === 409
+        ? 'One or more products are unavailable at the current price. Remove them or retry the quote.'
+        : failure.status === 503
+          ? 'GBP/EUR reference pricing is unavailable. Retry the currency quote later.'
+          : 'Could not load converted prices. Check your connection and retry the quote.';
+      setEurQuoteState({key,status:'error',message});
+    });
+    return () => controller.abort();
+  }, [api,bagKey,cart,checkoutCurrency,eurQuoteAttempt,eurQuoteKey,hasInactiveItems,needsLivePrices,
+      addressFieldsValue.city,courier,discount]);
 
   useEffect(() => {
     if (!needsLivePrices) return;
@@ -326,28 +450,41 @@ function CustomerCheckout({ inline }) {
 
   function useLastDeliveryAddress() {
     const { address, city, postal_code, country, phone: savedPhone } = lastOrder;
+    const selectedCity=checkoutCurrency==='EUR' ? savedMunicipality(lastOrder) : city;
     const savedHouse = lastOrder.delivery_address_details?.house_number || '';
     const suffix = ', House '+savedHouse;
     const street = savedHouse && address.endsWith(suffix) && checkoutCurrency==='EUR' ? address.slice(0,-suffix.length) : address;
-    setAddressFieldsValue({ address:street, city, postal_code, country: checkoutCurrency==='EUR' ? 'Kosovo' : country });
+    const phoneOnlyStreet = /^\+?[\d\s().-]{7,}$/.test(street.trim()) ||
+      street.replace(/\D/g, '') === String(savedPhone || '').replace(/\D/g, '');
+    setAddressFieldsValue({ address:phoneOnlyStreet ? '' : street, city:selectedCity, postal_code,
+      country: checkoutCurrency==='EUR' ? 'Kosovo' : country });
     setHouseNumber(savedHouse);
     setPhone(savedPhone);
     setLocation('');
     setLocationMessage('');
     setAddressConfirmed(false);
+    setError(phoneOnlyStreet ? 'Your saved street address looks like a phone number. Enter your street address again.'
+      : checkoutCurrency==='EUR' && !selectedCity ? 'The saved address has no Kosovo municipality. Select one to continue.' : '');
   }
 
   useEffect(() => {
-    if (!pending) return;
+    if (!pending) {
+      setPendingRecovery('idle');
+      return;
+    }
     const controller = new AbortController();
+    setPendingRecovery('checking');
     setCart(current => current.length ? current : pending.cart);
     api.orderByRequest(pending.id, { signal: controller.signal }).then(order => {
       if (controller.signal.aborted) return;
       forgetCheckout(user.user_id);
       setPending(null);
-      setReceipt(order);
+      setReceipt({ ...order, discount: pending.discount || order.items?.find(item => item.discount)?.discount || null });
       setCart([]);
-    }).catch(() => {});
+    }).catch(failure => {
+      if (controller.signal.aborted) return;
+      setPendingRecovery(failure.status === 404 ? 'not_found' : 'unavailable');
+    });
     return () => controller.abort();
   }, [api, pending, setCart, user.user_id]);
 
@@ -377,8 +514,10 @@ function CustomerCheckout({ inline }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (inFlight.current || locating || needsLivePrices || hasInactiveItems || !cart.length) return;
-    if (!addressComplete || !addressConfirmed) {
+    if (inFlight.current || locating || (!pending && (needsLivePrices || hasInactiveItems)) || !cart.length) return;
+    // A pending retry already passed address confirmation on its first submit.
+    // The request fingerprint below still requires the exact same details.
+    if (!addressComplete || (!addressConfirmed && !pending)) {
       setError('Complete and confirm the delivery address to place your order.');
       return;
     }
@@ -389,6 +528,14 @@ function CustomerCheckout({ inline }) {
     const fields = new FormData(event.currentTarget);
     const { first_name, last_name, courier, ...details } =
       Object.fromEntries(Array.from(fields, ([key, value]) => [key, value.trim()]));
+    if (/^\+?[\d\s().-]{7,}$/.test(details.address)) {
+      setAddressFieldsValue(current => ({ ...current, address: '' }));
+      setAddressConfirmed(false);
+      setError(t("The street address is a phone number. Enter your street and house number here, and keep your phone in Phone number.", "Adresa e rrugës është numër telefoni. Shkruaj rrugën dhe numrin e shtëpisë këtu; numrin e telefonit vendose te fusha Telefoni."));
+      streetAddressRef.current?.focus();
+      return;
+    }
+    details.payment_method = paymentMethod;
     let items = cart.map(({ product, quantity }) => ({
       product_id: product.product_id, unit_price: product.current_price, quantity,
     }));
@@ -400,34 +547,58 @@ function CustomerCheckout({ inline }) {
     setError('');
     let attempt;
     let submitted = false;
+    let retryingPending = false;
     try {
       if (checkoutCurrency==='EUR') {
-        if (eurReview?.key!==bagKey) {
-          const quote=await api.eurQuote(items);
-          setEurReview({key:bagKey,quote});
+        if (eurReview?.key!==eurQuoteKey || !eurReview.quote.quote_complete) {
+          setEurQuoteAttempt(value=>value+1);
+          setError('Wait for a complete EUR delivery quote before placing the order.');
           return;
         }
         payload.items=eurReview.quote.items.map(({product_id,quantity,unit_price})=>({product_id,quantity,unit_price}));
         payload.currency='EUR';
         payload.address_details={municipality:details.city,house_number:houseNumber.trim()};
         payload.expected_delivery_fee=eurReview.quote.delivery_fee;
+        payload.exchange_rate=eurReview.quote.exchange_rate;
+        payload.exchange_rate_date=eurReview.quote.exchange_rate_date;
       }
       if (discount) payload.discount = discount;
       const fingerprint = await checkoutFingerprint(payload);
       const existing = pendingCheckout(user.user_id);
+      retryingPending = Boolean(existing);
       if (existing && existing.fingerprint !== fingerprint) {
-        setError('A previous submission is still pending. Check order history, or retry with the same bag and delivery details.');
-        return;
+        // Reuse the original request id with corrected details. The backend
+        // idempotency check returns the existing order or rejects a conflicting
+        // payload, so a changed address cannot create a duplicate order.
+        attempt = { ...existing, fingerprint, cart, discount, currency:checkoutCurrency };
+      } else {
+        attempt = existing || { fingerprint, id: crypto.randomUUID(), cart, discount, currency:checkoutCurrency };
       }
-      attempt = existing || { fingerprint, id: crypto.randomUUID(), cart, discount, currency:checkoutCurrency };
       rememberCheckout(user.user_id, attempt);
       submitted = true;
       const result = await api.placeOrder({ ...payload, request_id: attempt.id });
       forgetCheckout(user.user_id);
       setPending(null);
-      setReceipt({ ...result, recipient: `${first_name} ${last_name}`, addressLabel, mapUrl });
+      setReceipt({ ...result, recipient: `${first_name} ${last_name}`, addressLabel, mapUrl, discount });
       setCart([]);
     } catch (failure) {
+      if (submitted && retryingPending && failure.status === 409) {
+        try {
+          const order = await api.orderByRequest(attempt.id);
+          forgetCheckout(user.user_id);
+          setPending(null);
+          setReceipt({ ...order, recipient: `${first_name} ${last_name}`, addressLabel, mapUrl, discount });
+          setCart([]);
+          return;
+        } catch (recoveryFailure) {
+          if (recoveryFailure.status !== 404) {
+            setPending(attempt);
+            setPendingRecovery('unavailable');
+            setError('Order status could not be checked. Check order history before retrying.');
+            return;
+          }
+        }
+      }
       if (submitted && [400, 409, 422].includes(failure.status)) {
         forgetCheckout(user.user_id);
         setPending(null);
@@ -460,11 +631,12 @@ function CustomerCheckout({ inline }) {
     }
   }
 
-  if (receipt) return <section className={inline ? 'inline-checkout' : 'store-section'}>
+  if (receipt) return <section className={inline ? 'inline-checkout store-section checkout-page' : 'store-section checkout-page'}>
     {inline ? <h2>Order placed</h2> : <PageHeading title={receipt.mapUrl ? "Order placed" : "Order confirmed"}/>}
     <section className="panel" role="status">
-      <p>Order #{receipt.order_id}{receipt.customer_id && ` · Customer #${receipt.customer_id}`}</p>
+      <p>{receipt.order_reference && <strong>{receipt.order_reference} · </strong>}Order #{receipt.order_id}{receipt.customer_id && ` · Customer #${receipt.customer_id}`}</p>
       <p>Your order was saved. Open the order to see its current status.</p>
+      {receipt.discount && <p className="success-box">{t("Coupon applied", "Kuponi u aplikua")}: <strong>{receipt.discount.code}</strong> ({receipt.discount.percent}% off)</p>}
       <p><strong>{money(receipt.total,receipt.currency)} due on delivery</strong> · {receipt.payment_method === 'cash' ? 'Cash' : 'Card'}</p>
       {receipt.recipient && <p>{receipt.recipient}<br/>{receipt.addressLabel}</p>}
       {receipt.mapUrl && receipt.mapUrl.length <= 2048 && <a className="text-link" href={receipt.mapUrl} target="_blank" rel="noreferrer">
@@ -486,90 +658,124 @@ function CustomerCheckout({ inline }) {
     </>}
   </>;
 
-  return <section className={inline ? 'inline-checkout' : 'store-section'}>
-    {inline ? <h2>{t("Checkout", "Vazhdo me porosinë")}</h2> : <PageHeading title={t("Checkout", "Vazhdo me porosinë")} description={`Customer #${user.user_id}`}/>}
-    {pending && <p className="notice" role="status">An order submission is pending. <Link to="/store/order-history">Check order history</Link> or retry with the same details. <button type="button" onClick={() => setCart(pending.cart)}>Restore submitted bag</button></p>}
-    {!cart.length && !changes.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty>
-      : <div className={inline ? undefined : 'checkout-grid'}>
-        <section className="panel">
-          {inline && priceCheck}
-          <label>Checkout currency<select value={checkoutCurrency} disabled={busy || Boolean(pending)}
-            onChange={event=>{const currency=event.target.value;setCheckoutCurrency(currency);setEurReview(null);setDiscount(null);
-              setAddressConfirmed(false); if(currency==='EUR')setAddressFieldsValue(current=>({...current,country:'Kosovo'}));}}>
-            <option value="GBP">GBP</option><option value="EUR">EUR · Kosovo</option>
-          </select></label>
-          {checkoutCurrency==='EUR' && eurReview?.key===bagKey && <section className="notice" aria-label="EUR quote">
-            {eurReview.quote.items.map(item=><p key={item.product_id}>{productName(cart.find(row=>row.product.product_id===item.product_id).product)}: {item.quantity} × {money(item.unit_price,'EUR')}
-              {Number(item.regular_eur)>Number(item.unit_price) && <> · regular {money(item.regular_eur,'EUR')}</>}</p>)}
-            <p>Delivery {money(eurReview.quote.delivery_fee,'EUR')}</p>
-            <strong>{discount ? 'Before coupon' : 'Total'} {money(eurReview.quote.total,'EUR')}</strong>
-          </section>}
-          {import.meta.env?.DEV && !needsLivePrices && (checkoutCurrency==='GBP' || eurReview?.key===bagKey) &&
-            <fieldset disabled={busy || Boolean(pending)}>
-              <CouponInput discount={discount} onChange={setDiscount} cart={cart}
-                quote={checkoutCurrency==='EUR' ? eurReview.quote : null}/>
-            </fieldset>}
-          <form onSubmit={submit} onChange={() => { if (error) setError(''); }}>
-            <fieldset disabled={busy}>
-              <legend>{t("Delivery details", "Të dhënat e dorëzimit")}</legend>
-              {lastOrder && <button type="button" className="button secondary" onClick={useLastDeliveryAddress}>
-                Use address from my last order
-              </button>}
-              <div className="form-grid">
-                <label>{t("First name", "Emri")}<input name="first_name" autoComplete="shipping given-name" defaultValue={user.first_name} maxLength={100} required/></label>
-                <label>{t("Last name", "Mbiemri")}<input name="last_name" autoComplete="shipping family-name" defaultValue={user.last_name} maxLength={100} required/></label>
+  const cartSubtotalPence = cartTotal(cart);
+  const discountPercent = Number(discount?.percent || 0);
+  const discountPence = discountPercent > 0 ? cart.reduce((total, row) => {
+    const discountedUnit = Math.max(1, Math.round(pence(row.product.current_price) * (100 - discountPercent) / 100));
+    return total + (pence(row.product.current_price) - discountedUnit) * row.quantity;
+  }, 0) : 0;
+  const eurPricesReady = checkoutCurrency === 'EUR' && eurReview?.key === eurQuoteKey;
+  const eurQuoteReady = eurPricesReady && eurReview.quote.quote_complete === true;
+  const eurSubtotalPence = eurPricesReady ? pence(eurReview.quote.subtotal) : null;
+  const eurDiscountPence = eurPricesReady ? pence(eurReview.quote.discount || '0') : 0;
+  const eurDeliveryPence = eurQuoteReady ? pence(eurReview.quote.delivery_fee) : null;
+  const currencySubtotal = checkoutCurrency === 'EUR' ? eurSubtotalPence : cartSubtotalPence;
+  const currencyDiscount = checkoutCurrency === 'EUR' ? eurDiscountPence : discountPence;
+  const currencyDelivery = checkoutCurrency === 'GBP' ? 0 : eurDeliveryPence;
+  const currencyTotal = checkoutCurrency === 'GBP'
+    ? Math.max(0, cartSubtotalPence - discountPence)
+    : eurQuoteReady ? pence(eurReview.quote.total) : null;
+  const formId = inline ? 'store-checkout-form-inline' : 'store-checkout-form';
+
+  return <section className={inline ? 'inline-checkout store-section checkout-page' : 'store-section checkout-page'}>
+    <PageHeading title={t("Your shopping bag & checkout", "Shporta dhe pagesa")} description={inline ? t("Review your items and delivery details", "Kontrollo produktet dhe të dhënat e dorëzimit") : `Customer #${user.user_id}`}/>
+    {navigationState?.addedProduct && <p className="success-box" role="status">{navigationState.addedProduct} added to your bag.</p>}
+    {pending && <p className="notice" role="status">{pendingRecovery === 'not_found'
+      ? 'No saved order was found for this reference yet. Complete and confirm your delivery details, then retry using the same reference.'
+      : pendingRecovery === 'unavailable'
+        ? 'Order status could not be checked right now. Check order history before retrying with the same details.'
+        : 'An order submission is pending. Check order history or retry with the same details.'} <Link to="/store/order-history">Check order history</Link> <button type="button" onClick={() => setCart(pending.cart)}>Restore submitted bag</button></p>}
+    {!cart.length && !changes.length ? <Empty title="Your bag is empty"><Link to="/store/catalog">Browse the collection</Link></Empty> : <div className="checkout-layout">
+      <div className="checkout-main">
+        {(hasInactiveItems || needsLivePrices || catalogError) && <section className="panel checkout-status">{priceCheck}</section>}
+        <section className="panel shopping-bag-items checkout-bag-items">
+          <div className="checkout-section-heading"><h2>{t("Your items", "Produktet e tua")}</h2><Link className="text-link" to="/store/catalog">{t("Continue shopping", "Vazhdo blerjet")}</Link></div>
+          {cart.map(({ product, quantity }) => <div className="cart-row" key={product.product_id}>
+            <ProductArt product={product} index={product.product_id}/>
+            <div className="cart-product-info"><Link to={`/store/products/${product.product_id}`}>{productName(product)}</Link>
+              {checkoutCurrency==='EUR' ? (()=>{const item=eurPricesReady&&eurReview.quote.items.find(row=>row.product_id===product.product_id);return <small>{item ? `${money(item.unit_price,'EUR')} each` : eurQuoteState.status==='error' ? 'EUR price unavailable' : 'Loading EUR price…'}</small>;})() : <small>{money(product.current_price)} each</small>}
+              <div className="quantity-control" aria-label={`Quantity for ${productName(product)}`}>
+                <button type="button" aria-label={`Decrease ${productName(product)}`} disabled={quantity === 1 || busy} onClick={() => setCart(rows => rows.map(row => row.product.product_id === product.product_id ? {...row, quantity: row.quantity - 1} : row))}><Minus size={14}/></button>
+                <span aria-live="polite">{quantity}</span>
+                <button type="button" aria-label={`Increase ${productName(product)}`} disabled={quantity >= orderQuantityLimit(product) || busy} onClick={() => setCart(rows => rows.map(row => row.product.product_id === product.product_id ? {...row, quantity: row.quantity + 1} : row))}><Plus size={14}/></button>
               </div>
-              <label>{t("Phone number", "Numri i telefonit")}<input name="phone" type="tel" autoComplete="shipping tel" value={phone} onChange={event => setPhone(event.target.value)} minLength={6} maxLength={31} pattern="\+?[0-9][0-9 .\(\)\-]{5,29}" required/></label>
-              <label>{t("Street address", "Adresa")}<input name="address" autoComplete="shipping address-line1" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
-              <div className="form-grid">
-                 {checkoutCurrency==='EUR' ? <label>{t("Municipality", "Komuna")}<select name="city" value={addressFieldsValue.city} required onChange={updateAddress}>
-                  <option value="">{t("Choose a municipality", "Zgjidh komunën")}</option>{municipalities.map(name=><option key={name}>{name}</option>)}
-                </select></label> : <label>{t("City", "Qyteti")}<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>}
-                <label>{t("Postal code", "Kodi postar")}<input name="postal_code" autoComplete="shipping postal-code" value={addressFieldsValue.postal_code} maxLength={200} required onChange={updateAddress}/></label>
+            </div>
+            <strong className="cart-line-total">{checkoutCurrency==='EUR' ? (()=>{const item=eurPricesReady&&eurReview.quote.items.find(row=>row.product_id===product.product_id);return item ? money(pence(item.unit_price)*quantity/100,'EUR') : eurQuoteState.status==='error' ? 'Price unavailable' : 'Loading price...';})() : money(pence(product.current_price)*quantity/100)}</strong>
+            <button type="button" className="cart-remove" aria-label={`Remove ${productName(product)}`} disabled={busy} onClick={() => setCart(rows => rows.filter(row => row.product.product_id !== product.product_id))}><Trash2 size={18}/></button>
+          </div>)}
+        </section>
+        <section className="panel delivery-panel">
+          <h2>{t("Delivery details", "Të dhënat e dorëzimit")}</h2>
+          {lastOrder && <button type="button" className="button secondary" onClick={useLastDeliveryAddress}>{t("Use address from my last order", "Përdor adresën nga porosia e fundit")}</button>}
+          <form ref={checkoutFormRef} id={formId} onSubmit={submit} onChange={event=>{if (error) setError('');setDeliveryFormValid(event.currentTarget.checkValidity());}} onInvalidCapture={event => { if (event.target?.name) event.target.setAttribute('aria-invalid', 'true'); }}>
+            <fieldset disabled={busy} className="checkout-fields">
+              <legend className="sr-only">{t("Delivery details", "Të dhënat e dorëzimit")}</legend>
+              <div className="checkout-field-grid">
+                <label>{t("First name", "Emri")}<input name="first_name" autoComplete="shipping given-name" defaultValue={user.first_name} maxLength={100} required aria-required="true"/></label>
+                <label>{t("Last name", "Mbiemri")}<input name="last_name" autoComplete="shipping family-name" defaultValue={user.last_name} maxLength={100} required aria-required="true"/></label>
+                <label>{t("Phone number", "Numri i telefonit")}<input name="phone" type="tel" autoComplete="shipping tel" value={phone} onChange={event => setPhone(event.target.value)} minLength={6} maxLength={31} pattern={checkoutCurrency==='EUR' ? '\\+383[ .()\\-]?[0-9]{2}[ .()\\-]?[0-9]{3}[ .()\\-]?[0-9]{3}' : '\\+?[0-9][0-9 .()\\-]{5,29}'} required aria-required="true"/></label>
+                <label>{t("Country", "Shteti")}<input name="country" readOnly={checkoutCurrency==='EUR'} autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
+                <label className="field-span-all">{t("Street address", "Adresa")}<input ref={streetAddressRef} name="address" autoComplete="off" spellCheck="false" value={addressFieldsValue.address} maxLength={200} required onChange={updateAddress}/></label>
+                {checkoutCurrency==='EUR' ? <label>{t("Municipality", "Komuna")}<select name="city" value={addressFieldsValue.city} required onChange={updateAddress}><option value="">{t("Choose a municipality", "Zgjidh komunën")}</option>{municipalities.map(name=><option key={name}>{name}</option>)}</select></label> : <label>{t("City", "Qyteti")}<input name="city" autoComplete="shipping address-level2" value={addressFieldsValue.city} maxLength={200} required onChange={updateAddress}/></label>}
+                <label>{t("Postal code", "Kodi postar")}<input name="postal_code" autoComplete="shipping postal-code" value={addressFieldsValue.postal_code} maxLength={200} pattern={checkoutCurrency==='EUR' ? '[1-7][0-9]{4}' : undefined} required onChange={updateAddress}/></label>
+                {checkoutCurrency==='EUR' && <label>{t("House number", "Numri i shtëpisë")}<input value={houseNumber} maxLength={40} required onChange={event=>{setHouseNumber(event.target.value);setAddressConfirmed(false);}}/></label>}
+                <label>{hasCarriers ? t("Delivery courier preference", "Preferenca e korrierit") : t("Delivery courier (test)", "Korrieri (test)")}<select name="courier" value={courier} onChange={event => setCourier(event.target.value)} required><option value="" disabled>{t("Choose a courier", "Zgjidh kompaninë")}</option>{Object.entries(hasCarriers ? {...couriers, ...carriers} : couriers).filter(([value])=>checkoutCurrency!=='EUR'||['lumi','mali'].includes(value)).map(([value, label]) => <option key={value} value={value}>{hasCarriers && couriers[value] ? label + ' (test)' : label}</option>)}</select></label>
               </div>
-              <label>{t("Country", "Shteti")}<input name="country" readOnly={checkoutCurrency==='EUR'} autoComplete="shipping country-name" value={addressFieldsValue.country} maxLength={200} required onChange={updateAddress}/></label>
-              {checkoutCurrency==='EUR' && <label>{t("House number", "Numri i shtëpisë")}<input value={houseNumber} maxLength={40} required onChange={event=>{setHouseNumber(event.target.value);setAddressConfirmed(false);}}/></label>}
               <div className="notice checkout-address">
-                <button type="button" className="button secondary" disabled={locating} onClick={useCurrentLocation}>Use my current location</button>
+                <button type="button" className="button secondary" disabled={locating} onClick={useCurrentLocation}>{locating ? t("Finding location…", "Po kërkohet vendndodhja…") : t("Use my current location", "Përdor vendndodhjen time")}</button>
                 {locationMessage && <p role="status">{locationMessage}</p>}
-                {location && <button type="button" className="text-link" onClick={() => {
-                  setLocation('');
-                  setLocationMessage('');
-                  setAddressConfirmed(false);
-                }}>Remove location pin</button>}
+                {location && <button type="button" className="text-link" onClick={() => {setLocation('');setLocationMessage('');setAddressConfirmed(false);}}>{t("Remove location pin", "Hiq shenjën e vendndodhjes")}</button>}
                 {addressComplete && <p>{addressLabel}</p>}
-                {(location || addressLabel) && mapUrl.length <= 2048 && <a className="text-link" href={mapUrl} target="_blank" rel="noreferrer">
-                  <MapPin size={16}/> {location ? 'View selected location in Google Maps' : 'Check address in Google Maps'}
-                </a>}
-                {addressComplete && <label className="checkout-address-confirm">
-                  <input type="checkbox" checked={addressConfirmed} onChange={event => setAddressConfirmed(event.target.checked)}/>
-                  Use this delivery address
-                </label>}
+                {(location || addressLabel) && mapUrl.length <= 2048 && <a className="text-link" href={mapUrl} target="_blank" rel="noreferrer"><MapPin size={16}/> {location ? t("View selected location in Google Maps", "Shiko vendndodhjen në Google Maps") : t("Check address in Google Maps", "Kontrollo adresën në Google Maps")}</a>}
+                {addressComplete && <label className="checkout-address-confirm"><input type="checkbox" checked={addressConfirmed} onChange={event => setAddressConfirmed(event.target.checked)}/>{t("Use this delivery address", "Përdor këtë adresë dorëzimi")}</label>}
+                {addressComplete && !addressConfirmed && <p className="field-hint">{t("Confirm the address to continue.", "Konfirmo adresën për të vazhduar.")}</p>}
               </div>
-              <label>{hasCarriers ? 'Delivery courier preference' : 'Delivery courier (test)'}<select name="courier" value={courier} onChange={event => setCourier(event.target.value)} required>
-                <option value="" disabled>{t("Choose a courier", "Zgjidh kompaninë")}</option>
-                {Object.entries(hasCarriers ? {...couriers, ...carriers} : couriers).map(([value, label]) => <option key={value} value={value}>{hasCarriers && couriers[value] ? label + ' (test)' : label}</option>)}
-              </select></label>
-              {courier && courierEstimates[courier] && <p role="status">Estimated delivery (demo): {courierEstimates[courier]} business days.</p>}
-              <label>{t("Payment on delivery", "Pagesa në dorëzim")}<select name="payment_method" defaultValue="cash">
-                <option value="cash">{t("Cash on delivery", "Me para në dorë")}</option>
-                <option value="card">{t("Card on delivery", "Me kartë")}</option>
-              </select></label>
-              <button className="button primary full" disabled={locating || needsLivePrices || hasInactiveItems || !addressConfirmed || !cart.length}>{busy ? 'Working...' : checkoutCurrency==='EUR' && eurReview?.key!==bagKey ? 'Review EUR total' : t("Place order", "Konfirmo porosinë")}</button>
             </fieldset>
           </form>
-          {error && <p className="field-error" role="alert">{error}</p>}
-          {!!changes.length && <ul aria-label="Changes in your bag">
-            {changes.map((change, index) => <li key={index}>{change.title} {change.removed
-              ? 'was removed because it is unavailable.' : `changed from ${money(change.before)} to ${money(change.after)}.`}</li>)}
-          </ul>}
-          {!cart.length && <Link to="/store/catalog">Browse the collection</Link>}
+          {error && <p className="field-error checkout-feedback" role="alert">{error}</p>}
+          {!!changes.length && <ul aria-label="Changes in your bag">{changes.map((change, index) => <li key={index}>{change.title} {change.removed ? 'was removed because it is unavailable.' : `changed from ${money(change.before)} to ${money(change.after)}.`}</li>)}</ul>}
         </section>
-        {inline || checkoutCurrency==='EUR' ? priceCheck : <OrderSummary cart={cart}>{priceCheck}</OrderSummary>}
-      </div>}
+      </div>
+      <aside className="panel order-summary checkout-summary" aria-label={t("Order summary", "Përmbledhja e porosisë")}>
+        <h2>{t("Order summary", "Përmbledhja e porosisë")}</h2>
+        <label className="currency-field">{t("Currency", "Monedha")}<select value={checkoutCurrency} disabled={busy || Boolean(pending)} onChange={event=>{const currency=event.target.value;if(onCurrencyChange)onCurrencyChange(currency);else setLocalCheckoutCurrency(currency);setEurReview(null);setDiscount(null);setAddressConfirmed(false);if(currency==='EUR')setAddressFieldsValue(current=>({...current,country:'Kosovo'}));}}><option value="GBP">GBP · British pound</option><option value="EUR">EUR · Kosovo</option></select></label>
+        {checkoutCurrency==='EUR' && eurPricesReady && <div className="notice eur-quote-breakdown" aria-label="EUR quote">
+          <p className="eur-quote-rate">ECB reference: &#163;1 = {money(eurReview.quote.exchange_rate,'EUR')} ({eurReview.quote.exchange_rate_date})</p>
+          <div className="eur-quote-lines">{eurReview.quote.items.map(item=>{const row=cart.find(entry=>entry.product.product_id===item.product_id);return <div className="eur-quote-line" key={item.product_id}>
+            <span className="eur-quote-line-name">{row ? productName(row.product) : item.product_id}</span>
+            <strong className="eur-quote-line-value">{item.quantity} &times; {money(item.unit_price,'EUR')}</strong>
+            <small className="eur-quote-line-source">Converted from {money(item.original_unit_price,'GBP')} each</small>
+          </div>})}</div>
+        </div>}
+        {import.meta.env?.DEV && !needsLivePrices && (checkoutCurrency==='GBP' || eurQuoteReady) && <fieldset disabled={busy || Boolean(pending)} className="coupon-fieldset"><CouponInput discount={discount} onChange={setDiscount} cart={cart} quote={checkoutCurrency==='EUR' ? eurReview.quote : null}/></fieldset>}
+        <div className="summary-lines">
+          <div><span>{t("Items", "Artikuj")}</span><span>{cart.reduce((total, row) => total + row.quantity, 0)}</span></div>
+          <div><span>{t("Subtotal", "Subtotal")}</span><strong>{currencySubtotal == null ? "Loading..." : money(currencySubtotal / 100, checkoutCurrency)}</strong></div>
+          {(checkoutCurrency === 'GBP' ? currencyDiscount : eurDiscountPence) > 0 && <div className="summary-discount"><span>{t("Discount", "Discount")}</span><strong>−{money((checkoutCurrency === 'GBP' ? currencyDiscount : eurDiscountPence) / 100, checkoutCurrency)}</strong></div>}
+          <div><span>{t("Delivery", "Delivery")}</span><strong>{currencyDelivery == null ? (checkoutCurrency === "EUR" ? courier && addressFieldsValue.city ? "Quote unavailable" : "Select municipality and courier" : t("Included", "Included")) : currencyDelivery === 0 ? t("Included", "Included") : money(currencyDelivery / 100, checkoutCurrency)}</strong></div>
+          <div className="summary-total"><span>{t("Total", "Total")}</span><strong>{currencyTotal == null ? (checkoutCurrency === "EUR" ? eurPricesReady ? "Waiting for delivery quote" : "Loading EUR quote..." : money(0,checkoutCurrency)) : money(currencyTotal / 100, checkoutCurrency)}</strong></div>
+        </div>
+        {checkoutCurrency==='EUR' && eurQuoteState.key===eurQuoteKey && ['loading','loading_delivery'].includes(eurQuoteState.status) && <p className="summary-state" role="status">{eurQuoteState.status==='loading' ? "Loading converted prices..." : "Loading delivery quote..."}</p>}
+        {checkoutCurrency==='EUR' && eurQuoteState.key===eurQuoteKey && eurQuoteState.status==='error' && <p className="field-error summary-state" role="alert">{eurQuoteState.message} <button type="button" className="text-link" onClick={()=>setEurQuoteAttempt(value=>value+1)}>Retry quote</button></p>}
+        <fieldset className="payment-methods" aria-label={t("Payment on delivery", "Pagesa në dorëzim")} disabled={busy}><legend>{t("Payment on delivery", "Pagesa në dorëzim")}</legend>
+          <label className={`payment-card ${paymentMethod==='cash' ? 'selected' : ''}`}><input type="radio" name="payment_method" value="cash" form={formId} checked={paymentMethod==='cash'} onChange={() => setPaymentMethod('cash')}/><span><strong>{t("Cash on delivery", "Me para në dorë")}</strong><small>{t("Pay when your order arrives", "Paguaj kur të vijë porosia")}</small></span></label>
+          <label className={`payment-card ${paymentMethod==='card' ? 'selected' : ''}`}><input type="radio" name="payment_method" value="card" form={formId} checked={paymentMethod==='card'} onChange={() => setPaymentMethod('card')}/><span><strong>{t("Card on delivery", "Me kartë")}</strong><small>{t("Pay by card when delivered", "Paguaj me kartë në dorëzim")}</small></span></label>
+        </fieldset>
+        <button className="button primary full place-order-button" type="submit" form={formId} disabled={locating || (!pending && (needsLivePrices || hasInactiveItems)) || (!pending && checkoutCurrency==='EUR' && !eurQuoteReady) || (!pending && (!addressConfirmed || !deliveryFormValid)) || (pending && !addressComplete) || !cart.length || busy}>{busy ? t("Processing order...", "Porosia po perpunohet...") : pending ? "Retry same order" : `Place order${currencyTotal == null ? "" : ` \u00b7 ${money(currencyTotal / 100,checkoutCurrency)}`}`} <ArrowRight size={17}/></button>
+        {!pending && (!addressConfirmed || !deliveryFormValid) && <p className="field-hint" role="status">Complete valid delivery details and confirm the address to enable checkout.</p>}
+        {!pending && checkoutCurrency==='EUR' && (!addressFieldsValue.city || !courier) && <p className="field-hint" role="status">Choose a Kosovo municipality and Posta Mali or Posta Lumi to get the delivery quote.</p>}
+        {pending && <p className="summary-state" role="status">{pendingRecovery === 'checking'
+          ? t("Checking whether your order was saved…", "Po kontrollohet nëse porosia u ruajt…")
+          : pendingRecovery === 'not_found'
+            ? t("No order was found for this reference. Retry with the same delivery details to safely submit it.", "Nuk u gjet porosi për këtë referencë. Provo sërish me të njëjtat të dhëna të dorëzimit.")
+            : pendingRecovery === 'unavailable'
+              ? t("Order status could not be checked. Retry with the same delivery details or check order history.", "Statusi i porosisë nuk mundi të kontrollohej. Provo me të njëjtat të dhëna ose kontrollo historikun.")
+              : t("Order confirmation is pending. Review your order history or retry with the same details.", "Konfirmimi i porosisë është në pritje. Kontrollo historikun ose provo sërish me të njëjtat të dhëna.")}</p>}
+        <p className="summary-security"><ShieldCheck size={15}/>{t("Secure checkout · prices and stock checked live", "Pagesë e sigurt · çmimet dhe stoku kontrollohen drejtpërdrejt")}</p>
+      </aside>
+    </div>}
   </section>;
 }
-
 function CheckoutPreview() {
   const t = useTranslation();
   const { cart } = useApp();
@@ -721,7 +927,7 @@ function LegacyOrders({ staff }) {
     <ResourceState state={state}>
       {state.data?.items.length ? <section className="panel">
         {state.data.items.map(order => <div className="rank-row order-history-row" key={order.order_id}>
-          <div><strong>Order #{order.order_id}</strong><small>{orderDate(order.created_at)}</small></div>
+          <div><strong>{order.order_reference || `Order #${order.order_id}`}</strong><small>Order #{order.order_id} · {orderDate(order.created_at)}</small></div>
           <Badge>{statusLabel(order.status)}</Badge>
           <strong>{money(order.total,order.currency)}</strong>
           {staff ? <div>

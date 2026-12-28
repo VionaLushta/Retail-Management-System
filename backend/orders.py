@@ -1,5 +1,5 @@
 """Checkout for authenticated customer accounts."""
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
 from typing import Annotated, Literal
@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 from psycopg.errors import CheckViolation
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field, model_validator
 
 from . import auth, neon_runtime, store_extras
 from .account_database import account_connection
@@ -86,8 +86,10 @@ class CheckoutRequest(BaseModel):
     location: DeliveryLocation | None = None
 
     address_details: KosovoAddressDetails | None = None
-    currency: Literal['EUR'] | None = None
+    currency: Literal['GBP','EUR'] = 'GBP'
     expected_delivery_fee: Decimal | None = Field(default=None,ge=0,max_digits=12,decimal_places=2)
+    exchange_rate: Decimal | None = Field(default=None,gt=0,max_digits=16,decimal_places=8)
+    exchange_rate_date: date | None = None
 
     @model_validator(mode='after')
     def unique_products(self):
@@ -103,6 +105,15 @@ class OrderReceipt(BaseModel):
     total: Decimal
     courier: Courier | None = None
     currency: Literal['GBP','EUR'] | None = None
+    original_currency: Literal['GBP'] = 'GBP'
+    exchange_rate: Decimal | None = None
+    exchange_rate_date: date | None = None
+    created_at: datetime
+
+    @computed_field
+    @property
+    def order_reference(self) -> str:
+        return f"ORD-{self.created_at.year}-{int(self.order_id):06d}"
 
 
 class OrderSummary(BaseModel):
@@ -112,6 +123,11 @@ class OrderSummary(BaseModel):
     status: OrderStatus
     created_at: datetime
     currency: Literal['GBP','EUR'] = 'GBP'
+
+    @computed_field
+    @property
+    def order_reference(self) -> str:
+        return f"ORD-{self.created_at.year}-{int(self.order_id):06d}"
 
     @model_validator(mode='before')
     @classmethod
@@ -129,6 +145,11 @@ class PurchasedItem(OrderItem):
     description: str | None = None
     regular_eur: Decimal | None = Field(default=None, exclude_if=lambda value: value is None)
     discount: store_extras.Discount | None = Field(default=None, exclude_if=lambda value: value is None)
+    original_unit_price: Decimal | None = Field(default=None, exclude_if=lambda value: value is None)
+    original_currency: Literal['GBP'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    selected_currency: Literal['GBP','EUR'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    exchange_rate: Decimal | None = Field(default=None, exclude_if=lambda value: value is None)
+    exchange_rate_date: date | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class OrderDetail(OrderSummary):
@@ -281,6 +302,9 @@ class RecoveredOrder(BaseModel):
     total: Decimal
     status: Literal['recorded'] = 'recorded'
     items: list[HistoricalOrderItem]
+    original_currency: Literal['GBP'] = 'GBP'
+    exchange_rate: Decimal | None = None
+    exchange_rate_date: date | None = None
 
 
 class QuoteRequest(BaseModel):
@@ -301,21 +325,32 @@ class QuoteItem(BaseModel):
 
 
 @router.get('/requests/{request_id}', response_model=RecoveredOrder)
-def order_by_request(request_id: UUID, db: DB, customer=CUSTOMER):
-    row = db.execute('SELECT ' + ORDER_COLUMNS + order_currency_columns(db) + ', items FROM public.customer_orders'
-                     ' WHERE user_id=%s AND request_id=%s', (customer['user_id'], request_id)).fetchone()
+def order_by_request(request_id: UUID, customer=CUSTOMER):
+    # Recovery needs the same narrow order columns granted to the checkout role.
+    # The general read-only API role intentionally has a smaller column allowlist.
+    with account_connection(read_only=True) as db:
+        row = db.execute('SELECT ' + ORDER_COLUMNS + order_currency_columns(db) + ', items FROM public.customer_orders'
+                         ' WHERE user_id=%s AND request_id=%s', (customer['user_id'], request_id)).fetchone()
     if row is None:
         raise HTTPException(404, 'Order not found.')
-    return {**row, 'order_id': str(row['order_id'])}
+    snapshots = row.get('items') or []
+    rate_item = next((item for item in snapshots if item.get('exchange_rate')), {})
+    return {**row, 'order_id': str(row['order_id']),
+            'original_currency': rate_item.get('original_currency', 'GBP'),
+            'exchange_rate': rate_item.get('exchange_rate'),
+            'exchange_rate_date': rate_item.get('exchange_rate_date')}
 
 
 def available_products(db, items, *, include_stock=False):
     stock = f', {STOCK_VALUE} AS stock_quantity' if include_stock else ''
     source = 'public.products'
-    if not include_stock and neon_runtime.required():
-        # Whole-row JSON requires every column. Project just the readable pricing fields.
+    if neon_runtime.required():
+        # Whole-row JSON requires SELECT on every underlying column. Project only
+        # the columns the checkout role can read, including stock when available.
         optional = ('catalog_metadata','promotion_kind','promotion_value',
                     'promotion_starts_at','promotion_ends_at','inventory_discontinued')
+        if include_stock:
+            optional += ('stock_quantity',)
         readable = {row['attname'] for row in db.execute("""
             SELECT attname FROM pg_attribute WHERE attrelid='public.products'::regclass
             AND attname=ANY(%s) AND NOT attisdropped
@@ -324,6 +359,8 @@ def available_products(db, items, *, include_stock=False):
         fields = ', '.join(('product_id','stock_code','description','unit_price','is_active',
                             *(name for name in optional if name in readable)))
         source = f"(SELECT {fields} FROM public.products) AS products"
+        if include_stock:
+            stock = ', stock_quantity' if 'stock_quantity' in readable else ''
     return db.execute(f'''SELECT product_id, stock_code, description, ({EFFECTIVE_PRICE}) AS unit_price{stock}
         FROM {source} WHERE product_id=ANY(%s) AND is_active AND unit_price>0 AND stock_code NOT IN ('D', 'POST')
         AND NOT coalesce((to_jsonb(products)->>'inventory_discontinued')::boolean,false)''',
@@ -342,7 +379,7 @@ def order_quote(payload: QuoteRequest, db: DB, customer=CUSTOMER):
 
 
 def find_order(db, user_id, request_id):
-    return db.execute('''SELECT order_id, request_hash, payment_method, total
+    return db.execute('''SELECT order_id, created_at, request_hash, payment_method, total, items, currency
         FROM public.customer_orders WHERE user_id=%s AND request_id=%s''',
         (user_id, request_id)).fetchone()
 
@@ -351,6 +388,7 @@ def save_order(db, user_id, payload):
     request_hash = sha256(payload.model_dump_json(exclude={'request_id'}, exclude_none=True).encode()).hexdigest()
     order = find_order(db, user_id, payload.request_id)
     new_items = None
+    rate, rate_date = Decimal('1.00000000'), None
     if not order:
         address, phone = payload.address, payload.phone
         if payload.address_details is not None and payload.currency != 'EUR':
@@ -358,12 +396,19 @@ def save_order(db, user_id, payload):
         if payload.currency=='EUR':
             from .eur_checkout import quote, normalize_delivery
             address_details, address, phone = normalize_delivery(payload)
-            products, fee = quote(db,payload.items,lock=True)
+            if not payload.delivery:
+                raise HTTPException(422,'Choose a courier before requesting EUR delivery pricing.')
+            products, fee, rate, rate_date = quote(
+                db,payload.items,municipality_name=address_details['municipality'],
+                courier=payload.delivery.courier,lock=True)
             if payload.expected_delivery_fee != fee:
                 raise HTTPException(409,'EUR delivery fee changed.')
+            if payload.exchange_rate != rate or payload.exchange_rate_date != rate_date:
+                raise HTTPException(409,'GBP/EUR reference rate changed. Review the latest total.')
         else:
             products = available_products(db, payload.items)
             fee = Decimal('0.00')
+            rate, rate_date = Decimal('1.00000000'), None
         by_id = {product['product_id']: product for product in products}
         items = []
         total = fee
@@ -372,12 +417,16 @@ def save_order(db, user_id, payload):
             product = by_id.get(item.product_id)
             if not product or product['unit_price'] != item.unit_price:
                 raise HTTPException(409, 'Product availability or price changed.')
+            original = product.get('original_unit_price', product['unit_price'])
             price = product['unit_price']
             if payload.discount:
                 price = store_extras.discounted_price(price, factor)
                 product = {**product, 'unit_price': price, 'discount': payload.discount.model_dump()}
+            product = {**product, 'original_unit_price': original,
+                       'original_currency': 'GBP', 'selected_currency': payload.currency,
+                       'exchange_rate': rate, 'exchange_rate_date': rate_date}
             total += price * item.quantity
-            items.append({key: str(value) if isinstance(value,Decimal) else value for key,value in product.items()}
+            items.append({key: str(value) if isinstance(value,(Decimal,date)) else value for key,value in product.items()}
                          | {'quantity':item.quantity})
         values = (user_id, payload.request_id, request_hash, address, payload.city,
                   payload.postal_code, payload.country, phone, payload.payment_method,
@@ -403,16 +452,24 @@ def save_order(db, user_id, payload):
              payment_method, items, total{extra_columns})
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s{extra_values})
             ON CONFLICT (user_id, request_id) DO NOTHING
-            RETURNING order_id, request_hash, payment_method, total''', values).fetchone()
+            RETURNING order_id, created_at, request_hash, payment_method, total''', values).fetchone()
         if order:
             new_items = items
         else:
             order = find_order(db, user_id, payload.request_id)
+    if order and payload.currency == 'EUR':
+        # The request hash was validated above; replay the exact rate already
+        # captured in that request rather than refreshing FX during recovery.
+        rate = payload.exchange_rate
+        rate_date = payload.exchange_rate_date
     if order['request_hash'] != request_hash:
         raise HTTPException(409, 'Checkout reference was already used.')
     receipt = OrderReceipt(order_id=str(order['order_id']), customer_id=str(user_id),
                            payment_method=order['payment_method'], total=order['total'], currency=payload.currency,
-                           courier=payload.delivery.courier if payload.delivery else None)
+                           courier=payload.delivery.courier if payload.delivery else None,
+                           exchange_rate=rate if payload.currency=='EUR' else None,
+                           exchange_rate_date=rate_date if payload.currency=='EUR' else None,
+                           created_at=order['created_at'])
     return receipt, new_items
 
 

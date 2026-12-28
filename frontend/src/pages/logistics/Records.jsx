@@ -21,8 +21,8 @@ export function Orders({ rows, busy, mutate, error }) {
   const close = () => setSelected(null);
   return <>
     <Table caption="Incoming orders" columns={['Order', 'Destination', 'Order status', 'Payment', 'Dispatch']} rows={rows} render={row =>
-      <tr key={row.order_id}><th scope="row">#{row.order_id}<small>{date(row.created_at)}</small></th>
-        <td>{row.municipality || row.city || '—'}<small>{row.country}</small></td><td><Badge status={row.status}/></td>
+      <tr key={row.order_id}><th scope="row">{row.order_reference || `Order #${row.order_id}`}<small>Internal ID #{row.order_id}</small><small>{date(row.created_at)}</small></th>
+        <td>{row.municipality || row.city || '—'}<small>{row.country}</small>{row.selected_courier && <small>Customer selected: {row.selected_courier}</small>}</td><td><Badge status={row.status}/></td>
         <td><strong>{amount(row)}</strong><small>{method(row)}</small></td><td>{row.status === 'pending' ?
           <RowAction onClick={() => setSelected(row)}>Confirm order</RowAction> : row.eligible_couriers?.length ?
             <RowAction onClick={() => setSelected(row)}>Assign courier</RowAction> :

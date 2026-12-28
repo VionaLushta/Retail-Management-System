@@ -8,3 +8,4 @@ argon2-cffi==25.1.0
 reportlab==4.5.1
 pillow==13.0.0
 charset-normalizer==3.5.3
+truststore==0.10.5

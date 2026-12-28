@@ -122,7 +122,10 @@ def tracking(order_id: ID,user=Depends(auth.require_roles(*TRACKING_READERS))):
             FROM public.customer_orders o LEFT JOIN public.logistics_shipments s USING(order_id)
             LEFT JOIN public.users a ON a.user_id=s.assigned_user_id
             WHERE o.order_id=%s AND (%s<>'customer' OR o.user_id=%s)
-              AND (%s<>'courier' OR s.assigned_user_id=%s)""",
+              AND (%s<>'courier' OR (s.assigned_user_id=%s AND EXISTS (
+                SELECT 1 FROM public.logistics_courier_staff cs JOIN public.users cu USING(user_id)
+                WHERE cs.user_id=s.assigned_user_id AND cs.courier_id=s.courier_id
+                  AND cu.role='courier' AND cu.is_active)))""",
             (list(ACTIVE),order_id,user['role'],user['user_id'],user['role'],user['user_id'])).fetchone()
     if row is None:
         raise HTTPException(404,'Order not found.')
@@ -138,7 +141,10 @@ def share_location(order_id: ID,payload: Location,user=courier):
         if not active or active['status']!='shipped':
             raise HTTPException(404,'Active delivery not found.')
         row=db.execute("""UPDATE public.logistics_shipments SET shared_location=%s,shared_at=now()
-            WHERE order_id=%s AND assigned_user_id=%s AND status=ANY(%s) RETURNING order_id""",
+            WHERE order_id=%s AND assigned_user_id=%s AND status=ANY(%s) AND EXISTS (
+              SELECT 1 FROM public.logistics_courier_staff cs JOIN public.users cu USING(user_id)
+              WHERE cs.user_id=logistics_shipments.assigned_user_id AND cs.courier_id=logistics_shipments.courier_id
+                AND cu.role='courier' AND cu.is_active) RETURNING order_id""",
             (Jsonb({'latitude':round(payload.latitude,3),'longitude':round(payload.longitude,3)}),
              order_id,user['user_id'],list(ACTIVE))).fetchone()
         if row is None:

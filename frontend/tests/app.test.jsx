@@ -1,4 +1,4 @@
-import test, { afterEach } from 'node:test';
+﻿import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -17,6 +17,14 @@ afterEach(() => { cleanup(); window.sessionStorage.clear(); });
 const forbiddenApi = () => ({ me:async()=>{throw new Error('Network forbidden in demo');} });
 function mount(path='/app/overview', demo=true, apiFactory=forbiddenApi) {
   const makeApi = options => ({ readiness: async () => ({status:'ready'}),
+    eurQuote: async (items, quoteOptions = {}) => {
+      const subtotal = items.reduce((sum, item) => sum + Number(item.unit_price) * item.quantity, 0);
+      const delivery_fee = quoteOptions.municipality ? '0.00' : null;
+      return { currency:'EUR', items:items.map(item => ({...item, original_unit_price:item.unit_price})),
+        exchange_rate:'1.00000000', exchange_rate_date:'2026-12-27', discount:'0.00',
+        subtotal:subtotal.toFixed(2), delivery_fee, total:delivery_fee == null ? null : subtotal.toFixed(2),
+        quote_complete:Boolean(delivery_fee != null) };
+    },
     profileActivity: async () => ({items:[],total:0,page:1,page_size:20}),
     profileNotes: async () => ({items:[],total:0,page:1,page_size:20}),
     productSales: async () => ({historical_source:{signed_units:0,invoices:0,recorded_gbp_value:'0.00'},live_orders_by_currency:[],explanation:'Recorded values only.'}),
@@ -220,6 +228,17 @@ test('API ignores raw server error messages and protects credentials from respon
   const api=createApi({fetcher:async()=>({ok:false,status:503,json:async()=>({error:'DO_NOT_DISPLAY'})})});
   await assert.rejects(api.me(),error=>error instanceof ApiError && !error.message.includes('DO_NOT_DISPLAY'));
 });
+test('API requests allow bounded time for slow development database reads',async()=>{
+  const delays=[];
+  const originalSetTimeout=globalThis.setTimeout, originalClearTimeout=globalThis.clearTimeout;
+  const api=createApi({fetcher:async()=>({ok:true,status:200,json:async()=>({})})});
+  try {
+    globalThis.setTimeout=(callback,delay)=>{delays.push(delay);return 1;};
+    globalThis.clearTimeout=()=>{};
+    await api.me();
+  } finally { globalThis.setTimeout=originalSetTimeout; globalThis.clearTimeout=originalClearTimeout; }
+  assert.deepEqual(delays,[30000]);
+});
 test('login uses exact cookie-session contract and listing encodes search',async()=>{
   const calls=[];
   const api=createApi({fetcher:async(...args)=>{calls.push(args);return {ok:true,status:200,json:async()=>({})};}});
@@ -227,6 +246,19 @@ test('login uses exact cookie-session contract and listing encodes search',async
   assert.equal(calls[0][0],'/api/auth/login');assert.equal(calls[0][1].method,'POST');
   assert.equal(calls[0][1].credentials,'same-origin');assert.equal(calls[0][1].redirect,'error');
   assert.equal(new URL(calls[1][0],'http://127.0.0.1').searchParams.get('search'),'a&b');
+});
+test('order submission allows a longer bounded database round trip',async()=>{
+  let request;
+  const delays=[];
+  const originalSetTimeout=globalThis.setTimeout, originalClearTimeout=globalThis.clearTimeout;
+  const api=createApi({fetcher:async(...args)=>{request=args;return {ok:true,status:201,json:async()=>({order_id:'88'})};}});
+  try {
+    globalThis.setTimeout=(callback,delay)=>{delays.push(delay);return 1;};
+    globalThis.clearTimeout=()=>{};
+    await api.placeOrder({request_id:'00000000-0000-4000-8000-000000000001'});
+  } finally { globalThis.setTimeout=originalSetTimeout; globalThis.clearTimeout=originalClearTimeout; }
+  assert.equal(request[0],'/api/my/orders');
+  assert.deepEqual(delays,[45000]);
 });
 test('360 profile API scopes entity ids, encodes activity filters and preserves note concurrency fields', async()=>{
   const calls=[];
@@ -334,7 +366,7 @@ test('customer lands in storefront without administrative sidebar',async()=>{
 test('demo cart quantities calculate correctly and checkout cannot submit',async()=>{
   await asRole('Customer');fireEvent.click(await screen.findByRole('link',{name:/85123A/}));
   fireEvent.click(await screen.findByRole('button',{name:'Add to preview bag'}));
-  fireEvent.click(screen.getByRole('link',{name:'View bag'}));
+  assert.ok(await screen.findByRole('heading',{name:'Your shopping bag'}));
   fireEvent.click(screen.getByRole('button',{name:'Increase WHITE HANGING HEART T-LIGHT HOLDER'}));
   assert.ok(screen.getAllByText('£5.10').length>=1);
   fireEvent.click(screen.getByRole('link',{name:'Review checkout'}));
@@ -373,8 +405,7 @@ test('catalog quick add enforces availability and the current stock limit', asyn
   const blocked=screen.getByRole('button',{name:'Add Synthetic inactive product to bag'});
   assert.equal(blocked.disabled,true);
   fireEvent.click(add);
-  fireEvent.click(add);
-  fireEvent.click(screen.getByRole('link',{name:'View bag'}));
+  assert.ok(await screen.findByRole('heading',{name:'Your shopping bag & checkout'}));
   const increase=await screen.findByRole('button',{name:'Increase Synthetic active product'});
   assert.equal(increase.disabled,true);
   assert.equal(screen.queryByRole('button',{name:'Remove Synthetic inactive product'}),null);
@@ -390,7 +421,7 @@ test('live bag survives reload, stays isolated by account and remembers removals
   });
   mount('/store/catalog', false, api);
   fireEvent.click(await screen.findByRole('button', {name:'Add Synthetic bag product to bag'}));
-  fireEvent.click(screen.getByRole('link', {name:'View bag'}));
+  assert.ok(await screen.findByRole('heading', {name:'Your shopping bag & checkout'}));
   fireEvent.click(await screen.findByRole('button', {name:'Increase Synthetic bag product'}));
   cleanup();
   mount('/store/cart', false, api);
@@ -398,7 +429,7 @@ test('live bag survives reload, stays isolated by account and remembers removals
   cleanup();
   signedIn = { ...signedIn, user_id:82 };
   mount('/store/cart', false, api);
-  await screen.findByText('Your bag is waiting');
+  await screen.findByText('Your bag is empty');
   cleanup();
   signedIn = null;
   mount('/store/cart', false, api);
@@ -409,7 +440,77 @@ test('live bag survives reload, stays isolated by account and remembers removals
   fireEvent.click(await screen.findByRole('button', {name:'Remove Synthetic bag product'}));
   cleanup();
   mount('/store/cart', false, api);
-  await screen.findByText('Your bag is waiting');
+  await screen.findByText('Your bag is empty');
+});
+
+test('EUR checkout loads a live quote when currency is selected and shows the total without submitting', async () => {
+  const quoteCalls = [];
+  const product = { product_id: 445, stock_code: 'EUR-TEST', description: 'EUR quote test product',
+    current_price: '3.39', is_active: true, stock_quantity: 4 };
+  const apiFactory = () => ({
+    me: async () => ({ ...demoUser('customer'), user_id: 83 }),
+    list: async resource => resource === 'public/products' ? { items: [product], total: 1 } : { items: [], total: 0 },
+    detail: async () => product,
+    eurQuote: async (items, options = {}) => {
+      quoteCalls.push({ items, options });
+      return { currency: 'EUR', items: items.map(item => ({ product_id: item.product_id,
+        quantity: item.quantity, unit_price: '3.00', original_unit_price: '2.50' })),
+        exchange_rate: '1.20000000', exchange_rate_date: '2026-12-24', discount: '0.00',
+        subtotal: '3.00', delivery_fee: options.municipality ? '2.30' : null,
+        total: options.municipality ? '5.30' : null, quote_complete: Boolean(options.municipality) };
+    },
+  });
+  mount('/store/products/445', false, apiFactory);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
+  await screen.findByRole('heading', { name: 'Your shopping bag & checkout' });
+  assert.equal(screen.getByLabelText('Currency').value, 'EUR');
+  assert.ok((await screen.findAllByText(/€3\.00/)).length >= 1);
+  fireEvent.change(screen.getByLabelText('Municipality'), { target: { value: 'Prishtinë' } });
+  fireEvent.change(screen.getByLabelText('Delivery courier (test)'), { target: { value: 'mali' } });
+  await screen.findByText(money(5.30, 'EUR'));
+  assert.ok(quoteCalls.length >= 2);
+  assert.equal(quoteCalls[0].items[0].product_id, product.product_id);
+  assert.equal(quoteCalls.at(-1).options.municipality, 'Prishtinë');
+  assert.equal(quoteCalls.at(-1).options.courier, 'mali');
+  assert.equal(screen.getByRole('button', { name: /Place order/ }).disabled, true);
+});
+
+test('checkout automatically applies the best active coupon without manual entry', async () => {
+  const apiFactory = () => ({
+    me: async () => ({ ...demoUser('customer'), user_id: 84 }),
+    detail: async () => ({ product_id: 448, stock_code: 'AUTO-COUPON', description: 'Coupon test item',
+      current_price: '10.00', is_active: true, stock_quantity: 5 }),
+    bestCoupon: async () => ({ coupon: { code: 'SAVE20', percent: 20 } }),
+  });
+  mount('/store/products/448', false, apiFactory);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
+  await screen.findByRole('heading', { name: 'Your shopping bag & checkout' });
+  fireEvent.change(screen.getByLabelText('Currency'), { target: { value: 'GBP' } });
+  assert.ok(await screen.findByText('Discount'));
+  assert.ok(await screen.findByText(/£2\.00/));
+  assert.ok(screen.queryByLabelText('Coupon code') === null);
+});
+
+test('saved delivery details restore Kosovo municipality and house number', async () => {
+  const product = { product_id: 449, stock_code: 'SAVED-ADDRESS', description: 'Saved address test',
+    current_price: '2.00', is_active: true, stock_quantity: 4 };
+  const savedOrder = { order_id: '3', address: 'Rruga Ali Sokoli/Bregu i Diellit, House 5',
+    city: 'Pristina', postal_code: '10000', country: 'Kosovo', phone: '+38348663622',
+    delivery_address_details: { municipality: 'Prishtinë', house_number: '5' } };
+  const apiFactory = () => ({
+    me: async () => ({ ...demoUser('customer'), user_id: 85 }),
+    list: async resource => resource === 'my/orders' ? { items: [{ order_id: '3' }], total: 1 } : { items: [] },
+    detail: async resource => resource === 'my/orders' ? savedOrder : product,
+  });
+  mount('/store/products/449', false, apiFactory);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
+  await screen.findByRole('heading', { name: 'Your shopping bag & checkout' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Use address from my last order' }));
+  assert.equal(screen.getByLabelText('Municipality').value, 'Prishtinë');
+  assert.equal(screen.getByLabelText('Street address').value, 'Rruga Ali Sokoli/Bregu i Diellit');
+  assert.equal(screen.getByLabelText('House number').value, '5');
+  assert.equal(screen.getByLabelText('Postal code').value, '10000');
+  assert.equal(screen.getByLabelText('Phone number').value, '+38348663622');
 });
 
 test('real API failure remains an error instead of displaying demo products',async()=>{
@@ -438,17 +539,18 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
   fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'guest@example.test' } });
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'A-strong-password' } });
   fireEvent.click(screen.getByRole('button', { name: 'Sign in', exact: true }));
-  await screen.findByRole('heading', { name: 'Checkout' });
-  assert.ok(screen.getByRole('heading', { name: 'Your shopping bag' }));
+  await screen.findByRole('heading', { name: 'Your shopping bag & checkout' });
+  fireEvent.change(screen.getByLabelText('Currency'), { target: { value: 'GBP' } });
   const fields = {
     'First name': 'Test', 'Last name': 'Recipient', 'Delivery courier (test)': 'mali',
     'Street address': '1 Test Street', City: 'Test City', 'Postal code': '10000',
-    Country: 'Test Country', 'Phone number': '+383 44123456', 'Payment on delivery': 'card',
+    Country: 'Test Country', 'Phone number': '+383 44123456',
   };
   for (const [label, value] of Object.entries(fields)) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
-  assert.equal(screen.getByRole('button', { name: 'Place order' }).disabled, true);
+  fireEvent.click(screen.getByRole('radio', { name: /Card on delivery/ }));
+  assert.equal(screen.getByRole('button', { name: /Place order/ }).disabled, true);
   const mapUrl = new URL(screen.getByRole('link', { name: 'Check address in Google Maps' }).href);
   assert.equal(mapUrl.searchParams.get('query'), '1 Test Street, Test City, 10000, Test Country');
   fireEvent.click(screen.getByLabelText('Use this delivery address'));
@@ -456,9 +558,8 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
   assert.equal(screen.getByLabelText('Use this delivery address').checked, false);
   fireEvent.change(screen.getByLabelText('Street address'), { target: { value: fields['Street address'] } });
   fireEvent.click(screen.getByLabelText('Use this delivery address'));
-  fireEvent.click(screen.getByRole('button', { name: 'Place order' }));
+  fireEvent.click(screen.getByRole('button', { name: /Place order/ }));
   assert.ok(await screen.findByText('Order #42 · Customer #9'));
-  assert.ok(screen.getByRole('heading', { name: 'Your shopping bag' }));
   assert.ok(screen.getByRole('heading', { name: 'Order placed' }));
   assert.ok(screen.getByText('Test courier · Posta Mali'));
   assert.equal(requests.length, 1);
@@ -565,22 +666,29 @@ test('checkout refreshes stale prices without clearing delivery and recovers a l
   });
   mount('/store/products/446', false, apiFactory);
   fireEvent.click(await screen.findByRole('button', {name:'Add to bag'}));
-  fireEvent.click(screen.getByRole('link', {name:'View bag'}));
-  fireEvent.click(screen.getByRole('button', {name:'Review checkout'}));
+  await screen.findByRole('heading', {name:'Your shopping bag & checkout'});
+  fireEvent.change(screen.getByLabelText('Currency'), {target:{value:'GBP'}});
   for (const [label, value] of Object.entries({
     'Street address':'1 Test Street', City:'Test City', 'Postal code':'10000',
     Country:'Test Country', 'Phone number':'+383 44123456', 'Delivery courier (test)':'lumi',
   })) fireEvent.change(screen.getByLabelText(label), {target:{value}});
   fireEvent.click(screen.getByLabelText('Use this delivery address'));
-  fireEvent.click(screen.getByRole('button', {name:'Place order'}));
+  fireEvent.click(screen.getByRole('button', {name:/Place order/}));
   await screen.findByText(/Synthetic lamp changed/);
   assert.equal(screen.getByLabelText('Street address').value, '1 Test Street');
-  const button = screen.getByRole('button', {name:'Place order'});
+  const button = screen.getByRole('button', {name:/Place order/});
   fireEvent.click(button);
   fireEvent.click(button);
   await screen.findByText(/We could not confirm the submission/);
-  assert.equal(requests.length, 2);
-  assert.equal(requests[1].items[0].unit_price, '8.00');
+  assert.ok(await screen.findByText(/No order was found for this reference/));
+  const retry = screen.getByRole('button', {name:'Retry same order'});
+  assert.equal(retry.disabled, false);
+  fireEvent.change(screen.getByLabelText('Street address'), {target:{value:'2 Test Street'}});
+  fireEvent.click(retry);
+  await screen.findByText(/We could not confirm the submission/);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].request_id, requests[1].request_id);
+  assert.equal(requests[2].items[0].unit_price, '8.00');
   assert.notEqual(requests[0].request_id, requests[1].request_id);
   assert.ok(!window.sessionStorage.getItem('retail-checkout:1').includes('1 Test Street'));
   lookup = true;
@@ -588,7 +696,30 @@ test('checkout refreshes stale prices without clearing delivery and recovers a l
   mount('/store/checkout', false, apiFactory);
   await screen.findByRole('heading', {name:'Order confirmed'});
   assert.equal(screen.getByRole('link', {name:'View order receipt'}).getAttribute('href'), '/store/order-history/88');
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
+});
+
+test('checkout rejects a phone number mistakenly filled as the street address',async()=>{
+  let submissions=0;
+  const apiFactory=()=>({
+    me:async()=>demoUser('customer'),
+    detail:async()=>({product_id:447,stock_code:'TEST-447',description:'Address test product',current_price:'2.00',is_active:true}),
+    placeOrder:async()=>{submissions++;return {order_id:'90',payment_method:'cash',total:'2.00'};},
+  });
+  mount('/store/products/447',false,apiFactory);
+  fireEvent.click(await screen.findByRole('button',{name:'Add to bag'}));
+  await screen.findByRole('heading',{name:'Your shopping bag & checkout'});
+  fireEvent.change(screen.getByLabelText('Currency'),{target:{value:'GBP'}});
+  for(const [label,value] of Object.entries({
+    'Street address':'+38348622622',City:'Pristina','Postal code':'10000',Country:'Kosovo',
+    'Phone number':'+38348663622','Delivery courier (test)':'lumi',
+  }))fireEvent.change(screen.getByLabelText(label),{target:{value}});
+  fireEvent.click(screen.getByLabelText('Use this delivery address'));
+  fireEvent.click(screen.getByRole('button',{name:/Place order/}));
+  assert.ok(await screen.findByText(/street address is a phone number/i));
+  assert.equal(screen.getByLabelText('Street address').value, '');
+  assert.equal(document.activeElement, screen.getByLabelText('Street address'));
+  assert.equal(submissions,0);
 });
 
 test('customer order history opens a real receipt and displays the saved price', async () => {

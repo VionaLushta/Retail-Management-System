@@ -209,7 +209,10 @@ def create_thread(payload: NewThread, tasks: BackgroundTasks, user=member):
                 condition = ' AND user_id=%s'
                 args += (order_owner,)
             if courier_id is not None:
-                condition = ' AND EXISTS (SELECT 1 FROM public.logistics_shipments s WHERE s.order_id=o.order_id AND s.assigned_user_id=%s)'
+                condition = ''' AND EXISTS (SELECT 1 FROM public.logistics_shipments s
+                    JOIN public.logistics_courier_staff cs ON cs.user_id=s.assigned_user_id AND cs.courier_id=s.courier_id
+                    JOIN public.users cu ON cu.user_id=cs.user_id AND cu.role='courier' AND cu.is_active
+                    WHERE s.order_id=o.order_id AND s.assigned_user_id=%s)'''
                 args += (courier_id,)
             if not db.execute('SELECT 1 FROM public.customer_orders o WHERE order_id=%s' + condition, args).fetchone():
                 raise HTTPException(404, 'Order not found.')

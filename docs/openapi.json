@@ -2632,6 +2632,63 @@
         }
       }
     },
+    "/api/my/best-coupon": {
+      "get": {
+        "summary": "Best Coupon",
+        "description": "Return the strongest active storefront coupon, if one is configured.",
+        "operationId": "best_coupon_api_my_best_coupon_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/staff/delivered-sales/{currency}/{extension}": {
       "get": {
         "summary": "Sales Report",
@@ -8253,7 +8310,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/QuoteRequest"
+                "$ref": "#/components/schemas/EURQuoteRequest"
               }
             }
           },
@@ -8400,6 +8457,19 @@
         ],
         "summary": "Couriers",
         "operationId": "couriers_api_staff_couriers_get",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "exclusiveMinimum": 0,
+              "title": "Order Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -8410,44 +8480,44 @@
             }
           },
           "404": {
-            "description": "Not Found",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
-            }
+            },
+            "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Entity",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
-            }
+            },
+            "description": "Unprocessable Entity"
           },
           "503": {
-            "description": "Service Unavailable",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
-            }
+            },
+            "description": "Service Unavailable"
           },
           "500": {
-            "description": "Internal Server Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
-            }
+            },
+            "description": "Internal Server Error"
           }
         }
       }
@@ -10863,16 +10933,13 @@
             ]
           },
           "currency": {
-            "anyOf": [
-              {
-                "type": "string",
-                "const": "EUR"
-              },
-              {
-                "type": "null"
-              }
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
             ],
-            "title": "Currency"
+            "title": "Currency",
+            "default": "GBP"
           },
           "expected_delivery_fee": {
             "anyOf": [
@@ -10888,6 +10955,33 @@
               }
             ],
             "title": "Expected Delivery Fee"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange Rate"
+          },
+          "exchange_rate_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange Rate Date"
           }
         },
         "additionalProperties": false,
@@ -11617,6 +11711,61 @@
           "percent"
         ],
         "title": "Discount"
+      },
+      "EURQuoteRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OrderItem"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Items"
+          },
+          "municipality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Municipality"
+          },
+          "courier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "lumi",
+                  "mali"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Courier"
+          },
+          "discount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Discount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "EURQuoteRequest"
       },
       "EmailRequest": {
         "properties": {
@@ -13151,6 +13300,11 @@
               }
             ],
             "title": "Delivery Address Details"
+          },
+          "order_reference": {
+            "type": "string",
+            "title": "Order Reference",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -13171,7 +13325,8 @@
           "recipient_last_name",
           "courier",
           "delivery_latitude",
-          "delivery_longitude"
+          "delivery_longitude",
+          "order_reference"
         ],
         "title": "OrderDetail"
       },
@@ -13267,6 +13422,45 @@
               }
             ],
             "title": "Currency"
+          },
+          "original_currency": {
+            "type": "string",
+            "const": "GBP",
+            "title": "Original Currency",
+            "default": "GBP"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange Rate"
+          },
+          "exchange_rate_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange Rate Date"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "order_reference": {
+            "type": "string",
+            "title": "Order Reference",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -13274,7 +13468,9 @@
           "order_id",
           "customer_id",
           "payment_method",
-          "total"
+          "total",
+          "created_at",
+          "order_reference"
         ],
         "title": "OrderReceipt"
       },
@@ -13317,6 +13513,11 @@
             ],
             "title": "Currency",
             "default": "GBP"
+          },
+          "order_reference": {
+            "type": "string",
+            "title": "Order Reference",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -13325,7 +13526,8 @@
           "user_id",
           "total",
           "status",
-          "created_at"
+          "created_at",
+          "order_reference"
         ],
         "title": "OrderSummary"
       },
@@ -14118,6 +14320,67 @@
                 "type": "null"
               }
             ]
+          },
+          "original_unit_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Unit Price"
+          },
+          "original_currency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "GBP"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Currency"
+          },
+          "selected_currency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "GBP",
+                  "EUR"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Currency"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange Rate"
+          },
+          "exchange_rate_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange Rate Date"
           }
         },
         "type": "object",
@@ -14323,6 +14586,35 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "original_currency": {
+            "type": "string",
+            "const": "GBP",
+            "title": "Original Currency",
+            "default": "GBP"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange Rate"
+          },
+          "exchange_rate_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange Rate Date"
           }
         },
         "type": "object",

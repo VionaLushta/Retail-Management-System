@@ -26,6 +26,15 @@ class StoreTests(TestCase):
         with self.assertRaises(HTTPException):
             store.quote('SAVE')
 
+    def test_best_coupon_automatically_selects_strongest_active_coupon(self):
+        store.save_coupon(store.Coupon(code='SAVE10', percent=10, active=True))
+        store.save_coupon(store.Coupon(code='SAVE20', percent=20, active=True))
+        store.save_coupon(store.Coupon(code='OFF', percent=90, active=False))
+        self.assertEqual(store.best_coupon(), {'coupon': {'code': 'SAVE20', 'percent': 20}})
+        store.save_coupon(store.Coupon(code='SAVE20', percent=20, active=False))
+        store.save_coupon(store.Coupon(code='SAVE10', percent=10, active=False))
+        self.assertEqual(store.best_coupon(), {'coupon': None})
+
     @patch.object(store, 'account_connection')
     def test_rating_requires_delivery_and_updates_in_place(self, connection):
         result = connection.return_value.__enter__.return_value.execute.return_value

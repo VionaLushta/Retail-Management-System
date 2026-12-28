@@ -10,7 +10,7 @@ from psycopg.errors import CheckViolation, UndefinedColumn, UndefinedFunction, U
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from psycopg.types.json import Jsonb
 
-from . import auth, eur_checkout
+from . import auth, eur_checkout, store_extras
 from .account_database import account_connection
 from .communication import notify, publish_order_event
 from .logistics import ShipmentUpdate, audit_event, move_shipment
@@ -42,20 +42,42 @@ class FinancialEvent(BaseModel):
     reference: Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=120)]
 
 
+class EURQuoteRequest(QuoteRequest):
+    municipality: str | None = None
+    courier: Literal['lumi','mali'] | None = None
+    discount: store_extras.Discount | None = None
+
+
 @router.post('/my/eur-quote',dependencies=[CUSTOMER,MUTATION])
-def eur_quote(payload: QuoteRequest):
+def eur_quote(payload: EURQuoteRequest):
     try:
         with account_connection() as db:
-            rows,fee=eur_checkout.quote(db,payload.items)
+            if bool(payload.municipality) != bool(payload.courier):
+                raise HTTPException(422,'Choose both a Kosovo municipality and a delivery courier.')
+            if payload.municipality:
+                rows,fee,rate,rate_date=eur_checkout.quote(
+                    db,payload.items,municipality_name=payload.municipality,courier=payload.courier)
+            else:
+                rows,rate,rate_date=eur_checkout.product_quote(db,payload.items)
+                fee=None
     except UndefinedColumn as exc:
-        raise HTTPException(503,'Native EUR pricing is unavailable.') from exc
+        raise HTTPException(503,'Product pricing is unavailable.') from exc
     prices={row['product_id']:row for row in rows}
     lines=[{'product_id':item.product_id,'unit_price':str(prices[item.product_id]['unit_price']),
-            'regular_eur':str(prices[item.product_id]['regular_eur']),'quantity':item.quantity}
+            'original_unit_price':str(prices[item.product_id]['original_unit_price']),
+            'quantity':item.quantity}
            for item in payload.items]
     subtotal=sum(Decimal(row['unit_price'])*row['quantity'] for row in lines)
-    return {'currency':'EUR','items':lines,'subtotal':str(subtotal),'delivery_fee':str(fee),
-            'total':str(subtotal+fee)}
+    discount_factor=store_extras.discount_factor(payload.discount)
+    discounted=sum(store_extras.discounted_price(Decimal(row['unit_price']),discount_factor)*row['quantity']
+                   for row in lines)
+    discount=subtotal-discounted
+    return {'original_currency':'GBP','currency':'EUR','exchange_rate':str(rate),
+            'exchange_rate_date':rate_date.isoformat(),'municipality':payload.municipality,
+            'courier':payload.courier,'items':lines,'subtotal':str(subtotal),
+            'discount':str(discount),'delivery_fee':str(fee) if fee is not None else None,
+            'total':str(discounted+fee) if fee is not None else None,
+            'quote_complete':fee is not None}
 
 
 @router.put('/staff/products/{product_id}/eur-price',dependencies=[ADMIN,MUTATION])
@@ -69,10 +91,15 @@ def eur_price(product_id: OrderID, payload: NativePrice):
 
 
 @router.get('/staff/couriers',dependencies=[ADMIN])
-def couriers():
+def couriers(order_id: Annotated[int, Query(gt=0, le=9223372036854775807)]):
     with account_connection() as db:
-        return db.execute("""SELECT user_id::text,first_name,last_name FROM public.users
-                              WHERE is_active AND role='courier' ORDER BY last_name,user_id""").fetchall()
+        shipment=db.execute('SELECT courier_id FROM public.logistics_shipments WHERE order_id=%s',(order_id,)).fetchone()
+        if not shipment:
+            raise HTTPException(404,'Dispatch the order before assigning courier staff.')
+        return db.execute("""SELECT u.user_id::text,u.first_name,u.last_name
+            FROM public.logistics_courier_staff cs JOIN public.users u USING(user_id)
+            WHERE cs.courier_id=%s AND u.is_active AND u.role='courier'
+            ORDER BY u.last_name,u.user_id""",(shipment['courier_id'],)).fetchall()
 
 
 @router.put('/staff/deliveries/{order_id}/courier',dependencies=[ADMIN,MUTATION])
@@ -86,9 +113,11 @@ def assign(order_id: OrderID, payload: Assignment, actor=Depends(auth.get_curren
         if order['status']=='cancelled' or shipment['status'] in ('delivered','returned'):
             raise HTTPException(409,'A closed delivery cannot be reassigned.')
         if payload.user_id is not None and not db.execute("""
-            SELECT 1 FROM public.users WHERE user_id=%s AND role='courier' AND is_active FOR SHARE
-        """,(payload.user_id,)).fetchone():
-            raise HTTPException(409,'Select an active courier.')
+            SELECT 1 FROM public.logistics_courier_staff cs JOIN public.users u USING(user_id)
+            WHERE cs.user_id=%s AND cs.courier_id=(SELECT courier_id FROM public.logistics_shipments WHERE order_id=%s)
+              AND u.role='courier' AND u.is_active FOR SHARE OF u
+        """,(payload.user_id,order_id)).fetchone():
+            raise HTTPException(409,'Select active courier staff from the shipment’s courier organization.')
         if shipment['assigned_user_id'] != payload.user_id:
             if shipment['status'] not in ('registered','ready','accepted','failed','rescheduled'):
                 raise HTTPException(409,'Only dispatchable or interrupted deliveries can be reassigned.')
@@ -115,7 +144,9 @@ def deliveries(before: Annotated[int | None, Query(gt=0,le=9223372036854775807)]
     stages = {'assigned':['registered','ready'], 'active':['in_transit','out_for_delivery']}
     selected = stages.get(stage,[stage]) if stage not in (None,'cash','cancelled') else None
     with account_connection() as db:
-        items=db.execute("""SELECT o.order_id::text, s.status,s.history,s.collection_status,s.collected_at,
+        items=db.execute("""SELECT o.order_id::text,
+            concat('ORD-',extract(year from o.created_at)::int,'-',lpad(o.order_id::text,6,'0')) AS order_reference,
+            s.status,s.history,s.collection_status,s.collected_at,
             o.address,o.city,o.postal_code,o.phone,o.total,o.currency,o.payment_method,o.status AS order_status,
             s.estimated_delivery_at,coalesce((SELECT sum(e.amount) FROM public.operational_payment_events e
               WHERE e.order_id=o.order_id AND e.kind='payment' AND e.method='cash'),0) AS cash_reconciled,
@@ -124,6 +155,8 @@ def deliveries(before: Annotated[int | None, Query(gt=0,le=9223372036854775807)]
               WHERE e.order_id=o.order_id AND e.kind='payment' AND e.method='cash') AS cash_history,i.invoice_no
             FROM public.logistics_shipments s JOIN public.customer_orders o USING(order_id)
             LEFT JOIN public.operational_invoices i USING(order_id)
+            JOIN public.logistics_courier_staff cs ON cs.user_id=s.assigned_user_id AND cs.courier_id=s.courier_id
+            JOIN public.users cu ON cu.user_id=cs.user_id AND cu.role='courier' AND cu.is_active
             WHERE s.assigned_user_id=%s AND (%s::bigint IS NULL OR o.order_id<%s)
               AND (%s::bigint IS NULL OR o.order_id=%s)
               AND (%s::text[] IS NULL OR (s.status=ANY(%s) AND o.status<>'cancelled'))

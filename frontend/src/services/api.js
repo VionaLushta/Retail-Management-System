@@ -13,12 +13,13 @@ export class ApiError extends Error {
 export function createApi({ base = '/api', fetcher = (...args) => fetch(...args), onExpired = () => {} } = {}) {
   // Same-origin API only; never accept arbitrary URLs or database settings.
   if (base !== '/api') throw new Error('Only the same-origin /api profile is supported.');
-  async function request(path, { method = 'GET', body, signal, notifyOnUnauthorized = true, download = false } = {}) {
+  async function request(path, { method = 'GET', body, signal, notifyOnUnauthorized = true, download = false,
+    timeoutMs = 30000 } = {}) {
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) controller.abort();
-    const timeout = setTimeout(abort, 12000);
+    const timeout = setTimeout(abort, timeoutMs);
     try {
       const response = await fetcher(base + path, { method, credentials: 'same-origin',
         cache: 'no-store', redirect: 'error', signal: controller.signal,
@@ -110,12 +111,17 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     extras: () => request('/staff/extras'),
     saveCoupon: body => request('/staff/coupons', { method: 'POST', body }),
     coupon: code => request('/my/coupons/' + encodeURIComponent(code)),
+    bestCoupon: signal => request('/my/best-coupon', { signal }),
     deliveredSales: (currency,ext) => request('/staff/delivered-sales/' + currency + '/' + ext, {download:true}),
-    placeOrder: body => request('/my/orders', { method: 'POST', body }),
+    // Order creation may need a cold protected database connection. Keep a
+    // bounded wait long enough for that transaction, then recover by request_id.
+    placeOrder: body => request('/my/orders', { method: 'POST', body, timeoutMs: 45000 }),
     updateProfile: body => request('/auth/me', { method: 'PATCH', body }),
-    eurQuote: items => request('/my/eur-quote', { method: 'POST', body: { items } }),
+    eurQuote: (items, { signal, municipality, courier, discount } = {}) => request('/my/eur-quote', {
+      method: 'POST', body: { items, ...(municipality ? { municipality } : {}),
+        ...(courier ? { courier } : {}), ...(discount ? { discount } : {}) }, signal }),
     setEurPrice: (id, price) => request('/staff/products/' + encodeURIComponent(id) + '/eur-price', { method:'PUT', body:{price} }),
-    courierAccounts: () => request('/staff/couriers'),
+    courierAccounts: orderId => request('/staff/couriers?order_id=' + encodeURIComponent(orderId)),
     assignCourier: (id, user_id) => request('/staff/deliveries/' + encodeURIComponent(id) + '/courier', {method:'PUT',body:{user_id}}),
     courierDeliveries: (before, orderId, stage, signal) => {
       const query = new URLSearchParams({ ...(before && { before }), ...(orderId && { order_id: orderId }), ...(stage && { stage }) }).toString();

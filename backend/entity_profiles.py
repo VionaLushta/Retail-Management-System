@@ -77,8 +77,10 @@ def require_entity_access(db, entity_type, entity_id, actor):
         if entity_type == 'order' and record.get('user_id') == user_id:
             return record
     if role == 'courier' and entity_type == 'order':
-        assigned = db.execute('''SELECT 1 FROM public.logistics_shipments
-            WHERE order_id=%s AND assigned_user_id=%s''', (entity_id, user_id)).fetchone()
+        assigned = db.execute('''SELECT 1 FROM public.logistics_shipments s
+            JOIN public.logistics_courier_staff cs ON cs.user_id=s.assigned_user_id AND cs.courier_id=s.courier_id
+            JOIN public.users cu ON cu.user_id=cs.user_id AND cu.role='courier' AND cu.is_active
+            WHERE s.order_id=%s AND s.assigned_user_id=%s''', (entity_id, user_id)).fetchone()
         if assigned:
             return record
     raise HTTPException(403, 'This profile is not available to your account.')

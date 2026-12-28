@@ -18,11 +18,15 @@ def send_order_confirmation(customer, receipt, items):
     symbol = '\u20ac' if getattr(receipt,'currency',None)=='EUR' else '\u00a3'
     payment = 'me para në dorë' if receipt.payment_method == 'cash' else 'me kartë'
     summary = [
+        f'Reference: {receipt.order_reference}',
         f'Numri i porosisë: #{receipt.order_id}',
         'Porosia juaj është regjistruar.',
     ]
     if receipt.courier:
         summary.append(f'Posta: {COURIER_NAMES[receipt.courier]}')
+    discount = next((item.get('discount') for item in items if item.get('discount')), None)
+    if discount and discount.get('code'):
+        summary.append(f'Coupon applied: {discount["code"]} ({discount["percent"]}% off).')
     summary.append(f'Për t’u paguar në dorëzim: {symbol}{receipt.total:.2f} {payment}.')
     summary.append('Ky email konfirmon porosinë. Pagesa ende nuk është konfirmuar.')
 

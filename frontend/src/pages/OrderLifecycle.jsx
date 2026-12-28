@@ -124,12 +124,12 @@ export function LifecycleOrders({staff}) {
         <table><thead><tr><th scope="col">Order</th>{staff && <th scope="col">Customer</th>}
           <th scope="col">Products</th><th scope="col">Delivery</th><th scope="col">Payment</th></tr></thead>
           <tbody>{result.data.items.map(row=><tr key={row.order_id}>
-            <td><Link className="row-link" to={(staff?'/app':'/store')+'/orders/'+row.order_id}>Order #{row.order_id}</Link><small>{date(row.created_at)}</small></td>
+            <td><Link className="row-link" to={(staff?'/app':'/store')+'/orders/'+row.order_id}>{row.order_reference || `Order #${row.order_id}`}</Link><small>Internal ID #{row.order_id}</small><small>{date(row.created_at)}</small></td>
             {staff && <td>{row.customer_name}<small>{row.email}</small></td>}
             <td>{row.items.map(item=><small key={item.product_id}>{itemText(item)}</small>)}</td>
             <td><Badge>{lifecycleLabel(row.status==='cancelled'?'cancelled':row.shipment_status || row.status)}</Badge>
               {row.has_returns && <small>Return recorded</small>}
-              <small>{row.assigned_courier || row.courier_company}</small>
+              <small>{row.assigned_courier || row.courier_company || row.selected_courier}</small>
               {staff && <small>{[row.address,row.city,row.postal_code].filter(Boolean).join(', ')}</small>}
               {row.estimated_delivery_at && !['delivered','cancelled'].includes(row.status) && row.shipment_status!=='returned' && <small>ETA {date(row.estimated_delivery_at)}</small>}</td>
             <td>{money(row.total,row.currency)}<small>{row.payment_method} on delivery</small><small>{lifecycleLabel(row.payment_status)}</small></td>

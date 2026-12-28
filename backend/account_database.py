@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import logging
 import os
+import re
 
 import psycopg
 from psycopg.rows import dict_row
@@ -14,6 +15,7 @@ from . import neon_runtime
 
 logger = logging.getLogger(__name__)
 WRITER_ROLE = 'retail_account_writer'
+_PG_IDENTIFIER = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]{0,62}$')
 ORDER_INSERT_COLUMNS = {'user_id', 'request_id', 'request_hash', 'address', 'city',
                         'postal_code', 'country', 'phone', 'payment_method', 'items', 'total'}
 DELIVERY_INSERT_COLUMNS = {'recipient_first_name', 'recipient_last_name', 'courier',
@@ -61,7 +63,7 @@ def verify_writer(db, kwargs):
             WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
             AND c.relkind IN ('r','p','v','m','f') AND
             (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses',
-                'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
+                'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_staff','user_sessions','security_audit',
             'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments',
             'entity_activity_events','internal_admin_notes','internal_admin_note_revisions')) AND
             (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
@@ -85,7 +87,7 @@ def verify_writer(db, kwargs):
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
         WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses',
-            'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
+            'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_staff','user_sessions','security_audit',
             'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments','customer_wishlist',
             'entity_activity_events','internal_admin_notes','internal_admin_note_revisions')''').fetchall()
     allowed_insert = {
@@ -149,6 +151,7 @@ def verify_writer(db, kwargs):
         'logistics_zones': ({'courier_id', 'country', 'city'}, set()),
         'logistics_shipments': ({'order_id', 'courier_id', 'tracking_code', 'history'},
                                 {'status', 'collection_status', 'collected_at', 'history'} | {r['attname'] for r in columns if r['relname']=='logistics_shipments' and r['attname'] in {'assigned_user_id','estimated_delivery_at','shared_at','shared_location'}}),
+        'logistics_courier_staff': ({'user_id','courier_id'}, set()),
     }
     for table, (inserts, updates) in extension_grants.items():
         if any(row['relname'] == table for row in columns):
@@ -186,7 +189,7 @@ def verify_writer(db, kwargs):
         has_any_column_privilege(current_user,c.oid,'REFERENCES')) AS forbidden
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='public' AND c.relname IN ('customer_orders','expenses',
-            'logistics_couriers','logistics_zones','logistics_shipments','user_sessions','security_audit',
+            'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_staff','user_sessions','security_audit',
             'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments') ''').fetchone()
     if order_grants and order_grants['forbidden']:
         raise DatabaseAccessError('Order writer table grants rejected.')
@@ -215,5 +218,16 @@ def account_connection(*, read_only=False):
             verify_writer(db, kwargs)
             yield db
     except Exception as exc:
-        logger.warning('account_write failed error_type=%s', type(exc).__name__)
+        state = getattr(exc, 'sqlstate', None)
+        if not isinstance(state, str) or not re.fullmatch(r'[0-9A-Z]{5}', state):
+            state = 'unavailable'
+        diagnostics = getattr(exc, 'diag', None)
+        fields = []
+        for key in ('schema_name', 'table_name', 'column_name', 'constraint_name'):
+            value = getattr(diagnostics, key, None)
+            if isinstance(value, str) and _PG_IDENTIFIER.fullmatch(value):
+                fields.append(f'{key}={value}')
+        detail = ' '.join(fields) or 'object=unavailable'
+        logger.warning('account_write failed error_type=%s sqlstate=%s %s',
+                       type(exc).__name__, state, detail)
         raise

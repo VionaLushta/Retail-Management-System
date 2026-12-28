@@ -461,3 +461,19 @@ class WriterPolicyTests(unittest.TestCase):
         ]
         with patch.object(neon_runtime,'active_profile',return_value=neon_runtime.DEVELOPMENT_PROFILE):
             with self.assertRaises(DatabaseAccessError):self.module.verify_writer(db,{'host':'approved.example.test'})
+
+    def test_writer_error_logs_safe_postgres_object_diagnostics_only(self):
+        from types import SimpleNamespace
+        failure = RuntimeError('synthetic detail must not be logged')
+        failure.sqlstate = '42501'
+        failure.diag = SimpleNamespace(schema_name='public', table_name='customer_orders',
+                                       column_name='request_id', constraint_name=None)
+        with patch.object(self.module, 'verify_writer'), patch.object(self.module.logger, 'warning') as warning:
+            with self.assertRaisesRegex(RuntimeError, 'synthetic detail'):
+                with self.module.account_connection():
+                    raise failure
+        output = warning.call_args.args[0] % warning.call_args.args[1:]
+        self.assertIn('sqlstate=42501', output)
+        self.assertIn('table_name=customer_orders', output)
+        self.assertIn('column_name=request_id', output)
+        self.assertNotIn('synthetic detail', output)

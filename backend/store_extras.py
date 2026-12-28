@@ -120,6 +120,15 @@ def quote(code: Code):
     return Discount(**dict(row))
 
 
+@router.get('/my/best-coupon', dependencies=[Depends(customer)])
+def best_coupon():
+    """Return the strongest active storefront coupon, if one is configured."""
+    with local() as db:
+        row = db.execute('SELECT code, percent FROM coupons WHERE active=1 '
+                         'ORDER BY percent DESC, code ASC LIMIT 1').fetchone()
+    return {'coupon': Discount(**dict(row)).model_dump() if row else None}
+
+
 def discount_factor(discount):
     if not discount:
         return Decimal(1)
