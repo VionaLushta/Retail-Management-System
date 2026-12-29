@@ -190,6 +190,20 @@ function InvoiceSheet({ data, id, printReady }) {
   </article>;
 }
 
+function InvoiceReadError({ failure, retry }) {
+  if (!failure) return null;
+  const unavailable = [401,403,404].includes(failure.status);
+  return <p role="alert">
+    {failure.status===404 ? 'No invoice is available for this order.' : failure.message}
+    {!unavailable && <> <button type="button" className="text-link" onClick={retry}>Retry</button></>}
+  </p>;
+}
+
+function minorUnits(value) {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
+  return match ? BigInt(match[1] + (match[2] || '').padEnd(2, '0')) : null;
+}
+
 export function OperationalInvoice() {
   const { id }=useParams();
   const { api,user,demo,loading }=useApp();
@@ -199,6 +213,11 @@ export function OperationalInvoice() {
   const [exporting,setExporting]=useState(false);
   const [printReady,setPrintReady]=useState(false);
   const retry=useRef(null);
+  const posting=useRef(false);
+  const [amountError,setAmountError]=useState('');
+  const [readError,setReadError]=useState(null);
+  const [exportFailure,setExportFailure]=useState('');
+  const [revision,setRevision]=useState(0);
   const permitted=!demo && invoiceRoles.includes(user?.role);
   const identity = user?.user_id + ':' + user?.role + ':' + id;
   const currentIdentity=useRef(identity);
@@ -207,21 +226,24 @@ export function OperationalInvoice() {
     if (!permitted) return;
     let current=true;
     setError('');
+    setAmountError('');
+    setReadError(null);
+    setExportFailure('');
     setRecord(null);
     api.operationalInvoice(id).then(value=>{if(current)setRecord({identity,value});},
-      failure=>{if(current)setError(failure.status===404?'No invoice is available for this order.':failure.message);});
+      failure=>{if(current)setReadError(failure);});
     return ()=>{current=false;};
-  },[api,id,identity,permitted]);
+  },[api,id,identity,permitted,revision]);
   const data=record?.identity===identity ? record.value : null;
 
   function exportError(failure) {
     if ([401,403,404].includes(failure.status)) setRecord(null);
-    setError(failure.message);
+    setExportFailure(failure.message);
   }
 
   async function download() {
     setExporting(true);
-    setError('');
+    setExportFailure('');
     try {
       const blob=await api.operationalPdf(id);
       if (currentIdentity.current!==identity) return;
@@ -237,7 +259,7 @@ export function OperationalInvoice() {
 
   async function printInvoice() {
     setExporting(true);
-    setError('');
+    setExportFailure('');
     try {
       const latest=await api.operationalInvoice(id);
       if (currentIdentity.current!==identity) return;
@@ -255,15 +277,40 @@ export function OperationalInvoice() {
     event.preventDefault();
     const form=event.currentTarget;
     const values=Object.fromEntries(new FormData(form));
-    const fingerprint=JSON.stringify({id,...values});
+    if (posting.current || busy) return;
+    setError('');
+    setAmountError('');
+    const refund = values.kind === 'refund';
+    const amount = minorUnits(values.amount);
+    const limit = refund ? minorUnits(data.paid) - minorUnits(data.refunded) : minorUnits(data.outstanding);
+    if (!amount || amount > limit) {
+      setAmountError(refund ? 'Enter a positive amount within the refundable balance.' :
+        'Enter a positive amount within the outstanding balance.');
+      return;
+    }
+    if (!refund && data.payment_method === 'cash' && (!data.collected_at || amount !== limit)) {
+      setAmountError('Cash payments require courier collection and the full outstanding amount.');
+      return;
+    }
+    if (!window.confirm(`Invoice ${data.invoice_no}: ${values.kind} ${values.amount} ${data.currency}?`)) return;
+    const fingerprint=JSON.stringify({identity,...values});
     if (retry.current?.fingerprint!==fingerprint) retry.current={fingerprint,key:crypto.randomUUID()};
+    posting.current=true;
     setBusy(true);
     try {
-      setRecord({identity,value:await api.operationalPayment(id,{...values,request_id:retry.current.key})});
+      const value=await api.operationalPayment(id,{...values,request_id:retry.current.key});
+      if (currentIdentity.current!==identity) return;
+      setRecord({identity,value});
+      setError('');
       retry.current=null;
       form.reset();
-    } catch(failure) {setError(failure.status===409?'Check the balance, reference and courier collection record.':failure.message);}
-    finally {setBusy(false);}
+    } catch(failure) {
+      if (currentIdentity.current===identity)
+        setError(failure.status===409?'Check the balance, reference and courier collection record.':failure.message);
+    } finally {
+      posting.current=false;
+      setBusy(false);
+    }
   }
 
   if (loading) return <p role="status">Checking your session...</p>;
@@ -273,7 +320,9 @@ export function OperationalInvoice() {
     <Link to={invoiceBack(user.role)}>Back to workspace</Link>
     {!data && <PageHeading title="Operational invoice"/>}
     {error && <p role="alert">{error}</p>}
-    {!data && !error && <p role="status">Loading invoice...</p>}
+    <InvoiceReadError failure={readError} retry={()=>setRevision(value=>value+1)}/>
+    {exportFailure && <p role="alert">{exportFailure}</p>}
+    {!data && !readError && !exportFailure && <p role="status">Loading invoice...</p>}
     {data && <>
       <nav className="invoice-actions" aria-label="Invoice actions">
         <button className="button secondary" disabled={exporting} onClick={download}>Download PDF</button>
@@ -291,7 +340,12 @@ export function OperationalInvoice() {
       {user.role==='super_admin' && data.order_status==='delivered' && <form className="panel form-grid" onSubmit={post}>
         <h2>Record completed payment or refund</h2>
         <label>Event<select name="kind"><option value="payment">Payment</option><option value="refund">Refund</option></select></label>
-        <label>Amount ({data.currency})<input name="amount" type="number" min="0.01" step="0.01" required/></label>
+        <label>Amount ({data.currency})
+          <input name="amount" type="number" min="0.01" step="0.01" required
+            aria-invalid={Boolean(amountError)} aria-describedby={amountError ? 'amount-error' : undefined}
+            onChange={()=>setAmountError('')} onInvalid={()=>setAmountError('Enter a positive amount with up to two decimals.')}/>
+          {amountError && <span id="amount-error" className="field-error" role="alert">{amountError}</span>}
+        </label>
         <label>Receipt or refund reference<input name="reference" required maxLength={120}/></label>
         <button className="button primary" disabled={busy}>Record event</button>
       </form>}
@@ -305,21 +359,23 @@ export function OperationalInvoiceList() {
   const [before,setBefore]=useState('');
   const [result,setResult]=useState(null);
   const allowed=!demo && invoiceRoles.includes(user?.role);
+  const identity=user?.user_id + ':' + user?.role;
+  const [revision,setRevision]=useState(0);
   useEffect(()=>{
     if (!allowed) return;
     let current=true;
     setResult(null);
     api.operationalInvoices(before).then(data=>{if(current)setResult({data});},
-      error=>{if(current)setResult({error:error.message});});
+      error=>{if(current)setResult({error});});
     return ()=>{current=false;};
-  },[api,before,allowed]);
+  },[api,before,allowed,identity,revision]);
   if (loading) return <p role="status">Checking your session...</p>;
   if (!user) return <Navigate replace to="/login"/>;
   if (!allowed) return <Navigate replace to="/unauthorized"/>;
   return <main className="store-section" id="main-content">
     <PageHeading title="Operational invoices"/>
     <Link to={invoiceBack(user.role)}>Back to workspace</Link>
-    {result?.error && <p role="alert">{result.error}</p>}
+    <InvoiceReadError failure={result?.error} retry={()=>setRevision(value=>value+1)}/>
     {!result && <p role="status">Loading invoices...</p>}
     {result?.data?.items.length===0 && <p>No operational invoices.</p>}
     {result?.data?.items.map(row=><div className="rank-row" key={row.order_id}>
