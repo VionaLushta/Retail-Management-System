@@ -53,6 +53,8 @@ try {
   let expectedRole;
   let logins = 0;
   let conversation;
+  let confirmed = false;
+  let registered = false;
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -146,24 +148,41 @@ try {
       counts: { ready: 2 }, payments_by_currency: [{ currency: 'EUR', awaiting: '8.29', collected: '0' }],
     } });
     if (path.startsWith('/api/logistics/') && request.method() !== 'GET') {
+      assert.equal(signedInRole, 'logistics_manager');
       const expected = {
         '/api/logistics/orders/42/confirm': ['POST', null],
-        '/api/logistics/shipments/43': ['POST', { courier_id: 1 }],
+        '/api/logistics/shipments/43': ['POST', { courier_id: 1, assigned_user_id: 101, change_reason: null, notes: '' }],
         '/api/logistics/shipments/44': ['PATCH', { status: 'out_for_delivery', notes: 'Retry requested', collection: null }],
         '/api/logistics/couriers': ['POST', { name: 'Second Courier' }],
         '/api/logistics/zones': ['POST', { courier_id: 1, country: 'Kosovo', city: 'Prishtin\u00eb' }],
       }[path];
       assert.equal(request.method(), expected[0]);
       if (expected[1]) assert.deepEqual(request.postDataJSON(), expected[1]);
+      if (path === '/api/logistics/orders/42/confirm') {
+        assert.equal(confirmed, false);
+        assert.equal(request.postData(), null);
+        confirmed = true;
+      }
+      if (path === '/api/logistics/shipments/43') {
+        assert.ok(confirmed && !registered);
+        registered = true;
+        return route.fulfill({ status: 201, json: {
+          courier: 'Test Courier', assigned_user_id: '101', tracking_reference: 'TEST-43',
+        } });
+      }
       return route.fulfill({ status: 204 });
     }
     if (path === '/api/logistics/couriers') return route.fulfill({ json: {
       couriers: [{ courier_id: '1', name: 'Test Courier' }],
       zones: [{ zone_id: '1', courier_id: '1', name: 'Test Courier', country: 'Kosovo', city: 'Prishtin\u00eb' }],
     } });
+    if (path === '/api/logistics/couriers/1/staff') {
+      assert.equal(signedInRole, 'logistics_manager');
+      return route.fulfill({ json: [{ user_id: '101', first_name: 'Test', last_name: 'Driver' }] });
+    }
     if (path === '/api/logistics/orders') return route.fulfill({ json: [
-      { ...historyOrder, currency: 'EUR' },
-      { ...historyOrder, order_id: '43', currency: 'EUR', status: 'confirmed',
+      { ...historyOrder, currency: 'EUR', status: confirmed ? 'confirmed' : 'pending' },
+      { ...historyOrder, order_id: '43', currency: 'EUR', status: 'confirmed', queue_status: registered ? 'registered' : 'confirmed',
         eligible_couriers: [{ courier_id: '1', name: 'Test Courier' }], recommended_courier: '1' },
     ] });
     if (path === '/api/logistics/shipments') {
@@ -226,7 +245,11 @@ try {
     await page.getByRole('link', { name: 'Create an account' }).click();
     await page.locator('.auth-panel').getByRole('heading', { name: 'Create an account' }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    await page.getByRole('link', { name: 'Back to sign-in' }).click();
+    // Registration returns to Customer sign-in, then Change role reopens the workspace chooser.
+    await page.getByRole('link', { name: 'Back to sign in', exact: true }).click();
+    await page.waitForURL(base + '/login/customer');
+    await page.getByRole('link', { name: 'Change role', exact: true }).click();
+    await page.waitForURL(base + '/login');
   }
   assert.equal((await page.request.get(base + '/images/store-aisle.jpg')).status(), 200);
   await page.getByRole('link', { name: 'Super Admin', exact: true }).click();
@@ -367,11 +390,18 @@ try {
       await page.getByLabel('Search logistics pages').fill('incoming');
       await page.getByLabel('Search logistics pages').press('Enter');
       await page.getByRole('button', { name: 'Confirm order' }).click();
-      await page.getByRole('dialog').getByRole('button', { name: 'Confirm order' }).click();
+      assert.equal(await page.getByRole('dialog').count(), 0);
       await page.getByText('Order confirmed.').waitFor();
-      await page.getByRole('button', { name: 'Assign courier' }).click();
+      assert.ok(confirmed);
+      await page.getByRole('button', { name: 'Register shipment' }).click();
+      await page.getByLabel('Courier staff member').selectOption('101');
       await page.getByRole('dialog').getByRole('button', { name: 'Register shipment' }).click();
       await page.getByText('Shipment registered.').waitFor();
+      assert.ok(registered);
+      const receipt = page.getByRole('dialog', { name: 'Shipment registered' });
+      await receipt.getByText('TEST-43').waitFor();
+      await receipt.getByText(/Test Driver/).waitFor();
+      await receipt.getByRole('button', { name: 'Back to Incoming Orders' }).click();
       await nav.getByRole('link', { name: 'Courier Companies' }).click();
       await page.getByRole('button', { name: 'Add company' }).click();
       await page.getByLabel('Company name').fill('Second Courier');
