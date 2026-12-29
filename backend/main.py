@@ -13,6 +13,8 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .routes import public_catalog, router
+from .reporting import router as reporting_router
+from .expenses import router as expenses_router
 from .schemas import ErrorResponse
 from .auth import router as auth_router, sessions, attempts, session_versions, lock
 from .accounts import router as accounts_router, account_attempts, rate_lock
@@ -108,6 +110,8 @@ app.include_router(router)
 from . import store_extras
 app.include_router(store_extras.router)
 app.include_router(public_catalog)
+app.include_router(reporting_router)
+app.include_router(expenses_router)
 app.include_router(auth_router)
 app.include_router(accounts_router)
 app.include_router(orders_router)
@@ -216,4 +220,5 @@ async def unexpected_error(request: Request, exc: Exception):
 
 if __name__ == '__main__':
     import uvicorn
-    uvicorn.run(app, host='127.0.0.1', port=8000, proxy_headers=False, access_log=False, workers=1)
+    port = 0 if os.getenv('APP_ENV') == 'test' and os.getenv('RETAIL_EPHEMERAL_TEST_PORT') == '1' else 8000
+    uvicorn.run(app, host='127.0.0.1', port=port, proxy_headers=False, access_log=False)

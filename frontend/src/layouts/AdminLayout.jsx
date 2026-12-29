@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, Package, Users, Receipt, ChartNoAxesCombined, ShieldCheck, Wallet, PanelLeftClose, Menu, LogOut, ArrowUpRight, ClipboardList, Truck, Moon, Sun, MessageSquare } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { allowed, roles } from '../services/policy';
+import { allowed, roles, workspacePath } from '../services/policy';
 import { Badge } from '../components/UI';
 import { NotificationBell } from '../components/Communication';
 import AdminSearch from '../components/AdminSearch';
@@ -29,7 +29,7 @@ export default function AdminLayout() {
   const module = items[pathname.split('/')[2]]?.[0] ?? ({
     '/admin/security': 'Account security', '/admin/messages': 'Communication Center', '/admin/notifications': 'Notifications',
   }[pathname] || 'Overview');
-  return <div className={`admin-shell ${collapsed ? 'collapsed' : ''} ${mobile ? 'mobile-open' : ''} ${dark ? 'admin-dark' : ''}`}>
+  return <div data-workspace={user.role} className={`admin-shell ${collapsed ? 'collapsed' : ''} ${mobile ? 'mobile-open' : ''} ${dark ? 'admin-dark' : ''}`}>
     {mobile && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMobile(false)}/>}
     <aside className="sidebar"><Link className="brand" to={roles[user.role].home}><span className="brand-mark">r.</span><span>retail<span className="brand-light">studio</span><small>YOUR BUSINESS, IN FOCUS</small></span></Link>
       <div className="workspace"><span className="workspace-icon">RS</span><div>{user.role === 'super_admin' ? 'Management Dashboard' : 'Retail workspace'}<small>{roles[user.role].title}</small></div></div>
@@ -40,7 +40,7 @@ export default function AdminLayout() {
             {label && <div className="nav-label">{label}</div>}
             {links.map(key => {
               const [name, Icon] = items[key];
-              const target = key === 'overview' ? roles[user.role].home : `/app/${key}`;
+              const target = key === 'overview' ? roles[user.role].home : user.role === 'expense_manager' ? workspacePath(user.role, key) : `/app/${key}`;
               return <NavLink key={key} aria-label={name} title={name} end={key === 'overview'} to={target} onClick={() => setMobile(false)}>
                 <Icon size={19}/><span>{name}</span>
               </NavLink>;

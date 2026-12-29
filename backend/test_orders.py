@@ -2,7 +2,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -407,6 +407,40 @@ class OrderTests(TestCase):
         self.assertIn('&lt;Test&gt;', html)
         self.assertNotIn('<Test>', html)
 
+    def test_invoice_email_attaches_generated_pdf_to_registered_customer(self):
+        from . import operations
+        invoice = {'invoice_no':'RS-42','order_id':'42','currency':'EUR','total':Decimal('8.40')}
+        with patch.object(operations,'render_invoice',return_value=b'%PDF-1.4 invoice'), \
+             patch.object(order_email,'send_email') as send:
+            self.assertTrue(order_email.send_order_invoice('registered@example.test',invoice))
+        self.assertEqual(send.call_args.args[0],'registered@example.test')
+        self.assertEqual(send.call_args.kwargs['attachments'],
+                         [('RS-42.pdf',b'%PDF-1.4 invoice','application/pdf')])
+
+    def test_operational_invoice_renderer_returns_a_pdf(self):
+        from .operations import render_invoice
+        data={'invoice_no':'RS-42','order_id':'42','issued_at':datetime.now(timezone.utc),
+              'currency':'EUR','items':[{'description':'Test product','stock_code':'T-42',
+              'quantity':2,'unit_price':Decimal('4.20')}], 'delivery_fee':Decimal('0.00'),
+              'total':Decimal('8.40'),'billing':{'name':'Test Customer'},
+              'order_status':'confirmed','payment_status':'outstanding','paid':Decimal(0),
+              'refunded':Decimal(0),'outstanding':Decimal('8.40')}
+        pdf=render_invoice(data)
+        self.assertTrue(pdf.startswith(b'%PDF-'))
+
+    def test_payment_confirmation_targets_registered_customer(self):
+        invoice = {'invoice_no':'RS-42','order_id':'42','currency':'EUR'}
+        with patch.object(order_email,'send_email') as send:
+            order_email.send_payment_confirmation('registered@example.test',invoice,Decimal('8.40'))
+        self.assertEqual(send.call_args.args[0],'registered@example.test')
+        self.assertIn('€8.40',send.call_args.args[2])
+
+    def test_shipping_confirmation_includes_tracking_reference(self):
+        with patch.object(order_email,'send_email') as send:
+            order_email.send_shipping_confirmation('registered@example.test','42','PL-TRACK-42')
+        self.assertEqual(send.call_args.args[0],'registered@example.test')
+        self.assertIn('PL-TRACK-42',send.call_args.args[2])
+
     def test_staff_order_list_accepts_pagination_and_keeps_role_boundary(self):
         user = {'user_id': 12, 'role': 'super_admin'}
         result = {'items': [], 'total': 0, 'page': 2, 'page_size': 12}
@@ -449,6 +483,25 @@ class OrderTests(TestCase):
             self.assertEqual(orders.update_status(9, payload, tasks, {'user_id': 7}), updated)
         self.assertEqual(events, ['commit', 'email', 'commit'])
         tasks.add_task.assert_called_once_with(orders.send_order_status, 'customer@example.test', 9, 'cancelled')
+
+    def test_confirmation_schedules_status_and_invoice_to_registered_email(self):
+        row = dict(order_id=9, user_id=12, status='pending', total=Decimal('7.50'),
+                   created_at=datetime.now(timezone.utc))
+        updated = dict(row, status='confirmed')
+        self.db.execute.side_effect = [
+            Mock(fetchone=lambda: row), Mock(), Mock(fetchone=lambda: updated),
+            Mock(fetchone=lambda: {'email':'registered@example.test','notification_preferences':None}),
+        ]
+        tasks=Mock()
+        actor={'user_id':7,'role':'super_admin'}
+        with patch.object(orders,'account_connection',return_value=nullcontext(self.db)), \
+             patch.object(orders,'kosovo_columns',return_value=False):
+            self.assertEqual(orders.update_status(9,orders.StatusChange(status='confirmed'),tasks,actor),updated)
+        self.assertEqual(tasks.add_task.call_args_list,[
+            call(orders.send_order_status,'registered@example.test',9,'confirmed'),
+            call(orders.send_confirmed_invoice,'registered@example.test',9,
+                               {'user_id':7,'role':'super_admin'}),
+        ])
 
     def test_cancellation_requires_a_reason(self):
         with self.assertRaises(ValueError):

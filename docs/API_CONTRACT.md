@@ -2,6 +2,10 @@
 
 This documents current code, not a deployed shared API. The machine-readable
 [OpenAPI snapshot](openapi.json) is generated from `backend.main.app.openapi()`.
+
+Staff historical sales reporting is available at `GET /api/reports/sales`.
+See [administrative workspaces](ADMIN_WORKSPACES.md#api-contract) for date filters,
+permission rules and the calculation policy for cancellations and returns.
 Source of truth is `backend/routes.py`, `backend/auth.py` and `backend/schemas.py`.
 
 ## Availability and authentication

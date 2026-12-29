@@ -26,12 +26,13 @@ class FixtureDB:
                 re.sub(pattern.replace('[[:space:]]', r'\s'), replacement, value, count=0 if 'g' in flags else 1)
             ),
         )
+        self.connection.create_function('to_char', 2, lambda value, _: value[:7])
         self.connection.executescript("""
             CREATE TABLE products(product_id INTEGER PRIMARY KEY,stock_code TEXT,description TEXT,unit_price NUMERIC,is_active BOOLEAN DEFAULT FALSE);
             CREATE TABLE customers(customer_id INTEGER PRIMARY KEY,source_customer_id TEXT UNIQUE,first_name TEXT,last_name TEXT,email TEXT,phone TEXT,country TEXT,user_id INTEGER,city TEXT,address TEXT);
             CREATE TABLE customer_orders(order_id INTEGER PRIMARY KEY,user_id INTEGER,created_at TEXT,total NUMERIC,
                 status TEXT DEFAULT 'pending',payment_method TEXT DEFAULT 'cash',items TEXT DEFAULT '[]');
-            CREATE TABLE invoices(invoice_id INTEGER,invoice_no TEXT,invoice_date TEXT,customer_id INTEGER);
+            CREATE TABLE invoices(invoice_id INTEGER,invoice_no TEXT,invoice_date TEXT,customer_id INTEGER,country TEXT);
             CREATE TABLE invoice_items(invoice_item_id INTEGER,invoice_id INTEGER,product_id INTEGER,quantity INTEGER,unit_price NUMERIC);
         """)
         products = [(1,'PADS','PADS',0,False),(2,'10123G',None,9,False),
@@ -42,7 +43,7 @@ class FixtureDB:
             (1,'17850',None,None,None,None,'UK',None),
             (2,'12431',None,None,None,None,None,None),
             (3,'00123',None,None,None,None,'UK',None)])
-        self.connection.executemany('INSERT INTO invoices VALUES (?,?,?,?)', [
+        self.connection.executemany('INSERT INTO invoices (invoice_id,invoice_no,invoice_date,customer_id) VALUES (?,?,?,?)', [
             (1,'536365','2010-12-01T08:26:00',1),
             (2,'C536379','2010-12-01T09:00:00',1),
             (3,'536414','2010-12-01T10:00:00',None),

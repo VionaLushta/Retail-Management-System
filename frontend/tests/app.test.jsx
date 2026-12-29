@@ -1,4 +1,4 @@
-﻿import test, { afterEach } from 'node:test';
+import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -464,15 +464,18 @@ test('EUR checkout loads a live quote when currency is selected and shows the to
   fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
   await screen.findByRole('heading', { name: 'Your shopping bag & checkout' });
   assert.equal(screen.getByLabelText('Currency').value, 'EUR');
+  assert.equal((await screen.findByLabelText('Country')).value, 'Kosovo');
   assert.ok((await screen.findAllByText(/€3\.00/)).length >= 1);
   fireEvent.change(screen.getByLabelText('Municipality'), { target: { value: 'Prishtinë' } });
+  assert.ok(await screen.findByText('Choose Posta Mali or Posta Lumi to get the delivery quote.'));
   fireEvent.change(screen.getByLabelText('Delivery courier (test)'), { target: { value: 'mali' } });
   await screen.findByText(money(5.30, 'EUR'));
   assert.ok(quoteCalls.length >= 2);
+  assert.equal(quoteCalls.filter(call => call.options.municipality && call.options.courier).length, 1);
   assert.equal(quoteCalls[0].items[0].product_id, product.product_id);
   assert.equal(quoteCalls.at(-1).options.municipality, 'Prishtinë');
   assert.equal(quoteCalls.at(-1).options.courier, 'mali');
-  assert.equal(screen.getByRole('button', { name: /Place order/ }).disabled, true);
+  assert.equal(screen.getByRole('button', { name: /Place order/ }).disabled, false);
 });
 
 test('checkout automatically applies the best active coupon without manual entry', async () => {
@@ -488,6 +491,10 @@ test('checkout automatically applies the best active coupon without manual entry
   fireEvent.change(screen.getByLabelText('Currency'), { target: { value: 'GBP' } });
   assert.ok(await screen.findByText('Discount'));
   assert.ok(await screen.findByText(/£2\.00/));
+  const automaticCouponNotice = await screen.findByText((_, element) =>
+    element?.classList?.contains('coupon-auto-applied') &&
+    element.textContent.includes('SAVE20') && element.textContent.includes('20% off'));
+  assert.ok(automaticCouponNotice);
   assert.ok(screen.queryByLabelText('Coupon code') === null);
 });
 
@@ -505,12 +512,14 @@ test('saved delivery details restore Kosovo municipality and house number', asyn
   mount('/store/products/449', false, apiFactory);
   fireEvent.click(await screen.findByRole('button', { name: 'Add to bag' }));
   await screen.findByRole('heading', { name: 'Your shopping bag & checkout' });
-  fireEvent.click(await screen.findByRole('button', { name: 'Use address from my last order' }));
+  await waitFor(() => assert.equal(screen.getByLabelText('Use this delivery address').checked, true));
   assert.equal(screen.getByLabelText('Municipality').value, 'Prishtinë');
   assert.equal(screen.getByLabelText('Street address').value, 'Rruga Ali Sokoli/Bregu i Diellit');
   assert.equal(screen.getByLabelText('House number').value, '5');
   assert.equal(screen.getByLabelText('Postal code').value, '10000');
   assert.equal(screen.getByLabelText('Phone number').value, '+38348663622');
+  fireEvent.change(screen.getByLabelText('Street address'), { target: { value: 'Rruga e re 12' } });
+  assert.equal(screen.getByLabelText('Use this delivery address').checked, false);
 });
 
 test('real API failure remains an error instead of displaying demo products',async()=>{
@@ -549,8 +558,12 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
   for (const [label, value] of Object.entries(fields)) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
+  await waitFor(() => assert.equal(screen.getByRole('button', { name: /Place order/ }).disabled, false));
   fireEvent.click(screen.getByRole('radio', { name: /Card on delivery/ }));
-  assert.equal(screen.getByRole('button', { name: /Place order/ }).disabled, true);
+  assert.equal(screen.getByRole('button', { name: /Place order/ }).disabled, false);
+  fireEvent.click(screen.getByRole('button', { name: /Place order/ }));
+  assert.ok(await screen.findByText('Confirm the delivery address by checking “Use this delivery address”.'));
+  assert.equal(document.activeElement, screen.getByLabelText('Use this delivery address'));
   const mapUrl = new URL(screen.getByRole('link', { name: 'Check address in Google Maps' }).href);
   assert.equal(mapUrl.searchParams.get('query'), '1 Test Street, Test City, 10000, Test Country');
   fireEvent.click(screen.getByLabelText('Use this delivery address'));
@@ -558,7 +571,11 @@ test('guest sign-in preserves the bag and live checkout submits delivery details
   assert.equal(screen.getByLabelText('Use this delivery address').checked, false);
   fireEvent.change(screen.getByLabelText('Street address'), { target: { value: fields['Street address'] } });
   fireEvent.click(screen.getByLabelText('Use this delivery address'));
-  fireEvent.click(screen.getByRole('button', { name: /Place order/ }));
+  act(() => {
+    const placeOrder = screen.getByRole('button', { name: /Place order/ });
+    fireEvent.click(placeOrder);
+    fireEvent.click(placeOrder);
+  });
   assert.ok(await screen.findByText('Order #42 · Customer #9'));
   assert.ok(screen.getByRole('heading', { name: 'Order placed' }));
   assert.ok(screen.getByText('Test courier · Posta Mali'));
@@ -994,6 +1011,24 @@ test('logistics credentials at Super Admin sign-in require an explicit workspace
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   await screen.findByRole('button', { name: 'Sign in securely' });
   assert.equal(logoutCalls, 1);
+
+});
+test('read-only workspace loads real sales and submits a date range',async()=>{
+  const requests=[];
+  const sales={gross_sales:'19.25',returns:'2.00',net_sales:'17.25',invoice_count:2,
+    cancellation_count:1,total_products:4,total_customers:2,monthly:[],countries:[],top_products:[],recent:[]};
+  mount('/readonly-admin',false,()=>({me:async()=>demoUser('supervisor'),
+    salesSummary:async({start,end})=>{requests.push({start,end});return sales;}}));
+  await screen.findByText('£17.25');
+  fireEvent.change(screen.getByLabelText('From'),{target:{value:'2010-12-01'}});
+  fireEvent.change(screen.getByLabelText('Through'),{target:{value:'2010-12-31'}});
+  fireEvent.click(screen.getByRole('button',{name:'Apply dates'}));
+  await waitFor(()=>assert.deepEqual(requests.at(-1),{start:'2010-12-01',end:'2010-12-31'}));
+});
+test('read-only users cannot open the super-admin workspace directly',async()=>{
+  mount('/admin/products',false,()=>({me:async()=>demoUser('supervisor')}));
+  await screen.findByRole('heading',{name:'This space is not available to your account'});
+  assert.equal(screen.queryByRole('navigation',{name:'Workspace navigation'}),null);
 });
 test('product search and numeric sorting work in demo without writes',async()=>{
   mount('/app/products');await screen.findByText('WHITE HANGING HEART T-LIGHT HOLDER');
@@ -1032,24 +1067,55 @@ test('real registration submits customer fields without a client-selected role',
   await screen.findByRole('heading',{name:'Customer sign in'});
 });
 
-test('forgot password uses the generic server message',async()=>{
+test('forgot password opens a generic confirmation with a resend cooldown',async()=>{
   let email;
   mount('/forgot-password',false,()=>({me:async()=>{throw new ApiError(401);},forgotPassword:async value=>{email=value;return {message:'If an eligible account exists, password reset instructions will be sent.'};}}));
   fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'missing@example.test'}});
   fireEvent.click(screen.getByRole('button',{name:'Send reset link'}));
-  await screen.findByRole('status');
+  await screen.findByRole('heading',{name:'Check your email'});
   assert.equal(email,'missing@example.test');
-  assert.match(screen.getByRole('status').textContent,/If an eligible account exists/);
+  assert.match(screen.getByText('If an account exists with this email address, you will receive a password reset link shortly.').textContent,/If an account exists/);
+  assert.equal(screen.getByLabelText('Submitted email address').textContent,'missing@example.test');
+  assert.equal(screen.getByRole('button',{name:/Resend email/}).disabled,true);
+  assert.ok(screen.getByRole('link',{name:'Change email address'}));
+  assert.ok(screen.getByRole('link',{name:'Back to sign in'}));
 });
 
-test('reset link submits its fragment token and redirects to sign-in',async()=>{
+test('reset link submits its fragment token and opens the success confirmation',async()=>{
   const token='a'.repeat(43);let submitted;
   mount(`/reset-password#token=${token}`,false,()=>({me:async()=>{throw new ApiError(401);},resetPassword:async(...args)=>{submitted=args;}}));
   fireEvent.change(screen.getByLabelText('New password'),{target:{value:'Long-New-Password!'}});
   fireEvent.change(screen.getByLabelText('Confirm password'),{target:{value:'Long-New-Password!'}});
   fireEvent.click(screen.getByRole('button',{name:'Reset password'}));
   await waitFor(()=>assert.deepEqual(submitted,[token,'Long-New-Password!']));
-  await screen.findByRole('heading',{name:'Choose your role'});
+  await screen.findByRole('heading',{name:'Password reset successful'});
+  assert.equal(screen.getAllByRole('link',{name:'Back to sign in'}).length,2);
+});
+
+test('reset password visibility controls toggle both fields accessibly',async()=>{
+  mount(`/reset-password#token=${'b'.repeat(43)}`,false,()=>({me:async()=>{throw new ApiError(401);}}));
+  const password=screen.getByLabelText('New password');
+  assert.equal(password.type,'password');
+  fireEvent.click(screen.getByRole('button',{name:'Show new password'}));
+  assert.equal(password.type,'text');
+  fireEvent.click(screen.getByRole('button',{name:'Show confirm password'}));
+  assert.equal(screen.getByLabelText('Confirm password').type,'text');
+});
+
+test('change email returns to forgot password with the submitted address',async()=>{
+  mount({ pathname:'/email-confirmation', state:{ email:'person@example.test',resendAt:Date.now()+60_000 } },false,()=>({me:async()=>{throw new ApiError(401);}}));
+  fireEvent.click(screen.getByRole('link',{name:'Change email address'}));
+  assert.equal((await screen.findByLabelText('Email address')).value,'person@example.test');
+});
+
+test('resend submits the same address and starts a fresh cooldown',async()=>{
+  let requested;
+  mount({ pathname:'/email-confirmation', state:{ email:'person@example.test',resendAt:Date.now()-1 } },false,()=>({
+    me:async()=>{throw new ApiError(401);},forgotPassword:async email=>{requested=email;return {message:'generic'};},
+  }));
+  fireEvent.click(screen.getByRole('button',{name:'Resend email'}));
+  await waitFor(()=>assert.equal(requested,'person@example.test'));
+  assert.equal(screen.getByRole('button',{name:/Resend email/}).disabled,true);
 });
 
 test('password change requires current password and signs out after success',async()=>{
@@ -1077,8 +1143,8 @@ test('dataset preview preserves source codes, historical prices and unknown orig
 test('images match source stock code AND description, never database IDs or countries',()=>{
   const product={product_id:999,stock_code:'85123A',description:'WHITE HANGING HEART T-LIGHT HOLDER'};
   const image=imageFor(product);
-  assert.equal(image.src,'/images/products/85123A.png');
-  assert.match(image.alt,/AI-generated illustration/);
+  assert.equal(new URL(image.src).hostname,'1.bonami.cz');
+  assert.match(image.alt,/Reference photo/);
   assert.equal(imageFor({...product,description:'Unrelated item'}),null);
   assert.equal(imageFor({...product,stock_code:'UNKNOWN'}),null);
   const inventoryNote = {stock_code:'85096',description:'label mix up'};
@@ -1093,13 +1159,26 @@ test('images match source stock code AND description, never database IDs or coun
 test('all local illustrations exist and preview products have matching mappings',()=>{
   const illustrated=products.filter(row=>imageFor(row));
   assert.equal(illustrated.length,188);
-  for(const row of illustrated){const image=imageFor(row);assert.ok(existsSync('public'+image.src));}
+  for(const row of illustrated){const image=imageFor(row);if(image.kind==='illustration')assert.ok(existsSync('public'+image.src));}
+
 });
-test('failed image loading shows an honest placeholder',()=>{
+test('preview attaches reference photos only to individually mapped products',async()=>{
+  const {items}=await createDemoApi().list('catalog/products');
+  assert.equal(items.length,12);
+  const photographed=items.filter(row=>imageFor(row));
+  assert.equal(photographed.length,12);
+  assert.equal(new Set(photographed.map(row=>imageFor(row).src)).size,12);
+  const api=createDemoApi();
+  const pages=await Promise.all([1,2,3,4,5].map(page=>api.list('catalog/products',{page})));
+  const localPhotos=pages.flatMap(page=>page.items).filter(row=>imageFor(row,{localDemo:true}));
+  assert.equal(localPhotos.length,20);
+  assert.equal(new Set(localPhotos.map(row=>imageFor(row,{localDemo:true}).src)).size,20);
+});
+test('failed image loading shows that the product photo is unavailable',()=>{
   render(<ProductArt product={{stock_code:'85123A',description:'WHITE HANGING HEART T-LIGHT HOLDER'}}/>);
-  const image=screen.getByRole('img',{name:/AI-generated illustration/});
+  const image=screen.getByRole('img',{name:/Reference photo/});
   fireEvent.error(image);
-  assert.ok(screen.getByText('PHOTO NOT AVAILABLE'));
+  assert.ok(screen.getByLabelText('Product photo unavailable'));
 });
 
 test('full offline catalog is searchable and paginated beyond the illustrated sample',async()=>{
@@ -1132,11 +1211,14 @@ test('Team & access lets a Super Admin update an existing account by email', asy
     changeAccountRole: async body => { submitted = body; return body; },
   }));
   fireEvent.click(await screen.findByRole('link', { name: 'Change account role' }));
-  assert.equal(screen.queryByRole('option', { name: 'Expense Manager' }), null);
+  const roleOptions = Array.from(screen.getByLabelText('New role').options, option => option.value);
+  assert.ok(roleOptions.includes('expense_manager'));
+  assert.equal(roleOptions.includes('expense_demo'), false);
   fireEvent.change(screen.getByLabelText('Account email'), { target: { value: 'user@example.test' } });
   fireEvent.change(screen.getByLabelText('New role'), { target: { value: 'supervisor' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save role' }));
-  assert.match((await screen.findByRole('status')).textContent, /Read-Only Admin/);
+  await waitFor(() => assert.deepEqual(submitted, { email: 'user@example.test', role: 'supervisor' }));
+  assert.ok(document.body.textContent.includes('Read-Only Admin'));
   assert.deepEqual(submitted, { email: 'user@example.test', role: 'supervisor' });
 });
 

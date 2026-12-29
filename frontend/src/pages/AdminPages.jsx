@@ -4,12 +4,13 @@ import { ArrowUpRight, Package, Users, Receipt, PoundSterling, Plus, Search, Dow
 import { useApp } from '../contexts/AppContext';
 import { useResource } from '../hooks/useResource';
 import { Badge, Bars, DataTable, Empty, Modal, PageHeading, Pagination, ProductArt, ResourceState, Stat } from '../components/UI';
-import { money, pence, roles, unavailable } from '../services/policy';
+import { money, pence, roles, unavailable, workspacePath } from '../services/policy';
 import { provenance } from '../services/product-images';
 import { products, customers, invoices, expenses } from '../demo/fixtures';
 import TeamAccountDialog, { teamRoles } from './TeamAccountDialog';
 import LiveFinance from './LiveFinance';
 import FinancialPerformance from './FinancialPerformance';
+import SalesSummary from './SalesSummary';
 import { AdminExtras } from '../components/StoreExtras';
 import OperationsOverview from '../components/OperationsOverview';
 import ProductDialog from './ProductDialog';
@@ -37,11 +38,13 @@ export function Overview() {
     <section className="insight-strip"><ShieldCheck/><div><strong>A workspace you can trust</strong><p>{demo ? 'This workspace never connects to PostgreSQL. Demo actions are never real transactions.' : 'The API remains the authority for access. Team changes require administrator access.'}</p></div></section></>;
 }
 function RecentInvoices() {
-  return <section className="panel"><div className="panel-heading"><h2>Recent transactions</h2><Link to="/app/invoices">View all <ArrowUpRight size={15}/></Link></div>{[...invoices].sort((a,b) => b.invoice_date.localeCompare(a.invoice_date)).slice(0,4).map(row => <div className="rank-row" key={row.invoice_id}><span className="square-icon"><Receipt size={19}/></span><div><Link to={`/app/invoices/${row.invoice_id}`}>{row.invoice_no}</Link><small>{row.customer.country} · {row.invoice_date.slice(0,10)}</small></div><strong>{money(row.total)}</strong></div>)}</section>;
+  const { user } = useApp();
+  return <section className="panel"><div className="panel-heading"><h2>Recent transactions</h2><Link to={workspacePath(user.role, 'invoices')}>View all <ArrowUpRight size={15}/></Link></div>{[...invoices].sort((a,b) => b.invoice_date.localeCompare(a.invoice_date)).slice(0,4).map(row => <div className="rank-row" key={row.invoice_id}><span className="square-icon"><Receipt size={19}/></span><div><Link to={workspacePath(user.role, `invoices/${row.invoice_id}`)}>{row.invoice_no}</Link><small>{row.customer.country} · {row.invoice_date.slice(0,10)}</small></div><strong>{money(row.total)}</strong></div>)}</section>;
 }
 function BestSellers() {
+  const { user } = useApp();
   const ranked = products.map(product => ({ ...product, units: invoices.flatMap(row => row.items).filter(item => item.product.product_id === product.product_id).reduce((total,item) => total+item.quantity,0) })).sort((a,b) => b.units-a.units);
-  return <section className="panel"><div className="panel-heading"><h2>Best-selling products</h2><Badge>Demo units</Badge></div>{ranked.slice(0,4).map((row,i) => <div className="rank-row" key={row.product_id}><span className="rank">0{i+1}</span><div><Link to={`/app/products/${row.product_id}`}>{row.description}</Link><small>{row.stock_code}</small></div><strong>{row.units} units</strong></div>)}</section>;
+  return <section className="panel"><div className="panel-heading"><h2>Best-selling products</h2><Badge>Demo units</Badge></div>{ranked.slice(0,4).map((row,i) => <div className="rank-row" key={row.product_id}><span className="rank">0{i+1}</span><div><Link to={workspacePath(user.role, `products/${row.product_id}`)}>{row.description}</Link><small>{row.stock_code}</small></div><strong>{row.units} units</strong></div>)}</section>;
 }
 export function Reports() {
   const { demo, user } = useApp();
@@ -50,8 +53,9 @@ export function Reports() {
       <div className="button-group" style={{ flexWrap: "wrap", marginBottom: 16 }} role="group" aria-label="Report view">
         <button className={report === "orders" ? "button primary" : "button secondary"} aria-pressed={report === 'orders'} onClick={() => setReport('orders')}>Order reports</button>
         <button className={report === "financial" ? "button primary" : "button secondary"} aria-pressed={report === 'financial'} onClick={() => setReport('financial')}>Financial performance</button>
+        <button className={report === "sales" ? "button primary" : "button secondary"} aria-pressed={report === 'sales'} onClick={() => setReport('sales')}>Historical sales</button>
       </div>
-      {report === 'financial' ? <FinancialPerformance/> : <LiveFinance filters/>}
+      {report === 'sales' ? <SalesSummary/> : report === 'financial' ? <FinancialPerformance/> : <LiveFinance filters/>}
     </>}</>;
 }
 export function TeamAccounts() {

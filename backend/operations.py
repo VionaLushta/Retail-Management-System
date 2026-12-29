@@ -14,6 +14,8 @@ from . import auth, eur_checkout, store_extras
 from .account_database import account_connection
 from .communication import notify, publish_order_event
 from .logistics import ShipmentUpdate, audit_event, move_shipment
+from .communication import email_allowed
+from .order_email import send_payment_confirmation
 from .orders import CUSTOMER, OrderID, QuoteRequest
 
 router=APIRouter(prefix='/api',tags=['operational retail'])
@@ -236,18 +238,25 @@ def invoice(order_id: OrderID,user=Depends(auth.get_current_user)):
 
 
 @router.post('/operational-invoices/{order_id}/payments',dependencies=[ADMIN,MUTATION])
-def post_payment(order_id: OrderID,payload: FinancialEvent,actor=Depends(auth.get_current_user)):
+def post_payment(order_id: OrderID,payload: FinancialEvent,tasks: BackgroundTasks,
+                 actor=Depends(auth.get_current_user)):
     try:
         with account_connection() as db:
             db.execute('SELECT public.post_operational_payment(%s,%s,%s,%s,%s,%s)',
                        (order_id,payload.request_id,payload.kind,payload.amount,payload.reference,actor['user_id']))
             if payload.kind=='refund':
                 publish_order_event(db,order_id,'refund_recorded',sequence=payload.request_id)
-            return invoice_data(db,order_id,actor,include_private=True)
+            result=invoice_data(db,order_id,actor,include_private=True)
+            recipient=db.execute("""SELECT u.email,to_jsonb(u)->'notification_preferences' AS notification_preferences
+                FROM public.customer_orders o JOIN public.users u USING(user_id) WHERE o.order_id=%s""",
+                (order_id,)).fetchone()
     except (CheckViolation,UniqueViolation) as exc:
         raise HTTPException(409,'Duplicate reference, missing collection evidence, or amount exceeds the eligible balance.') from exc
     except UndefinedFunction as exc:
         raise HTTPException(503,'Payment recording is unavailable.') from exc
+    if payload.kind=='payment' and email_allowed(recipient,'payment'):
+        tasks.add_task(send_payment_confirmation,recipient['email'],result,payload.amount)
+    return result
 
 
 def render_invoice(data):

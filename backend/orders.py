@@ -15,7 +15,7 @@ from .account_database import account_connection
 from .communication import email_allowed, publish_order_event
 from .database import DatabaseAccessError
 from .kosovo import KosovoAddressDetails
-from .order_email import send_order_confirmation, send_order_status
+from .order_email import send_confirmed_invoice, send_order_confirmation, send_order_status
 from .routes import DB, STOCK_VALUE
 from .pricing import EFFECTIVE_PRICE
 from .schemas import Page
@@ -284,6 +284,9 @@ def update_status(order_id: OrderID, payload: StatusChange, tasks: BackgroundTas
         recipient = db.execute('SELECT email,to_jsonb(users)->\'notification_preferences\' AS notification_preferences FROM public.users WHERE user_id=%s', (row['user_id'],)).fetchone()
     if email_allowed(recipient, 'delivery' if payload.status in ('shipped','delivered') else 'order'):
         tasks.add_task(send_order_status, recipient['email'], order_id, payload.status)
+        if payload.status == 'confirmed':
+            tasks.add_task(send_confirmed_invoice, recipient['email'], order_id,
+                           {'user_id': actor['user_id'], 'role': actor['role']})
     return updated
 
 

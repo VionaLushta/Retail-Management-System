@@ -1,6 +1,20 @@
 # Illustrative product assets
 
 These PNGs are AI-generated interpretations of product descriptions, not
+
+The catalog currently uses retailer-hosted reference photos for the first 12
+products in the demo. The full mapping is in `src/services/product-images.js`.
+The generated assets described below are no longer used by the catalog.
+
+| Stock code | Photo source |
+| --- | --- |
+| 85123A | [Bonami](https://www.bonami.cz/p/plechovy-svicen-ve-tvaru-srdce-bily) |
+| 71053 | [IKEA](https://www.ikea.com/cz/en/p/borrby-lantern-for-block-candle-in-outdoor-white-30270142/) |
+| 84029G | [Countyfetes](https://www.countyfetes.co.uk/product-search/party-supplies/product/Hot-Water-Bottle-Large-Soft-Knit-Cover-National-Flag-Colours-Union-Jack.html) |
+
+## Previous illustrations
+
+These eight PNGs are AI-generated interpretations of product descriptions, not
 verified photographs of the original products. Each is visibly labelled
 "AI illustration" in the UI and has a descriptive alternative text. Exact colors,
 shape, materials and styling are not verified product specifications.

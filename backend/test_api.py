@@ -6,10 +6,12 @@ import os
 from pathlib import Path
 import socket
 import runpy
+import re
 import warnings
 import subprocess
 import sys
 import time
+import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.request import urlopen
@@ -57,6 +59,25 @@ class APITests(unittest.TestCase):
 
     def tearDown(self):
         app.dependency_overrides.clear()
+
+    def test_sales_summary_real_aggregates_and_empty_range(self):
+        summary = self.get('/api/reports/sales', start='2010-12-01', end='2010-12-01')
+        self.assertEqual(summary['total_products'], 160)
+        self.assertEqual(summary['invoice_count'], 6)
+        self.assertEqual(summary['cancellation_count'], 1)
+        self.assertEqual(Decimal(summary['returns']), Decimal('27.50'))
+        self.assertEqual(Decimal(summary['gross_sales']), Decimal('382.40'))
+        self.assertEqual(Decimal(summary['net_sales']), Decimal('354.90'))
+        self.assertEqual(summary['monthly'][0]['label'], '2010-12')
+        self.assertEqual(summary['countries'][0]['label'], 'Unknown')
+        self.assertEqual(self.get('/api/reports/sales', start='2011-01-01')['invoice_count'], 0)
+        response = self.client.get('/api/reports/sales', params={'start': '2011-01-01', 'end': '2010-12-01'})
+        self.assertEqual(response.status_code, 422)
+
+    def test_sales_summary_staff_permissions(self):
+        for role, status in [('supervisor', 200), ('customer', 403), ('payment_admin', 403)]:
+            app.dependency_overrides[get_current_user] = lambda: {'role': role}
+            self.assertEqual(self.client.get('/api/reports/sales').status_code, status)
 
     def test_products_pagination_and_total(self):
         a = self.get('/api/products', page_size=3)
@@ -331,6 +352,38 @@ runpy.run_module('backend.main', run_name='__main__')
             if proc.poll() is None:
                 proc.kill()
             proc.wait(timeout=10)
+
+    def test_launcher_uses_ephemeral_port_for_isolated_subprocess(self):
+        env = dict(os.environ, APP_ENV='test', DB_ENV='local', RETAIL_EPHEMERAL_TEST_PORT='1')
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            log = Path(tmp) / 'launcher.log'
+            with log.open('wb') as stream:
+                proc = subprocess.Popen([sys.executable, '-B', '-m', 'backend.main'], cwd=ROOT, env=env,
+                    stdout=stream, stderr=stream,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                try:
+                    for _ in range(100):
+                        match = re.search(r'Uvicorn running on http://127\.0\.0\.1:(\d+)', log.read_text())
+                        if match:
+                            break
+                        self.assertIsNone(proc.poll(), 'Local launcher exited before becoming ready.')
+                        time.sleep(.1)
+                    else:
+                        self.fail('Loopback launcher did not start.')
+                    for _ in range(20):
+                        try:
+                            with urlopen(f'http://127.0.0.1:{match[1]}/openapi.json', timeout=5) as response:
+                                self.assertEqual(json.load(response)['info']['title'], 'Retail Management System')
+                            break
+                        except (OSError, TimeoutError):
+                            if proc.poll() is not None:
+                                self.fail('Loopback launcher exited before serving OpenAPI.')
+                            time.sleep(.1)
+                    else:
+                        self.fail('Loopback launcher did not serve OpenAPI.')
+                finally:
+                    proc.terminate()
+                    proc.wait(timeout=10)
 
 
 if __name__ == '__main__':

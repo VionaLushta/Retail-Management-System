@@ -11,7 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from . import auth
 from .account_database import account_connection
 from .communication import email_allowed, publish_order_event
-from .order_email import send_order_status
+from .order_email import send_order_status, send_shipping_confirmation
 from .orders import OrderID, kosovo_columns, order_actor
 from .routes import pattern
 from .kosovo import Municipality
@@ -315,10 +315,15 @@ def move_shipment(order_id, payload, user, *, assigned=False, tasks=None):
             publish_order_event(db, order_id, 'cash_collected')
         recipient = None
         if tasks is not None and payload.status in ('in_transit','out_for_delivery','delivered','failed','rescheduled'):
-            recipient=db.execute("""SELECT u.email,to_jsonb(u)->'notification_preferences' AS notification_preferences
+            recipient=db.execute("""SELECT u.email,to_jsonb(u)->'notification_preferences' AS notification_preferences,
+                    s.tracking_code AS tracking_reference
                 FROM public.customer_orders o JOIN public.users u USING(user_id)
+                JOIN public.logistics_shipments s USING(order_id)
                 WHERE o.order_id=%s AND u.is_active""",(order_id,)).fetchone()
     if recipient and email_allowed(recipient,'delivery'):
         status='shipped' if payload.status=='in_transit' else payload.status
-        tasks.add_task(send_order_status,recipient['email'],order_id,status)
+        if status == 'shipped':
+            tasks.add_task(send_shipping_confirmation,recipient['email'],order_id,recipient['tracking_reference'])
+        else:
+            tasks.add_task(send_order_status,recipient['email'],order_id,status)
     return {'status': payload.status, 'collection_status': collection}

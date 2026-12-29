@@ -65,6 +65,33 @@ My Account lets customers edit their names and view their own order history.
 Super Admin manages statuses under Orders. Placing orders requires sign-in. SMTP account and order
 notifications use the backend's Gmail configuration in `backend/.env`.
 
+Preview mode includes all 4,070 distinct StockCodes from the supplied Online Retail.xlsx,
+with the first positive historical row price per StockCode and a source-row number.
+All 541,909 source rows were scanned. 3,938 codes have a positive historical price;
+132 have no positive price and explicitly show Price unavailable (no cart addition).
+These are not live database results or verified current prices. Other preview
+customers, invoices, users, expenses and reports remain synthetic. No original
+customer IDs or real invoice data are exported into frontend fixtures.
+
+Eight local AI-generated product illustrations are matched by stock code and
+normalized description. Other products display an illustration based on their
+description, with a generic parcel illustration when no category matches.
+Staff and customer views share the same mapping. See public/images/products/README.md. Country
+of manufacture is unavailable. Source Country is a transaction/customer location,
+not product origin. Flags and product descriptions do not prove manufacture origin.
+
+To collect Google Images candidates, set `SERPAPI_API_KEY` in the local terminal
+and run `node frontend/tools/find-product-photos.mjs 20` from the repository root.
+The number caps searches for each run. Results are saved to the ignored
+`frontend/product-photo-candidates.jsonl` file. Subsequent runs skip its stock
+codes. Review the candidates before adding them to `src/services/product-images.js`.
+
+Live catalog prices come only from the API. The tab-memory cart is a preview, not
+a price/stock reservation, and checkout remains disabled. Own history uses only
+`/api/my/invoices`; summary information never calls staff-only detail endpoints.
+A separately operator-controlled backend restart is needed to load new routes;
+this implementation did not start/restart FastAPI or connect to Neon.
+
 ## Existing API wiring
 
 - POST `/api/auth/login`, GET `/api/auth/me`, POST `/api/auth/logout`.

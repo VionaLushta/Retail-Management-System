@@ -138,8 +138,9 @@ def staff(search: str = Query('', max_length=100), user=member):
     if user['role'] == 'customer':
         raise HTTPException(403, 'Staff directory unavailable.')
     roles = ['super_admin', 'logistics_manager', 'customer', 'courier'] if user['role'] == 'super_admin' else ['super_admin']
+    email_column = "to_jsonb(users)->>'email' AS email" if user['role'] == 'super_admin' else 'NULL::text AS email'
     with account_connection() as db:
-        return db.execute("""SELECT user_id::text,first_name,last_name,role FROM public.users
+        return db.execute(f"""SELECT user_id::text,first_name,last_name,role,{email_column} FROM public.users
             WHERE is_active AND user_id<>%s AND role=ANY(%s)
             AND strpos(lower(concat_ws(' ',first_name,last_name)),lower(%s))>0
             ORDER BY first_name,last_name,user_id LIMIT 200""",

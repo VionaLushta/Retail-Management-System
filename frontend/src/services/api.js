@@ -227,6 +227,29 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
     updateStock: (id, expectedQuantity, stockQuantity) => request(`/inventory/${id}`, {
       method: 'PATCH', body: { expected_quantity: expectedQuantity, stock_quantity: stockQuantity },
     }),
+    salesSummary({ start, end, signal } = {}) {
+      const params = new URLSearchParams();
+      if (start) params.set('start', start);
+      if (end) params.set('end', end);
+      return request(`/reports/sales${params.size ? '?' + params : ''}`, { signal });
+    },
+    expenseList(filters, { signal } = {}) {
+      return request(`/expenses?${new URLSearchParams(filters)}`, { signal });
+    },
+    expenseLookups: ({ signal } = {}) => request('/expenses/lookups', { signal }),
+    expenseBudgets: ({ signal } = {}) => request('/expenses/budgets', { signal }),
+    expenseAudit: ({ signal } = {}) => request('/expenses/audit', { signal }),
+    expenseDetail: id => request(`/expenses/${Number(id)}`),
+    saveExpense: (body, id) => request(id ? `/expenses/${Number(id)}` : '/expenses', { method: id ? 'PUT' : 'POST', body }),
+    expenseAction(id, action, body) {
+      if (!['archive', 'submit', 'decision', 'payment'].includes(action)) throw new ApiError(404);
+      return request(`/expenses/${Number(id)}/${action}`, { method: 'POST', body });
+    },
+    addExpenseLookup(kind, name) {
+      if (!['categories', 'suppliers'].includes(kind)) throw new ApiError(404);
+      return request(`/expenses/lookups/${kind}`, { method: 'POST', body: { name } });
+    },
+    addExpenseBudget: body => request('/expenses/budgets', { method: 'POST', body }),
     lookupAccount: email => request('/auth/accounts/lookup', { method: 'POST', body: { email } }),
     list(resource, { page = 1, search = '', availableOnly = false, lowStock = false,
       catalogStatus, category, minPrice, maxPrice, country, year, orderStatus, status, role, start, end, group, currency, sort, direction, signal } = {}) {

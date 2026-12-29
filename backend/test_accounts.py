@@ -186,6 +186,11 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.mail.call_count,3)
 
     def test_all_roles_get_exactly_one_email_per_credential_login(self):
+        if 'expense_manager' in auth.ROLES:
+            self.db.connection.execute('INSERT INTO users VALUES (?,?,?,?,?,?,?,?)',
+                (999, 'Synthetic', 'User', 'expense_manager@example.test', self.encoded,
+                 'expense_manager', True, 0))
+            self.db.connection.commit()
         for role in auth.ROLES:
             self.assertEqual(self.login(role).status_code,200)
             self.assertEqual(self.mail.call_args.args,({'email':role+'@example.test','role':role},'login'))
@@ -287,9 +292,15 @@ class AccountTests(unittest.TestCase):
 
     def test_reset_stores_only_hash_consumes_once_and_revokes_old_sessions(self):
         self.assertEqual(self.login().status_code,200)
+        before = datetime.now(timezone.utc)
         token=self.request_reset()
         rows=self.db.connection.execute('SELECT * FROM password_reset_tokens').fetchall()
         self.assertEqual(rows[0]['token_hash'],sha256(token.encode()).hexdigest())
+        created_at = rows[0]['created_at'] if isinstance(rows[0]['created_at'], datetime) else datetime.fromisoformat(rows[0]['created_at'])
+        expires_at = rows[0]['expires_at'] if isinstance(rows[0]['expires_at'], datetime) else datetime.fromisoformat(rows[0]['expires_at'])
+        self.assertGreaterEqual((expires_at - created_at).total_seconds(), 30 * 60 - 1)
+        self.assertLessEqual((expires_at - created_at).total_seconds(), 30 * 60 + 1)
+        self.assertGreaterEqual(created_at, before - timedelta(seconds=1))
         self.assertNotIn(token,str([dict(r) for r in rows]))
         self.mail.reset_mock()
         self.assertEqual(self.reset(token).status_code,200)
@@ -303,6 +314,13 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/auth/me').status_code,401)
         self.client.cookies.clear()
         self.assertEqual(self.login(password=self.new_password).status_code,200)
+
+    def test_failed_resend_does_not_invalidate_previously_issued_reset_link(self):
+        old_token = self.request_reset()
+        with patch.object(accounts, 'notify_reset_link', return_value=False):
+            response = self.client.post('/api/auth/forgot-password', json={'email':'customer@example.test'})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(self.reset(old_token).status_code, 200)
 
     def test_expired_wrong_superseded_tokens_and_password_validation(self):
         expired=self.request_reset()

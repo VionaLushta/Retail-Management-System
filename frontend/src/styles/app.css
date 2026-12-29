@@ -167,6 +167,22 @@
   background: #e7eedc;
 }
 
+.auth-confirmation { display: grid; gap: 14px; min-width: 0; }
+.auth-confirmation .auth-back { justify-self: start; }
+.auth-confirmation-icon { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 16px; color: #315d3e; background: #e7eedc; }
+.auth-confirmation h1 { margin: 0; }
+.auth-confirmation p { margin: 0; line-height: 1.6; }
+.auth-confirmation-email { padding: 12px 14px; border: 1px solid #d9e4d3; border-radius: 9px; background: #f4f7ef; color: var(--forest); overflow-wrap: anywhere; }
+.auth-confirmation .button { display: flex; align-items: center; justify-content: center; min-height: 46px; text-decoration: none; }
+.auth-confirmation .auth-change-email { margin-top: 0; }
+.auth-confirmation-signin { margin-top: 2px; }
+.password-field { display: flex; align-items: center; position: relative; min-width: 0; }
+.password-field input { min-width: 0; width: 100%; padding-right: 48px; }
+.password-field .password-visibility { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; background: transparent; color: var(--forest); }
+.password-field .password-visibility:hover { background: #e7eedc; }
+:root[data-theme=dark] .auth-confirmation-email { background: #25372c; border-color: #425747; color: #e8efe4; }
+:root[data-theme=dark] .auth-confirmation-icon { background: #314b38; color: #b9d8b4; }
+
 .store-hero-photo {
   min-height: 320px;
   aspect-ratio: 4 / 3;
@@ -429,3 +445,14 @@
   .store-section.checkout-page .cart-line-total { grid-column: 2; }
   .store-section.checkout-page .cart-remove { grid-column: 3; grid-row: 1; }
 }
+
+.sales-filters { display: flex; align-items: end; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.sales-filters label { display: grid; gap: .35rem; }
+.sales-filters input { padding: .55rem; border: 1px solid #cbd6cf; border-radius: .4rem; background: white; }
+.sales-chart-row { display: grid; grid-template-columns: minmax(5rem,1fr) minmax(3rem,2fr) auto; align-items: center; gap: .55rem; margin: .5rem 0; }
+.sales-chart-row button { text-align: left; background: transparent; border: 0; color: inherit; overflow-wrap: anywhere; }
+.sales-chart-row button[aria-pressed="true"] { text-decoration: underline; font-weight: 700; }
+.sales-chart-row meter { width: 100%; }
+[data-workspace="super_admin"] .sidebar nav a.active { background: #39335e; }
+[data-workspace="supervisor"] .sidebar nav a.active { background: #234462; }
+[data-workspace="expense_demo"] .sidebar nav a.active { background: #205044; }

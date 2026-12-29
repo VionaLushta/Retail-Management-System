@@ -38,6 +38,22 @@ class EmailTests(unittest.TestCase):
         connection = self.smtp.return_value.__enter__.return_value
         connection.login.assert_called_once_with('production@example.test', 'test-app-password')
 
+    def test_pdf_invoice_is_attached_without_recipient_copy(self):
+        self.assertTrue(mail.send_email(self.user['email'], 'Invoice', 'Attached invoice',
+            attachments=[('RS-42.pdf', b'%PDF-1.4 synthetic invoice', 'application/pdf')]))
+        message = self.smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        self.assertEqual(message['To'], self.user['email'])
+        self.assertIsNone(message['Cc'])
+        self.assertIsNone(message['Bcc'])
+        pdf = next(part for part in message.iter_attachments() if part.get_content_type() == 'application/pdf')
+        self.assertEqual(pdf.get_filename(), 'RS-42.pdf')
+        self.assertEqual(pdf.get_payload(decode=True), b'%PDF-1.4 synthetic invoice')
+
+    def test_invalid_pdf_attachment_is_rejected_before_smtp(self):
+        self.assertFalse(mail.send_email(self.user['email'], 'Invoice', 'Attached invoice',
+            attachments=[('RS-42.pdf', b'not a pdf', 'application/pdf')]))
+        self.smtp.assert_not_called()
+
     def test_login_templates_match_authenticated_roles_and_use_utc(self):
         moment = datetime(2026, 11, 15, 12, 30, tzinfo=timezone.utc)
         self.assertTrue(mail.notify_account_event(self.user, 'login', occurred_at=moment))
@@ -177,8 +193,8 @@ class EmailTests(unittest.TestCase):
         html = message.get_body(preferencelist=('html',)).get_content()
         self.assertIn(link, plain)
         self.assertIn(f'href="{link}"', html)
-        self.assertIn('15 minutash', plain)
-        self.assertIn('vetëm një herë', plain)
+        self.assertIn('30 minutes', plain)
+        self.assertIn('only be used once', plain)
 
     def test_rejects_multi_recipient_or_injected_header_before_smtp(self):
         for address in ('a@example.test,b@example.test', 'a@example.test\r\nBcc: b@example.test'):

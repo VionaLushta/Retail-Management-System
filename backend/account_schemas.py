@@ -56,19 +56,20 @@ def validate_password(value):
         raise ValueError('Password must contain 12-128 characters, at most 512 UTF-8 bytes.')
 
 
-AccountRole = Literal['super_admin', 'supervisor', 'logistics_manager', 'courier', 'customer']
+AccountRole = Literal['super_admin', 'supervisor', 'payment_admin', 'logistics_manager', 'courier', 'customer', 'expense_manager']
+AssignableAccountRole = Literal['super_admin', 'supervisor', 'customer', 'expense_manager']
 
 
 class StaffAccountRequest(RegisterRequest):
-    role: AccountRole
+    role: AssignableAccountRole
 
 
 class AccountRoleRequest(EmailRequest):
-    role: AccountRole
+    role: AssignableAccountRole
 
 
 class TeamAccountUpdate(AccountProfile):
-    role: Literal['super_admin', 'supervisor', 'payment_admin', 'logistics_manager', 'courier', 'customer']
+    role: AccountRole
     is_active: bool = Field(strict=True)
 
 

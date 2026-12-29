@@ -21,8 +21,8 @@ from .routes import ID, TEAM_COLUMNS
 from .schemas import AuthUser
 
 logger = logging.getLogger(__name__)
-RESET_MINUTES = 15
-PUBLIC_FORGOT_MESSAGE = 'If an eligible account exists, password reset instructions will be sent.'
+RESET_MINUTES = 30
+PUBLIC_FORGOT_MESSAGE = 'If an account exists with this email address, you will receive a password reset link shortly.'
 account_attempts = defaultdict(deque)
 rate_lock = Lock()
 router = APIRouter(prefix='/api/auth', tags=['accounts'], dependencies=[Depends(auth.same_origin)])
@@ -98,8 +98,6 @@ def issue_reset(email):
             if not user or not user['is_active'] or user['role'] not in auth.ROLES:
                 return
             now = datetime.now(timezone.utc)
-            db.execute('''UPDATE public.password_reset_tokens SET consumed_at=%s
-                WHERE user_id=%s AND consumed_at IS NULL''', (now, user['user_id']))
             db.execute('''INSERT INTO public.password_reset_tokens
                 (token_hash,user_id,credential_version,created_at,expires_at,consumed_at)
                 VALUES (%s,%s,%s,%s,%s,NULL)''',
@@ -108,6 +106,14 @@ def issue_reset(email):
         # Fragment keeps the token out of HTTP request URLs and access logs.
         if not notify_reset_link(user, origin + '/reset-password#token=' + raw_token):
             logger.info('account_reset email_not_confirmed')
+            return
+        # Supersede old links only after the mail relay accepted the new message.
+        # A rejected or uncertain delivery must not destroy a previously delivered link.
+        stage = 'supersede_tokens'
+        with account_connection() as db:
+            db.execute('''UPDATE public.password_reset_tokens SET consumed_at=%s
+                WHERE user_id=%s AND token_hash<>%s AND consumed_at IS NULL''',
+                (datetime.now(timezone.utc), user['user_id'], digest))
     except Exception as exc:
         logger.warning('account_reset failed stage=%s error_type=%s', stage, type(exc).__name__)
 

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Eye, LockKeyhole, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, LockKeyhole, Receipt, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { roles, superAdminReturn } from '../services/policy';
 import AuthLayout from '../components/AuthLayout';
@@ -9,6 +9,7 @@ const choices = [
   { slug: 'super-admin', role: 'super_admin', icon: ShieldCheck, description: 'Manage team accounts and view business records.' },
   { slug: 'read-only-admin', role: 'supervisor', icon: Eye, description: 'View products, customers and invoices.' },
   { slug: 'finance', role: 'payment_admin', icon: ShieldCheck, description: 'Review invoices and payment history.' },
+  { slug: 'expense-manager', role: 'expense_manager', icon: Receipt, description: 'Manage your submitted expenses and budgets.' },
   { slug: 'courier', role: 'courier', icon: Truck, description: 'Update your assigned deliveries.' },
   { slug: 'logistics-manager', role: 'logistics_manager', icon: Truck, description: 'Manage couriers, shipments and payment collection.' },
   { slug: 'customer', role: 'customer', icon: ShoppingBag, description: 'Browse the catalog and view your invoices.' },
@@ -112,6 +113,7 @@ export default function Login() {
         <span className="login-icon"><LockKeyhole aria-hidden="true"/></span>
         {notice && <p role="status" className="notice">{notice}</p>}
         {user ? <SwitchAccount user={user} choice={choice}/> : choice ? <RoleSignIn key={choice.role} choice={choice} loading={loading}/> : <>
+          <Link className="back-link auth-back" to="/store"><ArrowLeft size={16} aria-hidden="true"/> Back to store</Link>
           <h1>Choose your role</h1>
           <p>Sign in to shop or open your staff workspace.</p>
           <div className="auth-role-grid">

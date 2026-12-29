@@ -61,6 +61,8 @@ Thumbs.db
 *.sql
 !/database/schema.sql
 !/database/migrations/**/*.sql
+!/database/rollbacks/003_expense_workspace.sql
+!/database/rollbacks/004_expense_access.sql
 *.7z
 *.tar
 *.tar.gz
@@ -73,6 +75,7 @@ Thumbs.db
 /backups/
 /local-artifacts/
 /artifacts/
+/frontend/product-photo-candidates.jsonl
 *.pem
 *.key
 *.pfx

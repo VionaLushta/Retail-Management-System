@@ -90,6 +90,23 @@
 .comm-compose .comm-upload label { margin-bottom:3px; }
 .comm-upload small { display:block; }
 .comm-demo-panel { background:var(--comm-panel); border:1px solid var(--comm-border); border-radius:14px; min-height:270px; }
+.modal.comm-compose-dialog { width:min(1040px,calc(100vw - 40px)); max-width:none; max-height:min(90vh,900px); padding:0; overflow:auto; background:var(--comm-panel); color:inherit; border:1px solid var(--comm-border); border-radius:16px; box-shadow:0 24px 80px #152d2340; }
+.modal.comm-compose-dialog::backdrop { background:#10251d80; backdrop-filter:blur(2px); }
+.modal.comm-compose-dialog > header { position:sticky; top:0; z-index:2; margin:0; padding:16px 22px; border-bottom:1px solid var(--comm-border); background:var(--comm-panel); }
+.modal.comm-compose-dialog > header h2 { font-size:1.15rem; }
+.comm-compose-dialog .comm-compose { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding:20px clamp(16px,4vw,42px) 24px; }
+.comm-compose-dialog .comm-compose > label { display:grid; grid-template-columns:140px minmax(0,1fr); align-items:center; gap:14px; margin:0; }
+.comm-compose-dialog .comm-compose > label:has(textarea), .comm-compose-dialog .comm-compose > label:has(input[type="file"]) { align-items:start; }
+.comm-compose-dialog .comm-compose input,.comm-compose-dialog .comm-compose select,.comm-compose-dialog .comm-compose textarea { width:100%; min-width:0; box-sizing:border-box; }
+.comm-compose-dialog .comm-compose textarea { min-height:210px; resize:vertical; }
+.comm-compose-dialog .comm-compose .comm-upload { display:grid; grid-template-columns:140px minmax(0,1fr); gap:6px 14px; align-items:start; margin:0; }
+.comm-compose-dialog .comm-compose .comm-upload > label { display:contents; }
+.comm-compose-dialog .comm-compose > button { justify-self:end; min-width:170px; }
+@media (max-width:680px) {
+  .modal.comm-compose-dialog { width:calc(100vw - 16px); max-height:calc(100dvh - 16px); border-radius:12px; }
+  .comm-compose-dialog .comm-compose > label,.comm-compose-dialog .comm-compose .comm-upload { grid-template-columns:minmax(0,1fr); gap:6px; }
+  .comm-compose-dialog .comm-compose > button { justify-self:stretch; width:100%; }
+}
 @media (max-width:940px) {
   .comm-workspace .comm-grid { grid-template-columns:minmax(200px,260px) minmax(0,1fr); }
   .comm-folders { grid-column:1/-1; flex-direction:row; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--comm-border); padding:8px; }

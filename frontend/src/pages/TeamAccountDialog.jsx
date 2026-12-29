@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Modal } from '../components/UI';
 import { useApp } from '../contexts/AppContext';
 
-export const teamRoles = ['super_admin', 'supervisor', 'payment_admin', 'customer'];
+export const teamRoles = ['super_admin', 'supervisor', 'expense_manager', 'customer'];
 
 export default function TeamAccountDialog({ row, deactivate, onClose, onSaved }) {
   const { accountApi } = useApp();

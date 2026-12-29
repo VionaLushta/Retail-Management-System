@@ -42,3 +42,41 @@ def send_order_confirmation(customer, receipt, items):
     body = '\n'.join([subject, '', *summary, '', 'Produktet', *products, '', total])
     html = render_email(subject, summary, items=products, total=total)
     return send_email(customer['email'], subject, body, html=html)
+
+
+def send_order_invoice(email, invoice):
+    """Send the persisted operational invoice as a PDF after staff confirmation."""
+    from .operations import render_invoice
+
+    invoice_no = invoice['invoice_no']
+    subject = f'Fatura {invoice_no} · Porosia #{invoice["order_id"]}'
+    body = (f'Fatura {invoice_no} për porosinë #{invoice["order_id"]} është bashkëngjitur.\n'
+            'Ky është dokument jo-fiskal.')
+    return send_email(email, subject, body,
+                      html=render_email(subject, (body.splitlines())),
+                      attachments=[(f'{invoice_no}.pdf', render_invoice(invoice), 'application/pdf')])
+
+
+def send_confirmed_invoice(email, order_id, actor):
+    """Load the committed invoice after its confirmation trigger has run."""
+    from .account_database import account_connection
+    from .operations import invoice_data
+
+    with account_connection() as db:
+        invoice = invoice_data(db, order_id, actor)
+    return send_order_invoice(email, invoice)
+
+
+def send_payment_confirmation(email, invoice, amount):
+    symbol = '\u20ac' if invoice['currency'] == 'EUR' else '\u00a3'
+    subject = f'Konfirmimi i pagesës · Porosia #{invoice["order_id"]}'
+    body = (f'Pagesa prej {symbol}{Decimal(amount):.2f} për porosinë '
+            f'#{invoice["order_id"]} është regjistruar. Fatura {invoice["invoice_no"]}.')
+    return send_email(email, subject, body, html=render_email(subject, (body,)))
+
+
+def send_shipping_confirmation(email, order_id, tracking_reference):
+    subject = f'Porosia #{order_id} · Dërguar'
+    body = (f'Porosia #{order_id} është dërguar. '
+            f'Referenca e gjurmimit: {tracking_reference}.')
+    return send_email(email, subject, body)

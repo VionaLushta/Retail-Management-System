@@ -2,13 +2,18 @@ export const roles = {
   super_admin: { title: 'Super Admin', home: '/admin', pages: ['overview','products','customers','invoices','users','inventory','orders','expenses','reports','intelligence','logistics'] },
   supervisor: { title: 'Read-Only Admin', home: '/app/products', pages: ['overview','products','customers','invoices','reports'] },
   expense_demo: { title: 'Expense Manager', home: '/app/overview', pages: ['overview','expenses','reports'] },
+  expense_manager: { title: 'Expense Manager', home: '/expense-manager', pages: ['overview','expenses','reports'] },
   payment_admin: { title: 'Finance workspace', home: '/app/invoices', pages: ['invoices'] },
   logistics_manager: { title: 'Logistics Manager', home: '/logistics-manager', pages: [] },
   courier: { title: 'Courier', home: '/courier', pages: [] },
   customer: { title: 'Customer', home: '/store', pages: [] },
 };
-export const assignableRoles = ['customer', 'supervisor', 'logistics_manager', 'courier', 'super_admin'];
-
+export const assignableRoles = ['customer', 'supervisor', 'payment_admin', 'logistics_manager', 'courier', 'expense_manager', 'super_admin'];
+export function workspacePath(role, page = 'overview') {
+  const home = roles[role].home;
+  const base = ['super_admin', 'supervisor', 'payment_admin', 'expense_demo'].includes(role) ? '/app' : home;
+  return page === 'overview' ? home : `${base}/${page}`;
+}
 export function allowed(role, page, demo = false) {
   if (role === 'expense_demo' && !demo) return false;
   return Object.hasOwn(roles, role) && roles[role].pages.includes(page);

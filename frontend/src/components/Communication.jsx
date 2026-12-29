@@ -178,7 +178,7 @@ function DemoConversationComposer() {
       <p>This synthetic workspace has no real messages or notification history.</p>
       {sent && <p role="status">Demo message recorded locally.</p>}
     </div>
-    {compose && <Modal title="New Message" onClose={() => setCompose(false)}>
+    {compose && <Modal title="New Message" className="comm-compose-dialog" onClose={() => setCompose(false)}>
       <Compose api={api} role="super_admin" onCreated={() => { setCompose(false); setSent(true); }}/>
     </Modal>}
   </section>;
@@ -289,7 +289,7 @@ function LiveCommunicationCenter() {
           : <div className="comm-placeholder"><MessageSquare size={32} aria-hidden="true"/><h2>Select a conversation</h2><p>Your messages and attachments will appear here.</p></div>}
       </div>
     </div>
-    {(compose || draftOrder) && <Modal title="New Message" onClose={closeCompose}>
+    {(compose || draftOrder) && <Modal title="New Message" className="comm-compose-dialog" onClose={closeCompose}>
       <Compose key={draftOrder || 'new'} api={api} role={user.role} initialOrder={draftOrder}
         initialSubject={params.get('subject')} onCreated={id => {
           setCompose(false); setFolder('sent'); setPage(1); setTerm(''); select(id); update();
@@ -371,13 +371,13 @@ function Compose({ api, role, initialOrder, initialSubject, onCreated }) {
     finally { setBusy(false); }
   }
   return <form className="comm-compose" onSubmit={submit}>
-    {customer && <p className="comm-compose-note">Your message goes to customer support.</p>}
+    {customer && <p className="comm-compose-note">Your message goes to Retail Studio Administration. For delivery updates, open the order from My Orders.</p>}
     {!customer && <>
       <label>Find recipient<input type="search" maxLength={100} value={search} onChange={event => setSearch(event.target.value)}/></label>
       <label>Recipient<select aria-label="Recipient" required value={recipient} onChange={event => setRecipient(event.target.value)}>
         <option value="">Select a recipient</option>{staff.filter(row => row.user_id === recipient ||
-          (row.first_name + ' ' + row.last_name + ' ' + titleFor(row.role)).toLowerCase().includes(search.trim().toLowerCase()))
-          .map(row => <option key={row.user_id} value={row.user_id}>{row.first_name} {row.last_name} · {titleFor(row.role)}</option>)}
+          (row.first_name + ' ' + row.last_name + ' ' + (row.email || '') + ' ' + titleFor(row.role)).toLowerCase().includes(search.trim().toLowerCase()))
+          .map(row => <option key={row.user_id} value={row.user_id}>{row.first_name} {row.last_name}{row.email ? ` · ${row.email}` : ''} · {titleFor(row.role)}</option>)}
       </select></label>
     </>}
     <label>Subject<input name="subject" maxLength={120} required defaultValue={initialSubject || ''}/></label>

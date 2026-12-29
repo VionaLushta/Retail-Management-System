@@ -1,0 +1,60 @@
+[
+  {
+    "stock_code": "22633",
+    "description": "Hand Warmer Union Jack",
+    "source_url": "https://www.rexlondon.com/hand-warmer-union-jack",
+    "rights_url": "https://www.rexlondon.com/terms-use"
+  },
+  {
+    "stock_code": "22728",
+    "description": "Retro alarm clock - Pink",
+    "source_url": "https://www.rexlondon.com/alarm-clock-pink",
+    "rights_url": "https://www.rexlondon.com/terms-use",
+    "reviewed_catalog_description": "ALARM CLOCK BAKELIKE PINK",
+    "identity_evidence": "The supplier lists the same SKU, pink color and retro-style alarm clock."
+  },
+  {
+    "stock_code": "22727",
+    "description": "Retro alarm clock - Red",
+    "source_url": "https://www.rexlondon.com/alarm-clock-red",
+    "rights_url": "https://www.rexlondon.com/terms-use",
+    "reviewed_catalog_description": "ALARM CLOCK BAKELIKE RED",
+    "identity_evidence": "The supplier lists the same SKU, red color and retro-style alarm clock."
+  },
+  {
+    "stock_code": "22726",
+    "description": "Retro alarm clock - Green",
+    "source_url": "https://www.rexlondon.com/retro-green-alarm-clock",
+    "rights_url": "https://www.rexlondon.com/terms-use",
+    "reviewed_catalog_description": "ALARM CLOCK BAKELIKE GREEN",
+    "identity_evidence": "The supplier lists the same SKU, green color and retro-style alarm clock."
+  },
+  {
+    "stock_code": "22629",
+    "description": "Spaceboy Lunch Box",
+    "source_url": "https://www.rexlondon.com/spaceboy-lunch-box",
+    "rights_url": "https://www.rexlondon.com/terms-use"
+  },
+  {
+    "stock_code": "21731",
+    "description": "Night light - Red toadstool",
+    "source_url": "https://www.rexlondon.com/toadstool-led-night-light",
+    "rights_url": "https://www.rexlondon.com/terms-use",
+    "reviewed_catalog_description": "RED TOADSTOOL LED NIGHT LIGHT",
+    "identity_evidence": "The supplier description explicitly identifies the pictured item as an LED night light."
+  },
+  {
+    "stock_code": "85099B",
+    "description": "Jumbo storage bag - Red Retrospot",
+    "source_url": "https://www.rexlondon.com/red-retrospot-design-jumbo-storage-bag",
+    "rights_url": "https://www.rexlondon.com/terms-use",
+    "reviewed_catalog_description": "JUMBO BAG RED RETROSPOT",
+    "identity_evidence": "The supplier specifies the same SKU and red Retrospot pattern on its jumbo storage bag."
+  },
+  {
+    "stock_code": "21871",
+    "description": "Save The Planet Mug",
+    "source_url": "https://www.rexlondon.com/save-planet-mug",
+    "rights_url": "https://www.rexlondon.com/terms-use"
+  }
+]

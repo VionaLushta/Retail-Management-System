@@ -40,7 +40,7 @@ def retryable(stage, exc):
         exc, (TimeoutError, ConnectionError, smtplib.SMTPServerDisconnected))
 
 
-def send_email(recipient, subject, body, *, html=None, retry=True):
+def send_email(recipient, subject, body, *, html=None, attachments=(), retry=True):
     """Send one message, retrying only when it is known not to have been accepted."""
     stage = 'config'
     accepted = False
@@ -73,6 +73,12 @@ def send_email(recipient, subject, body, *, html=None, retry=True):
         message.set_content(body)
         if html is not None:
             message.add_alternative(html, subtype='html')
+        for filename, content, content_type in attachments:
+            if (not isinstance(filename, str) or not filename or Path(filename).name != filename
+                    or not isinstance(content, bytes) or len(content) > 5 * 1024 * 1024
+                    or content_type != 'application/pdf' or not content.startswith(b'%PDF-')):
+                raise ValueError('Invalid PDF attachment')
+            message.add_attachment(content, maintype='application', subtype='pdf', filename=filename)
     except Exception as exc:
         logger.warning('account_email failed stage=%s error_type=%s', stage, type(exc).__name__)
         return False
@@ -182,11 +188,11 @@ def notify_reset_link(user, link):
         if user['role'] not in ENABLED_ROLES:
             return False
         subject = 'Rivendosja e password-it'
-        instructions = 'Lidhja skadon pas 15 minutash dhe mund të përdoret vetëm një herë.'
-        ignore = 'Nëse nuk e kërkuat ju, injorojeni këtë email.'
+        instructions = 'This password reset link expires in 30 minutes and can only be used once.'
+        ignore = 'If you did not request this reset, you can ignore this email.'
         body = f'{instructions}\n{link}\n{ignore}'
         return send_email(user['email'], subject, body, html=render_email(
-            subject, (instructions, ignore), action=('Rivendos fjalëkalimin', link)))
+            subject, (instructions, ignore), action=('Reset password', link)))
     except Exception as exc:
         logger.warning('account_email failed stage=reset_notification error_type=%s', type(exc).__name__)
         return False
