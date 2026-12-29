@@ -399,6 +399,8 @@ try {
       await page.getByText('Shipment registered.').waitFor();
       assert.ok(registered);
       const receipt = page.getByRole('dialog', { name: 'Shipment registered' });
+      await page.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
+      await page.getByRole('row').filter({ hasText: 'Order #43' }).waitFor();
       await receipt.getByText('TEST-43').waitFor();
       await receipt.getByText(/Test Driver/).waitFor();
       await receipt.getByRole('button', { name: 'Back to Incoming Orders' }).click();

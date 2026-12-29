@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../../contexts/AppContext';
 import { Activity, CashSummary, Summary } from './Summary';
 import { DeliveryMap, Network } from './Network';
-import { Orders, Shipments } from './Records';
+import { ShipmentReceipt, Orders, Shipments } from './Records';
 import { EmptyState, Filters, Pager, Panel, stages, State } from './ui';
 
 export const sections = {
@@ -40,6 +40,7 @@ export default function LogisticsSection({ section }) {
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState(null);
   const [message, setMessage] = useState('');
   const resource = resources[section];
   const paginated = ['orders', 'shipments'].includes(resource);
@@ -121,6 +122,7 @@ export default function LogisticsSection({ section }) {
       <Panel title="Security"><div className="lg-settings-row"><LockKeyhole size={20}/><Link className="lg-text-link" to="/change-password">Change password <ArrowRight size={15}/></Link></div></Panel>
       <Panel title="Notification preferences"><Link className="lg-text-link" to="/notification-settings">Manage notification preferences</Link></Panel>
     </div>}
+    {section === 'orders' && success && <ShipmentReceipt success={success} setSuccess={setSuccess}/>}
     {resource && <State state={state} retry={reload}>
       {(section === 'overview' || section === 'reports') && state.data && <Summary summary={state.data} reports={section === 'reports'} api={api} revision={revision}/>}
       {resource === 'couriers' && state.data && <Network data={state.data} section={section} busy={busy} mutate={mutate} query={query} setQuery={setQuery}/>}
@@ -148,7 +150,7 @@ export default function LogisticsSection({ section }) {
           {section !== 'activity' && <label>Sort<select value={sort} onChange={event => {setSort(event.target.value);setPage(1);}}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="destination">Destination A–Z</option></select></label>}
         </Filters>
         {section === 'map' ? <DeliveryMap rows={rows} coverage={state.coverage}/> : section === 'activity' ? <Activity rows={rows} query={term} status={localFilter}/> :
-          <Panel>{section === 'orders' ? <Orders rows={rows} busy={busy} mutate={mutate} error={error} api={api} canViewInvoice={user.role === 'super_admin'}/> : <Shipments rows={rows} section={section} busy={busy} mutate={mutate} error={error}/>}</Panel>}
+          <Panel>{section === 'orders' ? <Orders setSuccess={setSuccess} rows={rows} busy={busy} mutate={mutate} error={error} api={api} canViewInvoice={user.role === 'super_admin'}/> : <Shipments rows={rows} section={section} busy={busy} mutate={mutate} error={error}/>}</Panel>}
         <Pager page={page} hasNext={(state.data?.length ?? 0) > 25 && page < 100000} onPage={setPage} count={rows.length}/>
         {section === 'failed' && <p className="lg-muted">Use “Out for delivery” to retry a shipment. Open a shipment to reschedule it.</p>}
         {section === 'returns' && <p className="lg-muted">This view shows shipments marked returned. Customer return requests and approvals require a returns service.</p>}
