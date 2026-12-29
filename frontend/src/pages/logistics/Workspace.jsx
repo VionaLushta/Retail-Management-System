@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Bell, LockKeyhole, RefreshCw, UserRound } from 'lucide-react';
+import { ArrowRight, Bell, CheckCircle2, ClipboardList, LockKeyhole, PackageCheck, RefreshCw, UserRound } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../../contexts/AppContext';
 import { Activity, CashSummary, Summary } from './Summary';
@@ -34,7 +34,7 @@ export default function LogisticsSection({ section }) {
   const [page, setPage] = useState(1);
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState(() => params.get('order') || '');
-  const [sort, setSort] = useState('default');
+  const [sort, setSort] = useState('newest');
   const [localFilter, setLocalFilter] = useState('');
   const [state, setState] = useState({ loading: true });
   const [revision, refresh] = useState(0);
@@ -69,7 +69,7 @@ export default function LogisticsSection({ section }) {
       pending=true;
       Promise.all([
       api.logisticsList(resource, options, controller.signal),
-      section === 'payments' ? api.logisticsList('overview', {}, controller.signal).catch(() => null) : null,
+      ['payments','orders'].includes(section) ? api.logisticsList('overview', {}, controller.signal).catch(() => null) : null,
       section === 'map' ? api.logisticsList('couriers', {}, controller.signal).catch(() => null) : null,
     ]).then(([data, summary, coverage]) => {
       if (!controller.signal.aborted) setState({ data, summary, coverage });
@@ -95,8 +95,8 @@ export default function LogisticsSection({ section }) {
     setError('');
     setMessage('');
     try {
-      await api.logisticsSave(operation, body, id);
-      onSuccess?.();
+      const result = await api.logisticsSave(operation, body, id);
+      onSuccess?.(result);
       setMessage({ couriers: 'Courier company added.', zones: 'Coverage zone added.', confirm: 'Order confirmed.',
         register: 'Shipment registered.', update: 'Shipment updated.' }[operation]);
       reload();
@@ -124,22 +124,32 @@ export default function LogisticsSection({ section }) {
     {resource && <State state={state} retry={reload}>
       {(section === 'overview' || section === 'reports') && state.data && <Summary summary={state.data} reports={section === 'reports'} api={api} revision={revision}/>}
       {resource === 'couriers' && state.data && <Network data={state.data} section={section} busy={busy} mutate={mutate} query={query} setQuery={setQuery}/>}
+      {section === 'orders' && state.summary?.incoming && <section className="lg-metrics lg-order-kpis" aria-label="Incoming order summary">
+        <div className="lg-metric"><div className="lg-metric-top"><span className="lg-metric-icon"><ClipboardList size={20}/></span></div><strong>{state.summary.incoming.total}</strong><span>Total incoming orders</span></div>
+        <div className="lg-metric"><div className="lg-metric-top"><span className="lg-metric-icon amber"><Bell size={20}/></span></div><strong>{state.summary.incoming.pending_confirmation}</strong><span>Pending confirmation</span></div>
+        <div className="lg-metric"><div className="lg-metric-top"><span className="lg-metric-icon blue"><CheckCircle2 size={20}/></span></div><strong>{state.summary.incoming.confirmed}</strong><span>Confirmed</span></div>
+        <div className="lg-metric"><div className="lg-metric-top"><span className="lg-metric-icon"><PackageCheck size={20}/></span></div><strong>{state.summary.incoming.dispatched}</strong><span>Dispatched</span></div>
+      </section>}
       {paginated && <>
         {section === 'payments' && (state.summary ? <CashSummary summary={state.summary}/> : <p className="lg-muted">Cash totals are temporarily unavailable.</p>)}
+        {section === 'orders' && <nav className="lg-order-tabs" aria-label="Incoming order status">
+          {[['','All'],['pending','Pending'],['confirmed','Confirmed'],['assigned','Assigned'],['dispatched','Dispatched']].map(([value,title]) =>
+            <button type="button" key={value || 'all'} aria-current={localFilter === value ? 'page' : undefined}
+              onClick={() => {setLocalFilter(value);setPage(1);}}>{title}</button>)}
+        </nav>}
         <Filters query={query} onQuery={value=>{setQuery(value);if(section!=='activity')setPage(1);}}
           placeholder={section === 'activity' ? 'Search events on this page' : section==='orders' ? 'Search incoming orders' : 'Search shipments'}>
           {section === 'shipments' && <label>Status<select aria-label="Status" value={activeStatus} onChange={event => { setParams(event.target.value ? { status: event.target.value } : {}); setPage(1); }}>
             <option value="">All statuses</option>{Object.entries(stages).map(([key, name]) => <option value={key} key={key}>{name}</option>)}</select></label>}
-          {['orders', 'payments', 'activity'].includes(section) && <label>{section === 'payments' ? 'Collection' : 'Status'}<select aria-label={section === 'payments' ? 'Collection' : 'Status'} value={localFilter} onChange={event => {setLocalFilter(event.target.value);setPage(1);}}>
-            <option value="">All</option>{Object.entries(section === 'orders' ? { pending: 'Pending', confirmed: 'Confirmed', processing: 'Processing' } :
-              section === 'payments' ? { cash: 'Cash on delivery', card: 'Card on delivery', collected: 'Cash collected', pending: 'Cash pending', failed: 'Collection failed' } : stages).map(([key, name]) =>
+          {['payments', 'activity'].includes(section) && <label>{section === 'payments' ? 'Collection' : 'Status'}<select aria-label={section === 'payments' ? 'Collection' : 'Status'} value={localFilter} onChange={event => {setLocalFilter(event.target.value);setPage(1);}}>
+            <option value="">All</option>{Object.entries(section === 'payments' ?
+              { cash: 'Cash on delivery', card: 'Card on delivery', collected: 'Cash collected', pending: 'Cash pending', failed: 'Collection failed' } : stages).map(([key, name]) =>
               <option value={key} key={key}>{name}</option>)}</select></label>}
-          {section !== 'activity' && <label>Sort<select value={sort} onChange={event => {setSort(event.target.value);setPage(1);}}><option value="default">API order</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="destination">Destination A–Z</option></select></label>}
+          {section !== 'activity' && <label>Sort<select value={sort} onChange={event => {setSort(event.target.value);setPage(1);}}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="destination">Destination A–Z</option></select></label>}
         </Filters>
         {section === 'map' ? <DeliveryMap rows={rows} coverage={state.coverage}/> : section === 'activity' ? <Activity rows={rows} query={term} status={localFilter}/> :
-          <Panel>{section === 'orders' ? <Orders rows={rows} busy={busy} mutate={mutate} error={error}/> : <Shipments rows={rows} section={section} busy={busy} mutate={mutate} error={error}/>}</Panel>}
+          <Panel>{section === 'orders' ? <Orders rows={rows} busy={busy} mutate={mutate} error={error} api={api} canViewInvoice={user.role === 'super_admin'}/> : <Shipments rows={rows} section={section} busy={busy} mutate={mutate} error={error}/>}</Panel>}
         <Pager page={page} hasNext={(state.data?.length ?? 0) > 25 && page < 100000} onPage={setPage} count={rows.length}/>
-        {section === 'orders' && <p className="lg-muted">Recipient and street details become available in the shipment record.</p>}
         {section === 'failed' && <p className="lg-muted">Use “Out for delivery” to retry a shipment. Open a shipment to reschedule it.</p>}
         {section === 'returns' && <p className="lg-muted">This view shows shipments marked returned. Customer return requests and approvals require a returns service.</p>}
       </>}

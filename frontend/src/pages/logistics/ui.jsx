@@ -14,7 +14,8 @@ export const transitions = {
   failed: ['out_for_delivery', 'rescheduled','returned'], rescheduled:['out_for_delivery','returned','rescheduled'], delivered: ['returned'], returned: [],
 };
 export const label = status => stages[status] || ({
-  cancelled: 'Cancelled', pending: 'Pending', confirmed: 'Confirmed', processing: 'Processing', collected: 'Collected',
+  cancelled: 'Cancelled', pending: 'Pending', confirmed: 'Confirmed', processing: 'Processing', assigned: 'Assigned',
+  dispatched: 'Dispatched', collected: 'Collected',
 })[status] || status || '—';
 export const amount = row => money(row.total, row.currency);
 export const date = value => value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';

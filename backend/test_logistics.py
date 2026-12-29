@@ -43,10 +43,56 @@ class LogisticsTests(TestCase):
             Mock(fetchone=lambda: None),
         ]
         with self.assertRaises(HTTPException) as failure:
-            logistics.register_shipment(12, logistics.ShipmentInput(courier_id=2), {'user_id': 7})
+            logistics.register_shipment(12, logistics.ShipmentInput(courier_id=2,assigned_user_id=4), {'user_id': 7})
         self.assertEqual(failure.exception.status_code, 409)
         self.assertEqual(self.db.execute.call_args.args[1], (2, 'Kosovo', 'Pristina'))
         self.assertEqual(self.db.execute.call_count, 2)
+
+    def test_incoming_order_search_and_status_use_customer_and_courier_fields(self):
+        self.db.execute.return_value.fetchall.return_value = []
+        result = logistics.incoming_orders(page=1,search='Velsa', status='assigned', sort='newest')
+        self.assertEqual(result, [])
+        query, params = self.db.execute.call_args.args
+        self.assertIn('buyer.first_name', query)
+        self.assertIn('preferred.name', query)
+        self.assertIn("s.status IN ('registered','ready','accepted')", query)
+        self.assertEqual(params, ('%Velsa%', 0))
+
+    def test_changing_customer_selected_courier_requires_reason_and_records_email(self):
+        self.db.execute.side_effect = [
+            Mock(fetchone=lambda: {'status':'confirmed','city':'Pristina','country':'Kosovo','courier':'lumi','user_id':7}),
+            Mock(fetchone=lambda: {'name':'Posta Mali'}),
+            Mock(fetchone=lambda: {'user_id':4}),
+        ]
+        with self.assertRaises(HTTPException) as failure:
+            logistics.register_shipment(12, logistics.ShipmentInput(courier_id=2,assigned_user_id=4), user={'user_id':9,'role':'super_admin'})
+        self.assertEqual(failure.exception.status_code, 422)
+        self.assertEqual(self.db.execute.call_count, 2)
+
+        self.db.reset_mock()
+        self.db.execute.side_effect = [
+            Mock(fetchone=lambda: {'status':'confirmed','city':'Pristina','country':'Kosovo','courier':'lumi','user_id':7}),
+            Mock(fetchone=lambda: {'name':'Posta Mali'}),
+            Mock(fetchone=lambda: {'user_id':4}),
+            Mock(fetchone=lambda: {'tracking_code':'tracking-12'}),
+            Mock(),
+            Mock(),
+            Mock(fetchone=lambda: {'email':'customer@example.test','notification_preferences':{}}),
+        ]
+        tasks = Mock()
+        actor={'user_id':9,'role':'super_admin'}
+        with patch.object(logistics,'order_actor'), patch.object(logistics,'publish_order_event'), \
+             patch.object(logistics,'notify'), \
+             patch.object(logistics,'email_allowed',return_value=True), \
+             patch.object(logistics,'send_shipping_confirmation') as send:
+            result=logistics.register_shipment(12,logistics.ShipmentInput(courier_id=2,assigned_user_id=4,
+                change_reason='Preferred courier has no service availability.',notes='Call before delivery.'),tasks,user=actor)
+        self.assertEqual(result,{'order_id':'12','tracking_reference':'tracking-12','courier':'Posta Mali',
+                                 'assigned_user_id':'4','status':'registered'})
+        history=self.db.execute.call_args_list[3].args[1][3].obj
+        self.assertEqual(history[0]['courier_change_reason'],'Preferred courier has no service availability.')
+        self.assertEqual(history[0]['notes'],'Call before delivery.')
+        tasks.add_task.assert_called_once_with(send,'customer@example.test',12,'tracking-12')
 
     def test_cash_delivery_requires_collection_and_records_actor(self):
         for collection in (None, 'collected'):

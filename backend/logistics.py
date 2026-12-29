@@ -3,14 +3,14 @@ from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 from . import auth
 from .account_database import account_connection
-from .communication import email_allowed, publish_order_event
+from .communication import email_allowed, notify, publish_order_event
 from .order_email import send_order_status, send_shipping_confirmation
 from .orders import OrderID, kosovo_columns, order_actor
 from .routes import pattern
@@ -30,6 +30,11 @@ TRANSITIONS = {
 Place = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
+def courier_key(value):
+    normalized = ''.join(character for character in (value or '').casefold() if character.isalnum())
+    return normalized[5:] if normalized.startswith('posta') else normalized
+
+
 class CourierInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -45,6 +50,9 @@ class ZoneInput(BaseModel):
 class ShipmentInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     courier_id: int = Field(gt=0, le=9223372036854775807)
+    assigned_user_id: int = Field(gt=0, le=9223372036854775807)
+    change_reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ''
 
 
 class ShipmentUpdate(BaseModel):
@@ -66,9 +74,13 @@ def overview():
         check_installed(db)
         incoming = db.execute("""
             SELECT count(*) FILTER (WHERE o.status='pending') AS new_orders,
-                   count(*) FILTER (WHERE o.status IN ('confirmed','processing')) AS awaiting_assignment
+                   count(*) FILTER (WHERE o.status IN ('confirmed','processing') AND s.order_id IS NULL) AS awaiting_assignment,
+                   count(*) FILTER (WHERE o.status<>'cancelled') AS total,
+                   count(*) FILTER (WHERE o.status='pending' AND s.order_id IS NULL) AS pending_confirmation,
+                   count(*) FILTER (WHERE o.status IN ('confirmed','processing') AND s.order_id IS NULL) AS confirmed,
+                   count(*) FILTER (WHERE o.status<>'cancelled' AND s.status IN ('picked_up','in_transit','out_for_delivery','delivered','failed','rescheduled','returned')) AS dispatched,
+                   count(*) FILTER (WHERE o.status<>'cancelled' AND s.status IN ('registered','ready','accepted')) AS assigned
             FROM public.customer_orders o LEFT JOIN public.logistics_shipments s USING (order_id)
-            WHERE s.order_id IS NULL
             """).fetchone()
         counts = db.execute('SELECT status,count(*) AS total FROM public.logistics_shipments GROUP BY status').fetchall()
         currency = 'o.currency' if kosovo_columns(db) else "'GBP'::text"
@@ -93,19 +105,43 @@ SORTS = {
 
 @router.get('/orders', dependencies=read)
 def incoming_orders(page: int = Query(1, ge=1, le=100000), search: Search = '',
-                    status: Literal['pending','confirmed','processing'] | None = None, sort: LogisticsSort = 'default'):
+                    status: Literal['pending','confirmed','processing','assigned','dispatched'] | None = None,
+                    sort: LogisticsSort = 'default'):
     with account_connection() as db:
         check_installed(db)
         upgraded = kosovo_columns(db)
         municipality = "coalesce(o.delivery_address_details->>'municipality',o.city)" if upgraded else 'o.city'
         currency = 'o.currency' if upgraded else "'GBP'::text"
+        conditions = {
+            'pending': "o.status='pending' AND s.order_id IS NULL",
+            'confirmed': "o.status IN ('confirmed','processing') AND s.order_id IS NULL",
+            'processing': "o.status='processing' AND s.order_id IS NULL",
+            'assigned': "s.status IN ('registered','ready','accepted')",
+            'dispatched': "s.order_id IS NOT NULL AND s.status NOT IN ('registered','ready','accepted')",
+        }
+        status_condition = conditions.get(status, 'o.status<>\'cancelled\'')
+        selected_name = "coalesce(preferred.name,CASE WHEN o.courier IS NULL THEN NULL ELSE initcap(replace(o.courier,'_',' ')) END)"
         return db.execute(f"""
             SELECT o.order_id::text,
                    concat('ORD-',extract(year from o.created_at)::int,'-',lpad(o.order_id::text,6,'0')) AS order_reference,
-                   o.status, o.created_at, o.city, o.country, o.total, o.payment_method,o.courier AS selected_courier,
+                   o.status, s.status AS shipment_status,
+                   CASE WHEN s.order_id IS NULL AND o.status='processing' THEN 'confirmed'
+                        WHEN s.order_id IS NULL THEN o.status
+                        WHEN s.status IN ('registered','ready','accepted') THEN 'assigned' ELSE 'dispatched' END AS queue_status,
+                   o.created_at, o.city, o.country, o.total, o.payment_method,o.courier AS selected_courier_key,
+                   {selected_name} AS selected_courier, company.name AS assigned_courier,
+                   coalesce(nullif(concat_ws(' ',o.recipient_first_name,o.recipient_last_name),''),
+                       concat_ws(' ',buyer.first_name,buyer.last_name)) AS customer_name,
                    {currency} AS currency, {municipality} AS municipality,
+                   o.delivery_fee,
+                   s.tracking_code::text AS tracking_reference,
                    coalesce(match.eligible,'[]'::jsonb) AS eligible_couriers, match.recommended_courier
             FROM public.customer_orders o LEFT JOIN public.logistics_shipments s USING (order_id)
+            JOIN public.users buyer USING (user_id)
+            LEFT JOIN public.logistics_couriers company USING (courier_id)
+            LEFT JOIN LATERAL (SELECT c.name FROM public.logistics_couriers c
+                WHERE lower(c.name)=lower('Posta '||o.courier) OR lower(c.name)=lower(o.courier)
+                ORDER BY CASE WHEN lower(c.name)=lower('Posta '||o.courier) THEN 0 ELSE 1 END LIMIT 1) preferred ON true
             LEFT JOIN LATERAL (
                 SELECT jsonb_agg(jsonb_build_object('courier_id',c.courier_id::text,'name',c.name)
                                   ORDER BY CASE WHEN lower(c.name)=lower('Posta '||o.courier) THEN 0 ELSE 1 END,
@@ -116,11 +152,54 @@ def incoming_orders(page: int = Query(1, ge=1, le=100000), search: Search = '',
                 FROM public.logistics_zones z JOIN public.logistics_couriers c USING(courier_id)
                 WHERE z.country='Kosovo' AND lower(z.city)=lower({municipality})
             ) match ON o.country='Kosovo'
-            WHERE s.order_id IS NULL AND o.status IN ('pending','confirmed','processing')
-              AND (%s::text IS NULL OR o.status=%s)
-              AND concat_ws(' ',o.order_id, {municipality},o.country) ILIKE %s ESCAPE '!'
+            WHERE {status_condition}
+              AND concat_ws(' ',o.order_id,o.created_at,o.recipient_first_name,o.recipient_last_name,
+                buyer.first_name,buyer.last_name,buyer.email,{municipality},o.country,o.courier,preferred.name,company.name)
+                ILIKE %s ESCAPE '!'
             ORDER BY {SORTS[sort]} LIMIT 26 OFFSET %s
-            """, (status,status,pattern(search),(page-1)*25)).fetchall()
+            """, (pattern(search),(page-1)*25)).fetchall()
+
+
+@router.get('/orders/{order_id}', dependencies=read)
+def order_details(order_id: OrderID, user=Depends(auth.get_current_user)):
+    if user.get('role') not in ('super_admin','logistics_manager'):
+        raise HTTPException(403,'Order details are not available to this account.')
+    with account_connection() as db:
+        check_installed(db)
+        upgraded = kosovo_columns(db)
+        municipality = "coalesce(o.delivery_address_details->>'municipality',o.city)" if upgraded else 'o.city'
+        currency = 'o.currency' if upgraded else "'GBP'::text"
+        delivery_fee = 'o.delivery_fee' if upgraded else '0::numeric'
+        details = 'o.delivery_address_details' if upgraded else 'NULL::jsonb'
+        row = db.execute(f"""SELECT o.order_id::text,
+                concat('ORD-',extract(year from o.created_at)::int,'-',lpad(o.order_id::text,6,'0')) AS order_reference,
+                o.status,o.created_at,o.user_id::text,coalesce(nullif(concat_ws(' ',o.recipient_first_name,o.recipient_last_name),''),
+                    concat_ws(' ',buyer.first_name,buyer.last_name)) AS customer_name,
+                buyer.email,o.phone,o.address,o.city,{municipality} AS municipality,o.postal_code,o.country,
+                {details} AS delivery_address_details,o.items,o.total,{currency} AS currency,{delivery_fee} AS delivery_fee,
+                o.payment_method,o.courier AS selected_courier_key,preferred.name AS selected_courier,company.name AS assigned_courier,
+                s.status AS shipment_status,s.tracking_code::text AS tracking_reference,
+                i.invoice_no,o.status_history,s.history AS shipment_history,
+                coalesce(pay.paid,0) AS paid,coalesce(pay.refunded,0) AS refunded,
+                coalesce(pay.paid,0)-coalesce(pay.refunded,0) AS net_paid
+            FROM public.customer_orders o JOIN public.users buyer USING(user_id)
+            LEFT JOIN public.logistics_shipments s USING(order_id)
+            LEFT JOIN public.logistics_couriers company USING(courier_id)
+            LEFT JOIN LATERAL (SELECT c.name FROM public.logistics_couriers c
+                WHERE lower(c.name)=lower('Posta '||o.courier) OR lower(c.name)=lower(o.courier)
+                ORDER BY CASE WHEN lower(c.name)=lower('Posta '||o.courier) THEN 0 ELSE 1 END LIMIT 1) preferred ON true
+            LEFT JOIN public.operational_invoices i USING(order_id)
+            LEFT JOIN LATERAL (SELECT sum(amount) FILTER (WHERE kind='payment') AS paid,
+                    sum(amount) FILTER (WHERE kind='refund') AS refunded
+                FROM public.operational_payment_events e WHERE e.order_id=o.order_id) pay ON true
+            WHERE o.order_id=%s""",(order_id,)).fetchone()
+        if not row:
+            raise HTTPException(404,'Order not found.')
+        row['status_history'] = row.get('status_history') or []
+        row['shipment_history'] = row.get('shipment_history') or []
+        row['payment_status'] = ('paid' if row['net_paid'] >= row['total'] else
+            'partial' if row['net_paid'] > 0 else 'outstanding')
+        return row
 
 
 @router.post('/orders/{order_id}/confirm', status_code=204, dependencies=mutation)
@@ -148,6 +227,20 @@ def companies():
             ORDER BY c.name,z.country,z.city
             """).fetchall()
     return dict(couriers=couriers, zones=zones)
+
+
+@router.get('/couriers/{courier_id}/staff', dependencies=read)
+def courier_staff(courier_id: int = Path(gt=0, le=9223372036854775807)):
+    with account_connection() as db:
+        check_installed(db)
+        if not db.execute("SELECT to_regclass('public.logistics_courier_staff') IS NOT NULL AS ready").fetchone()['ready']:
+            raise HTTPException(503,'Courier staff assignments are not configured. Apply the development courier-membership setup.')
+        if not db.execute('SELECT 1 FROM public.logistics_couriers WHERE courier_id=%s',(courier_id,)).fetchone():
+            raise HTTPException(404,'Courier company not found.')
+        return db.execute("""SELECT u.user_id::text,u.first_name,u.last_name
+            FROM public.logistics_courier_staff cs JOIN public.users u USING(user_id)
+            WHERE cs.courier_id=%s AND u.is_active AND u.role='courier'
+            ORDER BY u.last_name,u.first_name,u.user_id""",(courier_id,)).fetchall()
 
 
 @router.post('/couriers', status_code=201, dependencies=mutation)
@@ -181,34 +274,61 @@ def audit_event(user, status, notes='', collection=None):
 
 
 @router.post('/shipments/{order_id}', status_code=201, dependencies=mutation)
-def register_shipment(order_id: OrderID, payload: ShipmentInput, user=Depends(auth.get_current_user)):
+def register_shipment(order_id: OrderID, payload: ShipmentInput, tasks: BackgroundTasks = None,
+                      user=Depends(auth.get_current_user)):
     with account_connection() as db:
         check_installed(db)
         municipality = "coalesce(delivery_address_details->>'municipality',city)" if kosovo_columns(db) else 'city'
         order = db.execute('SELECT status,country,' + municipality +
-                           ' AS city FROM public.customer_orders WHERE order_id=%s FOR UPDATE', (order_id,)).fetchone()
+                           ' AS city,courier,user_id FROM public.customer_orders WHERE order_id=%s FOR UPDATE',
+                           (order_id,)).fetchone()
         if not order:
             raise HTTPException(404, 'Order not found.')
         if order['status'] not in ('confirmed', 'processing'):
             raise HTTPException(409, 'Confirm the order before registering a shipment.')
         if order['country'] != 'Kosovo':
             raise HTTPException(409, 'Delivery is available only within Kosovo.')
-        if not db.execute("""
-            SELECT 1 FROM public.logistics_zones WHERE courier_id=%s AND lower(country)=lower(%s) AND lower(city)=lower(%s)
-            """, (payload.courier_id, order['country'], order['city'])).fetchone():
+        courier = db.execute("""SELECT c.name FROM public.logistics_couriers c
+            JOIN public.logistics_zones z USING(courier_id)
+            WHERE c.courier_id=%s AND lower(z.country)=lower(%s) AND lower(z.city)=lower(%s)""",
+            (payload.courier_id, order['country'], order['city'])).fetchone()
+        if not courier:
             raise HTTPException(409, 'The courier does not cover this destination.')
+        changed = bool(order['courier']) and courier_key(order['courier']) != courier_key(courier['name'])
+        if changed and not payload.change_reason:
+            raise HTTPException(422,'Enter a reason for changing the customer-selected courier.')
+        staff = db.execute("""SELECT 1 FROM public.logistics_courier_staff cs JOIN public.users u USING(user_id)
+            WHERE cs.courier_id=%s AND cs.user_id=%s AND u.is_active AND u.role='courier' FOR SHARE OF u""",
+            (payload.courier_id,payload.assigned_user_id)).fetchone()
+        if not staff:
+            raise HTTPException(409,'Select an active courier staff member from the chosen courier company.')
+        event = audit_event(user, 'registered', payload.notes)
+        if changed:
+            event['courier_change_reason'] = payload.change_reason
         shipment = db.execute("""
             INSERT INTO public.logistics_shipments(order_id,courier_id,tracking_code,history)
             VALUES (%s,%s,%s,%s) ON CONFLICT (order_id) DO NOTHING RETURNING tracking_code
-            """, (order_id, payload.courier_id, uuid4(), Jsonb([audit_event(user, 'registered')]))).fetchone()
+            """, (order_id, payload.courier_id, uuid4(), Jsonb([event]))).fetchone()
         if not shipment:
             raise HTTPException(409, 'Order already has a shipment.')
+        assignment = audit_event(user,'assigned')
+        assignment.update(event='courier_assignment',assigned_user_id=str(payload.assigned_user_id),
+                          courier_id=str(payload.courier_id))
+        db.execute('UPDATE public.logistics_shipments SET assigned_user_id=%s,history=history||%s WHERE order_id=%s',
+                   (payload.assigned_user_id,Jsonb([assignment]),order_id))
         if order['status'] == 'confirmed':
             order_actor(db,user)
             db.execute("UPDATE public.customer_orders SET status='processing' WHERE order_id=%s", (order_id,))
             publish_order_event(db, order_id, 'processing')
         publish_order_event(db, order_id, 'registered')
-    return shipment
+        notify(db,payload.assigned_user_id,f'assignment:{order_id}:1','delivery','A delivery was assigned to you',order=order_id)
+        publish_order_event(db,order_id,'assigned',sequence=1)
+        recipient = db.execute("""SELECT u.email,to_jsonb(u)->'notification_preferences' AS notification_preferences
+            FROM public.users u WHERE u.user_id=%s AND u.is_active""",(order['user_id'],)).fetchone()
+    if tasks is not None and recipient and recipient['email'] and email_allowed(recipient,'delivery'):
+        tasks.add_task(send_shipping_confirmation,recipient['email'],order_id,shipment['tracking_code'])
+    return {'order_id':str(order_id),'tracking_reference':str(shipment['tracking_code']),
+            'courier':courier['name'],'assigned_user_id':str(payload.assigned_user_id),'status':'registered'}
 
 
 @router.get('/shipments', dependencies=read)

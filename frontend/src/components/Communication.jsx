@@ -6,7 +6,7 @@ import { roles } from '../services/policy';
 import { Modal } from './UI';
 import './communication.css';
 
-const intervals = 8000;
+const intervals = 10000;
 const stamp = value => new Date(value).toLocaleString();
 const shortName = name => name.split(' ').filter(Boolean).slice(0, 2).map(part => part[0]).join('');
 const titleFor = role => roles[role]?.title ?? role;
@@ -22,7 +22,7 @@ function usePolling(load, dependencies) {
   useEffect(() => {
     const controller = new AbortController();
     let timer;
-    setState({ loading: true });
+    setState(previous => ({ ...previous, loading: previous.data == null }));
     async function update() {
       try {
         const data = await load(controller.signal);
@@ -210,16 +210,21 @@ function LiveCommunicationCenter() {
   const selected = params.get('thread');
   const draftOrder = params.get('order');
   const [term, setTerm] = useState('');
+  const [settledTerm, setSettledTerm] = useState('');
   const [folder, setFolder] = useState('inbox');
   const [page, setPage] = useState(1);
   const [revision, refresh] = useState(0);
   const [compose, setCompose] = useState(false);
   const [error, setError] = useState('');
   const update = () => refresh(value => value + 1);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledTerm(term.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [term]);
   const archived = folder === 'archived';
   const state = usePolling(signal => api.communicationList('threads', {
-    archived, page, search: term.trim(), mailbox: archived ? 'all' : folder,
-  }, signal), [api, archived, page, term, revision, folder]);
+    archived, page, search: settledTerm, mailbox: archived ? 'all' : folder,
+  }, signal), [api, archived, page, settledTerm, revision, folder]);
   const threads = state.data?.slice(0, 25) ?? [];
   const thread = threads.find(row => row.id === selected);
   function select(id) {

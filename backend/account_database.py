@@ -42,54 +42,84 @@ def verify_writer(db, kwargs):
     """Fail closed on wrong identity, TLS, broad rights or inherited role access."""
     if not db.pgconn.ssl_in_use or db.info.host != kwargs['host'] or db.info.port != 5432:
         raise DatabaseAccessError('Account writer TLS/target rejected.')
-    identity = db.execute("SELECT current_database() AS db,current_user AS role,session_user AS login").fetchone()
+    # Keep the complete fail-closed writer preflight to one database round trip.
+    # Repeating seven catalog queries for every short-lived connection made the
+    # Neon-backed messaging and account endpoints pay network latency repeatedly.
+    checks = db.execute('''WITH identity AS (
+            SELECT current_database() AS db,current_user AS role,session_user AS login,
+                current_setting('neon.branch_id',true) AS branch_id
+        ), role_flags AS (
+            SELECT rolsuper,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls,rolinherit
+            FROM pg_roles WHERE rolname=current_user
+        ), forbidden AS (
+            SELECT has_database_privilege(current_user,current_database(),'CREATE,TEMP') AS database_create,
+                EXISTS(SELECT 1 FROM pg_namespace WHERE has_schema_privilege(current_user,oid,'CREATE')) AS schema_create,
+                EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user)) AS memberships,
+                EXISTS(SELECT 1 FROM pg_roles WHERE rolname<>current_user AND
+                    (pg_has_role(current_user,oid,'SET') OR pg_has_role(current_user,oid,'USAGE'))) AS role_access,
+                EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
+                    AND c.relkind IN ('r','p','v','m','f') AND
+                    (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses',
+                        'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_staff','user_sessions','security_audit',
+                        'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments',
+                        'entity_activity_events','internal_admin_notes','internal_admin_note_revisions')) AND
+                    (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                     OR (NOT (n.nspname='public' AND c.relname='customer_wishlist') AND has_table_privilege(current_user,c.oid,'DELETE'))
+                     OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
+                     OR (NOT (n.nspname='public' AND c.relname IN ('products','customers','customer_wishlist')) AND
+                         has_any_column_privilege(current_user,c.oid,'INSERT'))
+                     OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
+                         has_any_column_privilege(current_user,c.oid,'UPDATE')))) AS unrelated_writes,
+                EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname='public' AND c.relname='expense_audit'
+                    AND (has_any_column_privilege(current_user,c.oid,'SELECT')
+                         OR has_table_privilege(current_user,c.oid,'SELECT'))) AS audit_read
+        ), writer_columns AS (
+            SELECT coalesce(jsonb_agg(jsonb_build_object('relname',c.relname,'attname',a.attname,
+                    'ins',has_column_privilege(current_user,c.oid,a.attnum,'INSERT'),
+                    'upd',has_column_privilege(current_user,c.oid,a.attnum,'UPDATE'))),'[]'::jsonb) AS rows
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+            WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses',
+                'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_staff','user_sessions','security_audit',
+                'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments','customer_wishlist',
+                'entity_activity_events','internal_admin_notes','internal_admin_note_revisions')
+        ), account_tables AS (
+            SELECT bool_or(has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')) AS forbidden,
+                bool_and(has_table_privilege(current_user,c.oid,'SELECT')) AS can_read
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens')
+        ), order_tables AS (
+            SELECT bool_or(has_table_privilege(current_user,c.oid,
+                    'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') OR
+                    has_any_column_privilege(current_user,c.oid,'REFERENCES')) AS forbidden
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relname IN ('customer_orders','expenses','logistics_couriers','logistics_zones',
+                'logistics_shipments','logistics_courier_staff','user_sessions','security_audit','communication_threads',
+                'communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments')
+        )
+        SELECT identity.*,role_flags.rolsuper,role_flags.rolcreaterole,role_flags.rolcreatedb,
+            role_flags.rolreplication,role_flags.rolbypassrls,role_flags.rolinherit,
+            forbidden.database_create,forbidden.schema_create,forbidden.memberships,forbidden.role_access,
+            forbidden.unrelated_writes,forbidden.audit_read,writer_columns.rows AS columns,
+            account_tables.forbidden AS account_forbidden,account_tables.can_read,
+            order_tables.forbidden AS order_forbidden
+        FROM identity CROSS JOIN forbidden CROSS JOIN writer_columns CROSS JOIN account_tables CROSS JOIN order_tables
+        LEFT JOIN role_flags ON true''').fetchone()
+    identity = {key: checks[key] for key in ('db','role','login')} if checks else None
     if identity != dict(db='neondb', role=WRITER_ROLE, login=WRITER_ROLE):
         raise DatabaseAccessError('Account writer identity rejected.')
     if neon_runtime.active_profile() == neon_runtime.DEVELOPMENT_PROFILE:
-        branch = db.execute("SELECT current_setting('neon.branch_id',true) AS id").fetchone()
-        if not branch or branch['id'] != neon_runtime.DEVELOPMENT_BRANCH_ID:
+        if not checks or checks.get('branch_id') != neon_runtime.DEVELOPMENT_BRANCH_ID:
             raise DatabaseAccessError('Account writer development branch rejected.')
-    flags = db.execute('''SELECT rolsuper,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls,rolinherit
-        FROM pg_roles WHERE rolname=current_user''').fetchone()
-    if not flags or any(flags.values()):
+    role_flag_names = ('rolsuper','rolcreaterole','rolcreatedb','rolreplication','rolbypassrls','rolinherit')
+    if not checks or any(checks[name] for name in role_flag_names):
         raise DatabaseAccessError('Account writer attributes rejected.')
-    forbidden = db.execute('''SELECT
-        has_database_privilege(current_user,current_database(),'CREATE,TEMP') AS database_create,
-        EXISTS(SELECT 1 FROM pg_namespace WHERE has_schema_privilege(current_user,oid,'CREATE')) AS schema_create,
-        EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user)) AS memberships,
-        EXISTS(SELECT 1 FROM pg_roles WHERE rolname<>current_user AND
-            (pg_has_role(current_user,oid,'SET') OR pg_has_role(current_user,oid,'USAGE'))) AS role_access,
-        EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-            WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
-            AND c.relkind IN ('r','p','v','m','f') AND
-            (n.nspname<>'public' OR c.relname NOT IN ('users','password_reset_tokens','customer_orders','expenses',
-                'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_staff','user_sessions','security_audit',
-            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments',
-            'entity_activity_events','internal_admin_notes','internal_admin_note_revisions')) AND
-            (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
-             OR (NOT (n.nspname='public' AND c.relname='customer_wishlist') AND has_table_privilege(current_user,c.oid,'DELETE'))
-             OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
-             OR (NOT (n.nspname='public' AND c.relname IN ('products','customers','customer_wishlist')) AND
-                 has_any_column_privilege(current_user,c.oid,'INSERT'))
-             OR (NOT (n.nspname='public' AND c.relname IN ('products','customers')) AND
-                 has_any_column_privilege(current_user,c.oid,'UPDATE')))) AS unrelated_writes
-        , EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-            WHERE n.nspname='public' AND c.relname='expense_audit'
-              AND (has_any_column_privilege(current_user,c.oid,'SELECT')
-                   OR has_table_privilege(current_user,c.oid,'SELECT'))) AS audit_read
-        ''').fetchone()
-    if not forbidden or any(forbidden.values()):
+    if any(checks[name] for name in ('database_create','schema_create','memberships','role_access','unrelated_writes','audit_read')):
         raise DatabaseAccessError('Account writer privileges rejected.')
     # No table-wide UPDATE/INSERT grants: only the reviewed column grants.
-    columns = db.execute('''SELECT c.relname,a.attname,
-        has_column_privilege(current_user,c.oid,a.attnum,'INSERT') AS ins,
-        has_column_privilege(current_user,c.oid,a.attnum,'UPDATE') AS upd
-        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens','customer_orders','products','customers','expenses',
-            'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_staff','user_sessions','security_audit',
-            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments','customer_wishlist',
-            'entity_activity_events','internal_admin_notes','internal_admin_note_revisions')''').fetchall()
+    columns = checks['columns']
     allowed_insert = {
         'users': {'first_name','last_name','email','password_hash','role','is_active'},
         'password_reset_tokens': {'token_hash','user_id','credential_version','created_at','expires_at','consumed_at'},
@@ -176,22 +206,9 @@ def verify_writer(db, kwargs):
             approved_updates.append(allowed_update[table] | {'role'})
         if actual_update not in approved_updates:
             raise DatabaseAccessError('Account writer column grants rejected.')
-    broad = db.execute('''SELECT bool_or(has_table_privilege(current_user,c.oid,
-        'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')) AS forbidden,
-        bool_and(has_table_privilege(current_user,c.oid,'SELECT')) AS can_read
-        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public' AND c.relname IN ('users','password_reset_tokens')''').fetchone()
-    if not broad or broad['forbidden'] or not broad['can_read']:
+    if checks['account_forbidden'] or not checks['can_read']:
         raise DatabaseAccessError('Account writer table grants rejected.')
-    order_grants = db.execute('''SELECT bool_or(
-        has_table_privilege(current_user,c.oid,
-            'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') OR
-        has_any_column_privilege(current_user,c.oid,'REFERENCES')) AS forbidden
-        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public' AND c.relname IN ('customer_orders','expenses',
-            'logistics_couriers','logistics_zones','logistics_shipments','logistics_courier_staff','user_sessions','security_audit',
-            'communication_threads','communication_messages','communication_notifications','product_pricing_audit','inventory_adjustments') ''').fetchone()
-    if order_grants and order_grants['forbidden']:
+    if checks['order_forbidden']:
         raise DatabaseAccessError('Order writer table grants rejected.')
 
 

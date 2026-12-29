@@ -4624,15 +4624,41 @@
       "ShipmentInput": {
         "additionalProperties": false,
         "properties": {
+          "assigned_user_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Assigned User Id",
+            "type": "integer"
+          },
+          "change_reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Reason"
+          },
           "courier_id": {
             "exclusiveMinimum": 0.0,
             "maximum": 9.223372036854776e+18,
             "title": "Courier Id",
             "type": "integer"
+          },
+          "notes": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Notes",
+            "type": "string"
           }
         },
         "required": [
-          "courier_id"
+          "courier_id",
+          "assigned_user_id"
         ],
         "title": "ShipmentInput",
         "type": "object"
@@ -11396,6 +11422,78 @@
         ]
       }
     },
+    "/api/logistics/couriers/{courier_id}/staff": {
+      "get": {
+        "operationId": "courier_staff_api_logistics_couriers__courier_id__staff_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courier_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Courier Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Courier Staff",
+        "tags": [
+          "logistics"
+        ]
+      }
+    },
     "/api/logistics/orders": {
       "get": {
         "operationId": "incoming_orders_api_logistics_orders_get",
@@ -11433,7 +11531,9 @@
                   "enum": [
                     "pending",
                     "confirmed",
-                    "processing"
+                    "processing",
+                    "assigned",
+                    "dispatched"
                   ],
                   "type": "string"
                 },
@@ -11512,6 +11612,78 @@
           }
         },
         "summary": "Incoming Orders",
+        "tags": [
+          "logistics"
+        ]
+      }
+    },
+    "/api/logistics/orders/{order_id}": {
+      "get": {
+        "operationId": "order_details_api_logistics_orders__order_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Order Details",
         "tags": [
           "logistics"
         ]

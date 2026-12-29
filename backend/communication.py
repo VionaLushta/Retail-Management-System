@@ -156,27 +156,33 @@ def threads(archived: bool = False, page: int = Query(1, ge=1, le=10000),
         return db.execute("""SELECT t.id,t.kind,t.subject,t.order_id::text,
             concat_ws(' ',p.first_name,p.last_name) AS peer_name,
             CASE WHEN p.role='customer' THEN 'customer' ELSE p.role END AS peer_role,
-            count(m.id) FILTER (WHERE m.sender_id<>viewer.uid AND m.read_at IS NULL) AS unread,
-            CASE WHEN t.creator_id=viewer.uid THEN t.creator_starred ELSE t.recipient_starred END AS starred,
-            (SELECT left(latest.body,160) FROM public.communication_messages latest
-             WHERE latest.thread_id=t.id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1) AS preview,
-            coalesce(max(m.created_at),t.created_at) AS latest_at
-            FROM public.communication_threads t CROSS JOIN (SELECT %s::bigint AS uid) viewer
+            unread.total AS unread,
+            CASE WHEN t.creator_id=%s THEN t.creator_starred ELSE t.recipient_starred END AS starred,
+            latest.preview,coalesce(latest.created_at,t.created_at) AS latest_at
+            FROM public.communication_threads t
             JOIN public.users p
-            ON p.user_id=CASE WHEN t.creator_id=viewer.uid THEN t.recipient_id ELSE t.creator_id END
-            LEFT JOIN public.communication_messages m ON m.thread_id=t.id
+            ON p.user_id=CASE WHEN t.creator_id=%s THEN t.recipient_id ELSE t.creator_id END
+            LEFT JOIN LATERAL (
+                SELECT left(m.body,160) AS preview,m.created_at
+                FROM public.communication_messages m WHERE m.thread_id=t.id
+                ORDER BY m.created_at DESC,m.id DESC LIMIT 1
+            ) latest ON true
+            LEFT JOIN LATERAL (
+                SELECT count(*) AS total FROM public.communication_messages m
+                WHERE m.thread_id=t.id AND m.sender_id<>%s AND m.read_at IS NULL
+            ) unread ON true
             WHERE """ + MEMBERSHIP + """ AND
             CASE WHEN t.creator_id=%s THEN t.creator_archived ELSE t.recipient_archived END=%s
             AND strpos(lower(t.subject || ' ' || concat_ws(' ',p.first_name,p.last_name)),lower(%s))>0
-            GROUP BY t.id,p.user_id,viewer.uid
-            HAVING CASE %s
-              WHEN 'inbox' THEN count(*) FILTER (WHERE m.sender_id<>viewer.uid)>0
-              WHEN 'sent' THEN count(*) FILTER (WHERE m.sender_id=viewer.uid)>0
-              WHEN 'unread' THEN count(*) FILTER (WHERE m.sender_id<>viewer.uid AND m.read_at IS NULL)>0
-              WHEN 'starred' THEN CASE WHEN t.creator_id=viewer.uid THEN t.creator_starred ELSE t.recipient_starred END
+            AND CASE %s
+              WHEN 'inbox' THEN EXISTS (SELECT 1 FROM public.communication_messages m WHERE m.thread_id=t.id AND m.sender_id<>%s)
+              WHEN 'sent' THEN EXISTS (SELECT 1 FROM public.communication_messages m WHERE m.thread_id=t.id AND m.sender_id=%s)
+              WHEN 'unread' THEN unread.total>0
+              WHEN 'starred' THEN CASE WHEN t.creator_id=%s THEN t.creator_starred ELSE t.recipient_starred END
               ELSE true END
             ORDER BY latest_at DESC,t.id DESC LIMIT 26 OFFSET %s""",
-            (uid, *scope(user), uid, archived, search.strip(), mailbox, (page-1)*25)).fetchall()
+            (uid, uid, uid, *scope(user), uid, archived, search.strip(), mailbox,
+             uid, uid, uid, (page-1)*25)).fetchall()
 
 
 @router.post('/threads', status_code=201, dependencies=write)
@@ -306,23 +312,32 @@ def update_preferences(thread_id: UUID, payload: ConversationPreference, user=me
 def notifications(unread: bool = False, page: int = Query(1, ge=1, le=10000), user=member):
     uid = user['user_id']
     with account_connection() as db:
-        count = db.execute("""SELECT count(*) AS total, count(*) FILTER (WHERE thread_id IS NOT NULL) AS conversations
-            FROM public.communication_notifications WHERE recipient_id=%s AND recipient_role=%s AND read_at IS NULL""", (uid, user['role'])).fetchone()
-        unread_messages = db.execute("""SELECT count(*) AS total
-            FROM public.communication_threads t JOIN public.communication_messages m ON m.thread_id=t.id
-            WHERE """ + MEMBERSHIP + """ AND m.sender_id<>%s AND m.read_at IS NULL""",
-            (*scope(user), uid)).fetchone()['total']
-        rows = db.execute("""SELECT event_key,category,title,thread_id,order_id::text,created_at,read_at
-            FROM public.communication_notifications WHERE recipient_id=%s AND recipient_role=%s AND (NOT %s OR read_at IS NULL)
-            ORDER BY created_at DESC,event_key DESC LIMIT 26 OFFSET %s""", (uid, user['role'], unread, (page-1)*25)).fetchall()
-        settings=db.execute("SELECT to_jsonb(users)->'notification_preferences' AS prefs FROM public.users WHERE user_id=%s",
-                            (uid,)).fetchone()['prefs'] or {}
-        if not settings.get('in_app',True):
-            return {'unread':0,'message_notifications':0,'unread_messages':0,'items':[]}
-        if not settings.get('message',True):
-            unread_messages=0
-        return {'unread': count['total'], 'message_notifications': count['conversations'],
-                'unread_messages': unread_messages, 'items': rows}
+        row = db.execute("""WITH prefs AS (
+                SELECT coalesce(to_jsonb(u)->'notification_preferences','{}'::jsonb) AS value
+                FROM public.users u WHERE u.user_id=%s
+            ), notification_counts AS (
+                SELECT count(*) AS total,count(*) FILTER (WHERE thread_id IS NOT NULL) AS conversations
+                FROM public.communication_notifications
+                WHERE recipient_id=%s AND recipient_role=%s AND read_at IS NULL
+            ), message_count AS (
+                SELECT count(*) AS total FROM public.communication_threads t
+                JOIN public.communication_messages m ON m.thread_id=t.id
+                WHERE """ + MEMBERSHIP + """ AND m.sender_id<>%s AND m.read_at IS NULL
+            ), listed AS (
+                SELECT coalesce(jsonb_agg(to_jsonb(page_rows) ORDER BY page_rows.created_at DESC,page_rows.event_key DESC),'[]'::jsonb) AS items
+                FROM (SELECT event_key,category,title,thread_id,order_id::text AS order_id,created_at,read_at
+                    FROM public.communication_notifications
+                    WHERE recipient_id=%s AND recipient_role=%s AND (NOT %s OR read_at IS NULL)
+                    ORDER BY created_at DESC,event_key DESC LIMIT 26 OFFSET %s) page_rows
+            )
+            SELECT CASE WHEN coalesce((prefs.value->>'in_app')::boolean,true) THEN notification_counts.total ELSE 0 END AS unread,
+                CASE WHEN coalesce((prefs.value->>'in_app')::boolean,true) THEN notification_counts.conversations ELSE 0 END AS message_notifications,
+                CASE WHEN coalesce((prefs.value->>'in_app')::boolean,true) AND coalesce((prefs.value->>'message')::boolean,true)
+                    THEN message_count.total ELSE 0 END AS unread_messages,
+                CASE WHEN coalesce((prefs.value->>'in_app')::boolean,true) THEN listed.items ELSE '[]'::jsonb END AS items
+            FROM prefs CROSS JOIN notification_counts CROSS JOIN message_count CROSS JOIN listed""",
+            (uid, uid, user['role'], *scope(user), uid, uid, user['role'], unread, (page-1)*25)).fetchone()
+        return row
 
 
 class ReadNotifications(BaseModel):

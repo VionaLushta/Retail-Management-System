@@ -160,6 +160,14 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       const query = new URLSearchParams(params).toString();
       return request(`/logistics/${resource}${query ? '?' + query : ''}`, { signal });
     },
+    logisticsOrder: (id, signal) => {
+      if (!/^\d+$/.test(String(id))) throw new ApiError(404);
+      return request(`/logistics/orders/${id}`, { signal });
+    },
+    logisticsCourierStaff: (courierId, signal) => {
+      if (!/^\d+$/.test(String(courierId))) throw new ApiError(404);
+      return request(`/logistics/couriers/${courierId}/staff`, { signal });
+    },
     logisticsSave: (resource, body, id) => {
       if (['couriers', 'zones'].includes(resource)) return request(`/logistics/${resource}`, { method: 'POST', body });
       if (!/^\d+$/.test(String(id))) throw new ApiError(404);
