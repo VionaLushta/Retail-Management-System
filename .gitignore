@@ -80,3 +80,7 @@ Thumbs.db
 *.key
 *.pfx
 *.p12
+*.jks
+*.crt
+!/database/stream/*.sql
+!/database/stream_*.sql

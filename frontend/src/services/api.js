@@ -10,7 +10,7 @@ const messages = {
 export class ApiError extends Error {
   constructor(status) { super(messages[status] || 'Unable to complete the request.'); this.status = status; }
 }
-export function createApi({ base = '/api', fetcher = (...args) => fetch(...args), onExpired = () => {} } = {}) {
+export function createApi({ base = '/api', fetcher = (...args) => fetch(...args), onStream = () => {}, onExpired = () => {} } = {}) {
   // Same-origin API only; never accept arbitrary URLs or database settings.
   if (base !== '/api') throw new Error('Only the same-origin /api profile is supported.');
   async function request(path, { method = 'GET', body, signal, notifyOnUnauthorized = true, download = false,
@@ -28,6 +28,9 @@ export function createApi({ base = '/api', fetcher = (...args) => fetch(...args)
       if (!response.ok) {
         if (response.status === 401 && notifyOnUnauthorized) onExpired();
         throw new ApiError(response.status);
+      }
+      if (path === '/auth/me' || path.endsWith('/login')) {
+        onStream(response.headers?.get?.('X-Retail-Stream') === 'enabled');
       }
       if (response.status === 204) return null;
       if (download) return response.blob();

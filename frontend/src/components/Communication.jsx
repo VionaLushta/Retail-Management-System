@@ -17,7 +17,7 @@ export function communicationPath(role, page) {
   return '/admin/' + page;
 }
 
-function usePolling(load, dependencies) {
+function usePolling(load, dependencies, interval = intervals) {
   const [state, setState] = useState({ loading: true });
   useEffect(() => {
     const controller = new AbortController();
@@ -30,12 +30,12 @@ function usePolling(load, dependencies) {
       } catch (error) {
         if (!controller.signal.aborted) setState(previous => ({ data: previous.data, error: error.status === 503 ? 'Communication storage is unavailable.' : error.message }));
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(update, intervals);
+        if (!controller.signal.aborted) timer = setTimeout(update, interval);
       }
     }
     void update();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, dependencies);
+  }, [...dependencies, interval]);
   return state;
 }
 
@@ -59,17 +59,17 @@ function NoticeList({ items, role, onRead }) {
 }
 
 export function NotificationBell() {
-  const { api, user, demo } = useApp();
+  const { api, user, demo, accountApi, stream } = useApp();
   if (!['customer', 'super_admin', 'logistics_manager', 'courier'].includes(user?.role)) return null;
   if (demo) return <div className="comm-header-actions">
     <Link className="comm-message-link" to={communicationPath(user.role, 'messages')} aria-label="Messages" title="Messages"><MessageSquare size={19}/></Link>
     <Link className="comm-message-link" to={communicationPath(user.role, 'notifications')} aria-label="Notifications" title="Notifications"><Bell size={19}/></Link>
   </div>;
   if (!api.communicationList) return null;
-  return <LiveBell key={user.user_id} api={api} role={user.role}/>;
+  return <LiveBell key={user.user_id} api={accountApi ?? api} role={user.role} noticeVersion={stream?.notificationRevision} connection={stream?.connection}/>;
 }
 
-function LiveBell({ api, role }) {
+function LiveBell({ api, role, connection, noticeVersion }) {
   const panel = useRef(null);
   const { key } = useLocation();
   useEffect(() => { panel.current.open = false; }, [key]);
@@ -91,7 +91,7 @@ function LiveBell({ api, role }) {
   }, []);
   const [revision, refresh] = useState(0);
   const [error, setError] = useState('');
-  const state = usePolling(signal => api.communicationList('notifications', {}, signal), [api, revision]);
+  const state = usePolling(signal => api.communicationList('notifications', {}, signal), [api, revision, noticeVersion], connection === 'Live' ? 60000 : intervals);
   async function read(key) {
     setError('');
     try { await api.markNotificationsRead(key); refresh(value => value + 1); }

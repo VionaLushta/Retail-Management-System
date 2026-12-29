@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { createApi, ApiError } from '../src/services/api';
 import { allowed, cartTotal, pence, money, cartCompatiblePrice } from '../src/services/policy';
 import { createDemoApi, demoUser, products } from '../src/demo/fixtures';
+import { useStream } from '../src/hooks/useStream';
 import { AppProvider, startsInDemo } from '../src/contexts/AppContext';
 import AppRoutes from '../src/routes/AppRoutes';
 import { localProxy } from '../vite.config';
@@ -14,6 +15,32 @@ import { ActivityTimeline, InternalAdminNotes } from '../src/components/EntityPr
 import { existsSync } from 'node:fs';
 const { render, screen, within, fireEvent, waitFor, cleanup, act } = await import('@testing-library/react');
 afterEach(() => { cleanup(); window.sessionStorage.clear(); });
+test('a policy close stops stream retries and transient failures have a finite budget', t => {
+  const original=window.WebSocket;
+  const sockets=[];
+  window.WebSocket=class {
+    constructor(){ sockets.push(this); }
+    close(){}
+  };
+  function Probe(){ useStream({user_id:1,role:'customer'},false,true); return null; }
+  t.mock.timers.enable({apis:['setTimeout']});
+  try {
+    const first=render(<Probe/>);
+    act(()=>{ sockets.at(-1).onclose({code:1008}); t.mock.timers.tick(60000); });
+    assert.equal(sockets.length,1);
+    first.unmount();
+    const second=render(<Probe/>);
+    for(let i=0;i<7;i++) act(()=>{
+      const socket=sockets.at(-1);
+      socket.onmessage({data:JSON.stringify({type:'sync',online:true})});
+      socket.onclose({code:1011});
+      t.mock.timers.tick(30000);
+    });
+    assert.equal(sockets.length,8);
+    second.unmount();
+  } finally { window.WebSocket=original; }
+});
+
 const forbiddenApi = () => ({ me:async()=>{throw new Error('Network forbidden in demo');} });
 function mount(path='/app/overview', demo=true, apiFactory=forbiddenApi) {
   const makeApi = options => ({ readiness: async () => ({status:'ready'}),
