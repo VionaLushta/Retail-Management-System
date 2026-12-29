@@ -144,6 +144,7 @@ export default function AppRoutes() {
   const { notice, user } = useApp();
   return <><a className="skip-link" href="#main-content">Skip to content</a>{notice && user && <div role="status" className="global-notice">{notice}</div>}<Suspense fallback={<main className="loading" role="status">Loading workspace?</main>}><Routes>
     <Route path="/" element={<AccountHome entry/>}/><Route path="/login/:role?" element={<Login/>}/><Route path="/register" element={<AccountForm key="register" mode="register"/>}/>
+    <Route path="/staff/login" element={<Login staffOnly/>}/>
     <Route path="/forgot-password" element={<AccountForm key="forgot" mode="forgot"/>}/><Route path="/reset-password" element={<AccountForm key="reset" mode="reset"/>}/>
     <Route path="/change-password" element={<AccountForm key="change" mode="change"/>}/><Route path="/create-account" element={<Navigate to="/app/users/create" replace/>}/>
     <Route path="/notification-settings" element={<NotificationSettings/>}/>

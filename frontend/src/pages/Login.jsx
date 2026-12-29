@@ -14,6 +14,12 @@ const choices = [
   { slug: 'customer', role: 'customer', icon: ShoppingBag, description: 'Browse the catalog and view your invoices.' },
 ];
 
+function CustomerLoginLink() {
+  return <Link className="text-link" to="/login/customer">
+    <ArrowLeft size={15} aria-hidden="true"/>Back to Customer Login
+  </Link>;
+}
+
 function RoleSignIn({ choice, loading }) {
   const { login } = useApp();
   const { state } = useLocation();
@@ -63,6 +69,14 @@ function RoleSignIn({ choice, loading }) {
     {choice.role !== 'customer' && <div id="staff-sign-up" className="notice" hidden={!showAccess}>
       Ask your Retail Studio administrator to create a {title} account for your work email.
     </div>}
+    <div className="auth-portal-links">
+      {choice.role === 'customer' ? <>
+        <span>Are you a staff member?</span>
+        <Link className="button secondary full" to="/staff/login">
+          <ShieldCheck size={18} aria-hidden="true"/>Staff Login
+        </Link>
+      </> : <CustomerLoginLink/>}
+    </div>
   </>;
 }
 
@@ -88,7 +102,7 @@ function SwitchAccount({ user, choice }) {
   </>;
 }
 
-export default function Login() {
+export default function Login({ staffOnly = false }) {
   const { user, notice, loading, demo, enterDemo, exitDemo } = useApp();
   const { state } = useLocation();
   const { role } = useParams();
@@ -112,10 +126,10 @@ export default function Login() {
         <span className="login-icon"><LockKeyhole aria-hidden="true"/></span>
         {notice && <p role="status" className="notice">{notice}</p>}
         {user ? <SwitchAccount user={user} choice={choice}/> : choice ? <RoleSignIn key={choice.role} choice={choice} loading={loading}/> : <>
-          <h1>Choose your role</h1>
-          <p>Sign in to shop or open your staff workspace.</p>
+          <h1>{staffOnly ? 'Staff Login' : 'Choose your role'}</h1>
+          <p>{staffOnly ? 'Choose your staff role to sign in.' : 'Sign in to shop or open your staff workspace.'}</p>
           <div className="auth-role-grid">
-            {choices.map(({slug, role, icon: Icon, description}) => <Link className="auth-role" key={role} to={`/login/${slug}`}
+            {choices.filter(item => !staffOnly || item.role !== 'customer').map(({slug, role, icon: Icon, description}) => <Link className="auth-role" key={role} to={`/login/${slug}`}
                 aria-labelledby={`role-${slug}`} aria-describedby={`description-${slug}`}>
               <span className="auth-role-top"><span className="auth-role-icon"><Icon size={19} aria-hidden="true"/></span>
                 <ArrowRight size={16} aria-hidden="true"/></span>
@@ -123,6 +137,7 @@ export default function Login() {
               <span className="auth-role-description" id={`description-${slug}`}>{description}</span>
             </Link>)}
           </div>
+          {staffOnly && <div className="auth-portal-links"><CustomerLoginLink/></div>}
           <Link className="text-link" to="/forgot-password">Forgot password?</Link>
           <details className="demo-preview">
             <summary>Explore the isolated demo</summary>
