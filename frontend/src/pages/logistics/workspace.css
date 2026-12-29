@@ -189,7 +189,9 @@
 }
 @media (max-width: 600px) {
   .lg-topbar,.lg-tools { gap: 5px; }
-  .lg-topbar { padding-inline: 8px; }
+  .lg-topbar { padding-inline: 8px; flex-wrap: wrap; }
+  .lg-global { order: 1; flex: 1 0 100%; max-width: none; }
+  .lg-shell .lg-global input { min-width: 0; flex: 1; }
   .lg-topbar .lg-icon { width: 35px; height: 37px; }
   .lg-profile-name,.lg-profile > svg { display: none; }
   .lg-profile { padding: 3px; }
