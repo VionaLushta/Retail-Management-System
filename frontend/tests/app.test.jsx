@@ -970,6 +970,23 @@ test('late live-session expiration cannot replace an explicit demo session',asyn
   act(()=>expire());
   assert.ok(screen.getByRole('heading',{name:'Business overview'}));
 });
+test('customer and staff navigation keeps the existing role forms separate',async()=>{
+  mount('/login/customer',false,()=>({me:async()=>{throw new ApiError(401);}}));
+  const staff = await screen.findByRole('link',{name:'Staff Login'});
+  assert.ok(screen.getByText('Are you a staff member?'));
+  assert.equal(staff.getAttribute('href'),'/staff/login');
+  assert.equal(staff.closest('form'),null);
+  fireEvent.click(staff);
+  await screen.findByRole('heading',{name:'Staff Login'});
+  assert.equal(screen.queryByRole('link',{name:'Customer'}),null);
+  fireEvent.click(screen.getByRole('link',{name:'Back to Customer Login'}));
+  fireEvent.click(await screen.findByRole('link',{name:'Staff Login'}));
+  fireEvent.click(await screen.findByRole('link',{name:'Super Admin'}));
+  await screen.findByRole('heading',{name:'Super Admin sign in'});
+  assert.equal(screen.queryByRole('checkbox'),null);
+  fireEvent.click(screen.getByRole('link',{name:'Back to Customer Login'}));
+  await screen.findByRole('heading',{name:'Customer sign in'});
+});
 test('successful real login redirects to role home and logout clears the UI session',async()=>{
   let logoutCalls=0;
   const apiFactory=()=>({me:async()=>{throw new ApiError(401);},
