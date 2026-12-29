@@ -13,7 +13,7 @@ const navGroups = [
   { label: 'Management', pages: ['users', 'inventory', 'orders'] },
   { label: 'Business Records', pages: ['products', 'customers', 'invoices', 'reports', 'intelligence', 'expenses'] },
 ];
-import Preferences from '../components/Preferences';
+
 export default function AdminLayout() {
   const { user, demo, exitDemo, logout } = useApp();
   const [collapsed, collapse] = useState(false);
@@ -56,7 +56,7 @@ export default function AdminLayout() {
       <header className="topbar admin-workspace-header">
         <button className="mobile-toggle" aria-label="Open navigation" aria-expanded={mobile} onClick={() => setMobile(true)}><Menu/></button>
         {user.role === 'super_admin' && <AdminSearch/>}
-        <div className="topbar-right"><Preferences/>
+        <div className="topbar-right">
           <NotificationBell/>
           {!demo && <Link className="text-link" to="/notification-settings">Notification preferences</Link>}
           {demo && <Badge tone="amber">DEMO DATA</Badge>}
@@ -70,7 +70,7 @@ export default function AdminLayout() {
       </header>
       <nav className="admin-breadcrumb" aria-label="Breadcrumb"><Link to={roles[user.role].home}>{roles[user.role].title}</Link><span aria-hidden="true">/</span><span aria-current="page">{module}</span></nav>
       {demo && <div className="demo-banner"><span><strong>DEMO DATA</strong> · Full product catalog: Online Retail. Customers, transactions and metrics are synthetic.</span><button onClick={exitDemo}>Return to live sign-in <ArrowUpRight size={14}/></button></div>}
-      <main id="main-content" className="admin-content"><Outlet/></main><footer className="app-footer">Retail Studio <span>Data Processing Systems · Development workspace</span></footer>
+      <main id="main-content" className="admin-content"><Outlet/></main><footer className="app-footer">Retail Studio <span>Data Processing Systems</span></footer>
     </div>
   </div>;
 }

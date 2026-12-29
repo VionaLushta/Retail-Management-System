@@ -30,7 +30,7 @@ export function ProductArt({ product, index = 0, small = false, priority = false
 export function Pagination({ page, total, onPage, size = 12 }) {
   if (!total) return null;
   const pages = Math.max(1, Math.ceil(total / size));
-  return <div className="pagination"><span>{total.toLocaleString()} records · Page {page} of {pages}</span><div><button aria-label="Previous page" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={17}/></button><button aria-label="Next page" disabled={page >= pages} onClick={() => onPage(page + 1)}><ChevronRight size={17}/></button></div></div>;
+  return <div className="pagination"><span>{total.toLocaleString()} {total === 1 ? 'record' : 'records'} · Page {page} of {pages}</span><div><button aria-label="Previous page" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={17}/></button><button aria-label="Next page" disabled={page >= pages} onClick={() => onPage(page + 1)}><ChevronRight size={17}/></button></div></div>;
 }
 export function DataTable({ columns, rows, rowKey, sort, setSort, label }) {
   if (!rows.length) return <Empty title="No matching records"/>;
