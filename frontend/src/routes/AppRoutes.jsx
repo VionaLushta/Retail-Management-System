@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes, Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, Link, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
 import { allowed, roles, superAdminReturn } from '../services/policy';
 import AdminLayout from '../layouts/AdminLayout';
@@ -10,13 +10,14 @@ import AccountForm from '../pages/AccountForms';
 import ChangeAccountRole from '../pages/ChangeAccountRole';
 import { StoreHome, Wishlist, Catalog, StoreProduct, Cart, Checkout, Account, Orders, OrderDetails, StaffOrders, Invoices } from '../pages/StorePages';
 import { OrderHistory, OrderDetails as ReceiptDetails } from '../pages/OrderHistory';
-import { Empty, PageHeading } from '../components/UI';
+import { Badge, Empty, PageHeading } from '../components/UI';
 import CommunicationCenter, { NotificationCenter } from '../components/Communication';
 import { NotificationSettings } from '../pages/CustomerExperience';
 import { ActivityTimeline, CustomerAccountOverview, InternalAdminNotes } from '../components/EntityProfileSections';
 
 const Expenses = lazy(() => import('../pages/Expenses'));
 const ProductMovements = lazy(() => import('../pages/ProductMovements'));
+const RealTime = lazy(() => import('../pages/RealTime'));
 const Inventory = lazy(() => import('../pages/Inventory'));
 const BusinessIntelligence = lazy(() => import('../pages/BusinessIntelligence'));
 const AccountSecurity = lazy(() => import('../pages/AccountSecurity'));
@@ -140,8 +141,40 @@ function CustomerAccountProfile() {
     <InternalAdminNotes entityType="customer_account" entityId={id}/>
   </>;
 }
+function StreamLab(){
+  const {stream,user,loading}=useApp();
+  const [dark,toggle]=React.useState(false);
+  if(loading) return <p role="status">Checking lab session…</p>;
+  if(user?.role!=='super_admin') return <p role="alert">Lab session expired. Restart the local Kafka lab.</p>;
+  return <div className={'admin-shell'+(dark?' admin-dark':'')} style={{display:'block'}}>
+    <div className="admin-body" style={{marginLeft:0,width:'100%'}}>
+      <header className="panel" style={{display:'flex',alignItems:'center',gap:16,flexWrap:'wrap',padding:18}}>
+        <strong>Retail Studio · Kafka Lab</strong>
+        <Badge tone="amber">TEST · PostgreSQL local</Badge>
+        <span>{stream.connection}</span>
+        <button className="button secondary" onClick={()=>toggle(!dark)}>{dark?'Light mode':'Dark mode'}</button>
+      </header>
+      <nav aria-label="Kafka lab" style={{display:'flex',flexWrap:'wrap',gap:10,padding:18}}>
+        {[['/admin','Overview'],['/app/inventory','Inventory'],['/app/intelligence/live','Real-Time Analytics']].map(([path,title])=>
+          <NavLink key={path} to={path} className={({isActive})=>'button '+(isActive?'primary':'secondary')}>{title}</NavLink>)}
+        <a className="button secondary" href="http://127.0.0.1:8080/" target="_blank" rel="noopener noreferrer">Kafka UI ↗</a>
+        <a className="button secondary" href="http://127.0.0.1:5173/admin" target="_blank" rel="noopener noreferrer">Full Retail Studio ↗</a>
+      </nav>
+      <div className="admin-content">
+        <Suspense fallback={<p>Loading…</p>}><Routes>
+          <Route path="/admin" element={<RealTime overview lab/>}/>
+          <Route path="/app/inventory" element={<Inventory/>}/>
+          <Route path="/app/intelligence/live" element={<RealTime lab/>}/>
+          <Route path="*" element={<Navigate replace to="/app/intelligence/live"/>}/>
+        </Routes></Suspense>
+      </div>
+    </div>
+  </div>;
+}
+
 export default function AppRoutes() {
   const { notice, user } = useApp();
+  if (document.querySelector('meta[name="retail-stream"][content="enabled"]')) return <StreamLab/>;
   return <><a className="skip-link" href="#main-content">Skip to content</a>{notice && user && <div role="status" className="global-notice">{notice}</div>}<Suspense fallback={<main className="loading" role="status">Loading workspace?</main>}><Routes>
     <Route path="/" element={<AccountHome entry/>}/><Route path="/login/:role?" element={<Login/>}/><Route path="/register" element={<AccountForm key="register" mode="register"/>}/>
     <Route path="/forgot-password" element={<AccountForm key="forgot" mode="forgot"/>}/><Route path="/reset-password" element={<AccountForm key="reset" mode="reset"/>}/>
@@ -170,6 +203,7 @@ export default function AppRoutes() {
       <Route path="products/:id/preview" element={<Access page="products" liveOnly><StoreProduct preview/></Access>}/>
       {['products','customers','invoices'].map(resource => <Route key={resource} path={`${resource}/:id?`}
         element={<Access page={resource}><RecordRoute key={resource} resource={resource}/></Access>}/>)}
+      <Route path="intelligence/live" element={<OperationalAccess page="intelligence"><RealTime/></OperationalAccess>}/>
       <Route path="intelligence" element={<OperationalAccess page="intelligence"><BusinessIntelligence/></OperationalAccess>}/>
       <Route path="inventory/movements" element={<MovementRoute/>}/>
       <Route path="inventory" element={<OperationalAccess page="inventory"><Inventory/></OperationalAccess>}/>

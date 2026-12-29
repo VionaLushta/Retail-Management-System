@@ -1,5 +1,7 @@
 # Retail Management System
 
+[Local Kafka setup and SQL compatibility](docs/KAFKA.md)
+
 Retail Studio is a React/Vite and FastAPI retail workspace backed by PostgreSQL.
 It includes customer shopping, dispatch and courier operations, finance, private
 communication and Super Admin business intelligence. Historical GBP invoices and

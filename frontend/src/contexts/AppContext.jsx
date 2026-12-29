@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useStream } from '../hooks/useStream';
 import { createApi } from '../services/api';
 import { demoUser } from '../demo/user';
 import { roles } from '../services/policy';
@@ -48,7 +49,9 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
     }
   }, [bags]);
   const [generation, setGeneration] = useState(0);
+  const [streamEnabled, setStreamEnabled] = useState(false);
   const real = useMemo(() => apiFactory({ base: import.meta.env?.VITE_API_BASE || '/api',
+    onStream: setStreamEnabled,
     onExpired: () => { if (!demoRef.current) { setUser(null); setNotice('Your session has expired. Sign in again.'); } } }), [apiFactory]);
   const [demoApi, setDemoApi] = useState(null);
   const [demoError, setDemoError] = useState(false);
@@ -60,7 +63,9 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
     }).catch(() => { if (active) setDemoError(true); });
     return () => { active = false; };
   }, [demo, demoApi]);
-  const api = demo ? demoApi : real;
+  const stream = useStream(user, demo, streamEnabled);
+  const api = useMemo(() => demo ? demoApi : stream.revision ? {...real} : real,
+    [demo, demoApi, real, stream.revision]);
   useEffect(() => {
     if (demo) return;
     let cancelled = false;
@@ -153,6 +158,6 @@ export function AppProvider({ children, initialDemo = false, apiFactory = create
     {demoError ? <>Could not load the demo. <button type="button" onClick={exitDemo}>Return to sign-in</button></>
       : 'Loading demo workspace?'}
   </main>;
-  return <Context.Provider value={{ demo, user, loading, notice, setNotice, api, accountApi: real, login, logout, clearSession, updateProfile,
+  return <Context.Provider value={{ demo, stream, user, loading, notice, setNotice, api, accountApi: real, login, logout, clearSession, updateProfile,
     enterDemo, exitDemo, cart, setCart, setFavorite, favoriteError, favorites: favorites?.owner === favoriteOwner ? favorites?.ids : null }}>{children}</Context.Provider>;
 }

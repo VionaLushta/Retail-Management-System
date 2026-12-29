@@ -1,0 +1,27 @@
+.rt{min-width:0;max-width:1500px;margin:auto;--rt:#326451;--soft:#e4eee4}
+.rt header,.rt-status,.rt>a{display:flex;align-items:center;gap:10px}
+.rt header{justify-content:space-between;flex-wrap:wrap;margin:16px 0}
+.rt h1{font-size:clamp(24px,3vw,36px);margin:0}
+.rt h2{font-size:18px;margin:28px 0 14px}
+.rt h3{font-size:14px;margin:0 0 12px}
+.rt-controls,.rt-metrics,.rt-charts{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr))}
+.rt-controls{padding:16px 0}
+.rt-controls label{margin:0;min-width:0}
+.rt-controls :is(input,select){min-width:0;width:100%}
+.rt .panel{padding:18px;min-width:0;border-radius:14px}
+.rt small,.rt output,.rt>a,.rt-status{font-size:12px;line-height:1.6}
+.rt-status{color:#96542e;margin:8px 0 18px}
+.rt-status[data-state=Live]{color:var(--rt)}
+.rt-metrics strong{display:block;font-size:21px;overflow-wrap:anywhere;margin-top:9px;letter-spacing:-.5px}
+.rt-charts{grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr));margin-top:22px}
+.rt-bars{display:flex;align-items:flex-end;overflow-x:auto;height:130px;gap:4px;margin:14px 0 8px;border-bottom:1px solid var(--soft);background:repeating-linear-gradient(transparent 0 31px,var(--soft) 31px 32px)}
+.rt-bars button{background:var(--rt);border-radius:4px 4px 0 0;flex:1 0 8px;max-width:62px;padding:0;opacity:.7}
+.rt-bars button[data-negative=true]{background:#c37842}
+.rt-bars button:is(:hover,:focus,[aria-pressed=true]){opacity:1;outline:1px solid var(--rt)}
+.rt-feed{overflow:auto;max-height:540px}
+.rt-feed td{white-space:nowrap;font-variant-numeric:tabular-nums}
+.rt-loading{padding:30px;background:repeating-linear-gradient(var(--soft) 0 70px,transparent 70px 85px);height:255px;border-radius:15px}
+:is(.admin-dark,[data-theme=dark]) .rt{--rt:#abdbb6;--soft:#30463b;color:#e2efe6}
+:is(.admin-dark,[data-theme=dark]) .rt .panel{background:#1b3027;border-color:#405b4c}
+:is(.admin-dark,[data-theme=dark]) .rt :is(h1,h2,h3,td,strong,label,.rt-status){color:#e2efe6}
+@media(max-width:600px){.rt-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.rt .panel{padding:12px}.rt-metrics strong{font-size:17px}}

@@ -16,6 +16,6 @@ export default defineConfig({
   plugins: [react()],
   server: { host: '127.0.0.1', port: 5173, strictPort: true,
     allowedHosts: ['127.0.0.1'], cors: false,
-    proxy: { '/api': localProxy } },
+    proxy: { '/api/stream/ws': { ...localProxy, ws: true }, '/api': localProxy } },
   preview: { host: '127.0.0.1', port: 4173, strictPort: true },
 });

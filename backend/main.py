@@ -121,6 +121,8 @@ app.include_router(profile_router)
 app.include_router(operations_router)
 app.include_router(experience_router)
 app.include_router(lifecycle_router)
+from . import stream_api
+app.include_router(stream_api.router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '::1'])
 
 
@@ -163,6 +165,8 @@ async def local_requests_only(request: Request, call_next):
             logger.error('Activity logging failed (%s).', type(exc).__name__)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
+    if request.url.path.startswith('/api/auth/') and response.status_code == 200:
+        response.headers['X-Retail-Stream'] = 'enabled' if os.getenv('RETAIL_STREAM_READER_DSN') else 'disabled'
     return response
 
 

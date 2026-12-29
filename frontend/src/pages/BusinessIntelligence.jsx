@@ -134,7 +134,7 @@ function ModelPerformance({ data }) {
 }
 
 export default function BusinessIntelligence() {
-  const { api } = useApp();
+  const { api, stream } = useApp();
   const [module, setModule] = useState('forecast');
   const [draft, setDraft] = useState({ start: '', end: '', horizon: '30', customer_id: '', segment: '', abc_class: '', source: 'historical', strategy: 'peers' });
   const [applied, setApplied] = useState(draft);
@@ -192,6 +192,9 @@ export default function BusinessIntelligence() {
 
   return <div className="bi-workspace">
     <div className="bi-heading"><div><h1>AI &amp; Business Intelligence</h1><p>Online Retail invoice intelligence for merchandising and planning.</p></div><span><BarChart3 size={16}/> {live ? 'PostgreSQL · Retail Studio orders' : 'PostgreSQL · Online Retail'}</span></div>
+    <Link className="button secondary" to="/app/intelligence/live">Real-Time Analytics</Link>
+    {!stream?.enabled ? <small role="status">Unavailable · Stream reader is not configured on this server.</small>
+      : stream.connection !== 'Live' && <small role="status">Offline · Waiting for the stream services.</small>}
     <nav className="bi-modules" aria-label="Intelligence modules">{Object.entries(modules).map(([key,[label]]) =>
       <button key={key} type="button" aria-current={module === key ? 'page' : undefined} onClick={() => { setModule(key); setExportError(''); }}>{label}</button>)}</nav>
     <section className="bi-module">
