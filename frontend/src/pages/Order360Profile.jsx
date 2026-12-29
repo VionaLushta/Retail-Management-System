@@ -92,6 +92,22 @@ export default function Order360Profile({id,staff,order,renderAssignment,renderR
     ['delivery','Delivery & Tracking'],['communications','Communications'],['returns','Returns & Refunds'],
     ['activity','Activity History'],...(staff?[['notes','Internal Notes']]:[])];
 
+  function navigateTabs(event, index) {
+    const last = tabs.length - 1;
+    const target = {
+      ArrowLeft: index === 0 ? last : index - 1,
+      ArrowRight: index === last ? 0 : index + 1,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    const button = event.currentTarget.parentElement.children[target];
+    setTab(tabs[target][0]);
+    button.focus({preventScroll:true});
+    button.scrollIntoView({block:'nearest', inline:'nearest'});
+  }
+
   async function updateStatus(event) {
     event.preventDefault();
     const form=new FormData(event.currentTarget);const status=String(form.get('status') || '');
@@ -182,7 +198,7 @@ export default function Order360Profile({id,staff,order,renderAssignment,renderR
     <section className="order-profile-summary" aria-label="Order summary">
       <article><ShoppingBag aria-hidden="true"/><div><span>Order total</span><strong>{money(data.total, data.currency)}</strong></div></article>
       <article><WalletCards aria-hidden="true"/><div><span>Payment</span><strong>{label(data.payment_status)}</strong></div></article>
-      <article><Package aria-hidden="true"/><div><span>Products</span><strong>{items.length} lines / {quantity} units</strong></div></article>
+      <article><Package aria-hidden="true"/><div><span>Products</span><strong>{items.length} {items.length === 1 ? 'line' : 'lines'} / {quantity} {quantity === 1 ? 'unit' : 'units'}</strong></div></article>
       <article><Truck aria-hidden="true"/><div><span>Delivery</span><strong>{label(data.shipment_status || data.status)}</strong></div></article>
       <article><UserRound aria-hidden="true"/><div><span>Courier</span><strong>{data.assigned_courier || data.courier_company || "Not assigned"}</strong></div></article>
     </section>
@@ -190,8 +206,9 @@ export default function Order360Profile({id,staff,order,renderAssignment,renderR
     <div className="order-profile-layout">
       <div className="order-profile-primary">
         <div className="order-profile-tabs" role="tablist" aria-label="Order profile sections">
-          {tabs.map(([key, title]) => <button key={key} type="button" role="tab" id={"order-tab-" + key}
-            aria-selected={tab === key} aria-controls="order-tab-panel" onClick={() => setTab(key)}>{title}</button>)}
+          {tabs.map(([key, title], index) => <button key={key} type="button" role="tab" id={"order-tab-" + key}
+            aria-selected={tab === key} aria-controls="order-tab-panel" tabIndex={tab === key ? 0 : -1}
+            onKeyDown={event => navigateTabs(event,index)} onClick={() => setTab(key)}>{title}</button>)}
         </div>
         {notice && <p role="status">{notice}</p>}{error && <p role="alert">{error}</p>}
         <section id="order-tab-panel" role="tabpanel" aria-labelledby={"order-tab-" + tab} className="order-profile-panel">
@@ -208,7 +225,7 @@ export default function Order360Profile({id,staff,order,renderAssignment,renderR
 
             <div className="order-products-financial">
               <section className="panel order-products-card">
-                <div className="panel-heading"><h2>Ordered products</h2><span>{items.length} lines</span></div>
+                <div className="panel-heading"><h2>Ordered products</h2><span>{items.length} {items.length === 1 ? 'line' : 'lines'}</span></div>
                 {items.length ? productTable : <Empty title="No product lines are recorded"/>}
               </section>
               <section className="panel order-financial-summary" aria-label="Order financial summary">
