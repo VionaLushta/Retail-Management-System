@@ -66,7 +66,7 @@
 .order-profile-tabs { display: flex; gap: 4px; overflow-x: auto; margin: 18px 0 12px; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
 .order-profile-tabs button { flex: 0 0 auto; border: 0; border-bottom: 3px solid transparent; padding: 10px 13px; background: transparent; color: var(--ink); cursor: pointer; }
 .order-profile-tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent-strong); font-weight: 700; }
-.order-profile-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.order-profile-tabs button:focus-visible { outline: 3px solid var(--accent-strong); outline-offset: -3px; }
 .order-profile-panel { min-width: 0; }
 .order-profile-grid { display: grid; grid-template-columns: minmax(0,2fr) minmax(240px,1fr); gap: 14px; align-items: start; }
 .order-profile-main,.order-profile-aside { display: grid; min-width: 0; gap: 14px; }

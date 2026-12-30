@@ -15,14 +15,13 @@ function Dialog({ title, onClose, children, className = '' }) {
   </dialog>;
 }
 
-export function Orders({ rows, busy, mutate, error, api, canViewInvoice }) {
+export function Orders({ rows, busy, mutate, error, api, canViewInvoice, setSuccess }) {
   const [selected, setSelected] = useState(null);
   const [details, setDetails] = useState(null);
   const [detailState, setDetailState] = useState({ loading: false });
   const [courierId, setCourierId] = useState('');
   const [courierStaff, setCourierStaff] = useState({ loading:false, items:[] });
   const [assignedUserId, setAssignedUserId] = useState('');
-  const [success, setSuccess] = useState(null);
   const close = () => { setSelected(null); setCourierId(''); setAssignedUserId(''); setCourierStaff({loading:false,items:[]}); };
   useEffect(() => {
     if (!details) return;
@@ -124,14 +123,17 @@ export function Orders({ rows, busy, mutate, error, api, canViewInvoice }) {
     </Dialog>}
     {details && <OrderDetails order={detailState.data || details} loading={detailState.loading} error={detailState.error}
       onClose={() => {setDetails(null);setDetailState({loading:false});}} canViewInvoice={canViewInvoice}/>}
-    {success && <Dialog title="Shipment registered" className="lg-shipment-success" onClose={() => setSuccess(null)}>
+  </>;
+}
+
+export function ShipmentReceipt({ success, setSuccess }) {
+  return <Dialog title="Shipment registered" className="lg-shipment-success" onClose={() => setSuccess(null)}>
       <div className="lg-success-mark"><CheckCircle2 size={25}/></div>
       <p>{success.order.order_reference} is now registered with {success.result.courier}{success.courierWorker ? ` and assigned to ${success.courierWorker.first_name} ${success.courierWorker.last_name}` : ''}.</p>
       <div className="lg-tracking-card"><small>Tracking reference</small><strong>{success.result.tracking_reference}</strong></div>
       <div className="lg-dialog-actions"><button className="lg-button secondary" onClick={() => setSuccess(null)}>Back to Incoming Orders</button>
         <Link className="lg-button primary" to={'/logistics-manager/shipments?status=registered'}>View Shipments <ArrowUpRight size={15}/></Link></div>
-    </Dialog>}
-  </>;
+    </Dialog>;
 }
 
 const courierKey = value => String(value || '').toLowerCase().replace(/^posta\s*/, '').replace(/[^a-z0-9]/g, '');

@@ -126,7 +126,14 @@ function StorefrontAccess() {
   return <StoreLayout/>;
 }
 function WorkspaceLayout() {
-  const { user } = useApp();
+  const { user, demo } = useApp();
+  const { pathname } = useLocation();
+  const path = pathname.replace(/\/+$/, '');
+  if (path === '/app') return <AccountHome/>;
+  if (path === '/app/overview' && user.role === 'super_admin') return <LegacyOverview/>;
+  if (path === '/app/logistics' && !demo) {
+    return <OperationalAccess page="logistics"><Navigate to="/logistics-manager" replace/></OperationalAccess>;
+  }
   return user.role === 'supervisor' ? <RecordsLayout/> : <AdminLayout/>;
 }
 function RecordRoute({ resource }) {

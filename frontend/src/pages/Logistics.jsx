@@ -48,7 +48,8 @@ export function LogisticsLayout() {
       <header className="lg-topbar">
         <button className="lg-icon lg-menu" aria-label={mobile ? 'Close menu' : 'Open menu'} aria-expanded={mobile} onClick={() => setMobile(value => !value)}>{mobile ? <X size={20}/> : <Menu size={20}/>}</button>
         <div className="lg-global"><form role="search" onSubmit={event => { event.preventDefault(); if (matches[0]) { navigate(route(matches[0][0])); setPopup(''); } }}>
-          <Search size={17}/><input type="search" aria-label="Search logistics pages" placeholder="Search workspace…" value={search} onFocus={() => setPopup('search')} onChange={event => { setSearch(event.target.value); setPopup('search'); }}/>
+          <Search size={17}/><input type="search" aria-label="Search logistics pages" placeholder="Search workspace…" value={search} onKeyDown={event => { if (event.key === 'Escape') event.preventDefault(); }}
+            onFocus={() => setPopup('search')} onChange={event => { setSearch(event.target.value); setPopup('search'); }}/>
         </form>
         {popup === 'search' && <div className="lg-popover lg-search-results">{matches.length ? matches.map(([id, [title]]) => <Link key={id} to={route(id)} onClick={() => setPopup('')}>{title}</Link>) : <p>No matching pages.</p>}</div>}</div>
         <div className="lg-tools">

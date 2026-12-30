@@ -398,7 +398,15 @@ def exercise(connect,profile,output):
 
                 pending = movements(status='reserved')
                 assert sum(row['quantity'] for row in pending['items'])==5
-                assert pending['balance']=={'available':0,'reserved':5},pending
+                balance = pending['balance']
+                assert balance == {
+                    'available': 0, 'order_reserved': 5, 'manual_reserved': 0,
+                    'reserved': 5, 'physical_total': 5, 'incoming': 0,
+                }, pending
+                assert balance['reserved'] == balance['order_reserved']
+                assert balance['physical_total'] == (
+                    balance['available'] + balance['order_reserved'] + balance['manual_reserved']
+                )
                 with patch.object(inventory_operations,'account_connection',writer):
                     inventory_url = f'/api/inventory/{product}'
                     first_product = client.get('/api/inventory').json()['items'][0]
