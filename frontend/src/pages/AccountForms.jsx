@@ -61,6 +61,7 @@ export function EmailConfirmation() {
       <span className="auth-confirmation-icon"><MailCheck size={28} aria-hidden="true"/></span>
       <h1>Check your email</h1>
       <p>If an account exists with this email address, you will receive a password reset link shortly.</p>
+      <p className="field-hint">This generic screen does not confirm email delivery. If the email provider is unavailable, the link may not arrive.</p>
       <p className="auth-confirmation-email" aria-label="Submitted email address">{email}</p>
       <button type="button" className="button secondary full" disabled={busy || seconds > 0} onClick={resend}>
         {busy ? 'Sending...' : seconds > 0 ? `Resend email · ${seconds}s` : 'Resend email'}

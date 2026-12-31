@@ -1,0 +1,54 @@
+/* Registration uses its own responsive grid without changing sign-in layouts. */
+.auth-panel--registration,
+.auth-panel--registration form,
+.auth-panel--registration fieldset,
+.auth-panel--registration .form-grid {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.auth-panel--registration form { display: block; }
+
+.auth-panel--registration fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.auth-panel--registration fieldset > *,
+.auth-panel--registration label,
+.auth-panel--registration .form-grid,
+.auth-panel--registration input,
+.auth-panel--registration select,
+.auth-panel--registration form button {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.auth-panel--registration input,
+.auth-panel--registration select,
+.auth-panel--registration form button {
+  width: 100%;
+}
+
+.auth-panel--registration .form-grid,
+.auth-panel--registration fieldset > button,
+.auth-panel--registration fieldset > p { grid-column: 1 / -1; }
+
+.auth-panel--registration .form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+@media (max-width: 900px) {
+  .auth-panel--registration fieldset,
+  .auth-panel--registration .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
