@@ -1,11 +1,16 @@
 .entity-activity-filters {
   display: grid;
-  grid-template-columns: minmax(180px, 2fr) repeat(4, minmax(120px, 1fr)) auto;
+  grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr)) auto;
   gap: 12px;
   align-items: end;
   margin-bottom: 20px;
 }
 .entity-activity-filters label { min-width: 0; margin: 0; }
+.entity-activity-filters input,
+.entity-activity-filters select,
+.entity-activity-filters button { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.entity-activity-filters input,
+.entity-activity-filters select { width: 100%; }
 .entity-activity-filters .button { white-space: nowrap; }
 .entity-activity-item {
   display: grid;
@@ -34,7 +39,12 @@
 .entity-note .button-group { margin: 6px 0; }
 .order-detail-items { margin: 18px 0; }
 .order-detail-items li { margin: 8px 0; }
-@media (max-width: 980px) {
+/* Detail panels can be narrower than the viewport while the admin sidebar is open. */
+.detail-panel,
+.detail-panel > *,
+.detail-panel .product-art { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.detail-panel .product-art { width: 100%; aspect-ratio: 1; height: auto; }
+@media (max-width: 1100px) {
   .entity-activity-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
